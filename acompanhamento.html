@@ -477,7 +477,7 @@
   }
   function descResumo(cs) {
     var gs = descGrupos(cs), s = { gs: gs, base: 0, pago: 0, inf: 0, cobr: 0, incluso: 0, falta: 0, nDest: 0, nCobr: 0, pior: null,
-                                   difInf: 0, infSemPago: 0, pagoSemInf: 0, custo: 0, semRegra: 0, aCobrar: 0, dup: 0 };
+                                   difInf: 0, infSemPago: 0, pagoSemInf: 0, custo: 0, custoPago: 0, semRegra: 0, aCobrar: 0, dup: 0 };
     gs.forEach(function (x) {
       s.base += x.base; s.pago += x.pago; s.inf += x.inf; s.cobr += x.cobr; s.incluso += x.incluso;
       if (x.base > 0) s.nDest++;
@@ -487,7 +487,7 @@
       if (x.difInf) s.difInf++;
       if (x.infSemPago) s.infSemPago++;
       if (x.pagoSemInf) s.pagoSemInf++;
-      if (x.sit === 'nao_reembolsa') s.custo += x.base;
+      if (x.sit === 'nao_reembolsa') { s.custo += x.base; s.custoPago += x.pago; }   // custoPago: só o que está no 477
       if (x.sit === 'sem_regra') s.semRegra += x.falta;
       if (x.sit === 'a_cobrar' || x.sit === 'parcial') s.aCobrar += x.falta;
       if (x.sit === 'a_cobrar' || x.sit === 'parcial' || x.sit === 'sem_regra') s.falta += x.falta;
@@ -844,62 +844,91 @@
     todas.forEach(function (r) {
       nC += r.cs.length; fr += r.frete;
       if (r.desc.aCobrar > 1) { dCob += r.desc.aCobrar; dCobV++; }
-      dPago += r.desc.pago; dFrete += r.desc.incluso; dComp += r.desc.cobr; dCusto += r.desc.custo;
+      dPago += r.desc.pago; dFrete += r.desc.incluso; dComp += r.desc.cobr; dCusto += r.desc.custoPago;
       if (r.entregues < r.cs.length) and++;
       if (r.aconf) { aconf += r.aconf; aconfV++; }
       if (r.v.atrasada && !fechada(r.status)) atr++;
     });
-    var dRec = dFrete + dComp, dDif = dRec - dPago;
+    // Custo Rizza (cliente que não reembolsa) fica fora da diferença: por regra ele nunca volta (30/11/2026)
+    var dRec = dFrete + dComp, dReemb = dPago - dCusto, dDif = dRec - dReemb;
     var k = [
-      ['Viagens no ' + (S.meses.length > 1 ? 'período' : 'mês'), todas.length, plural(nC, 'CT-e', 'CT-e') + ' · R$ ' + moedaK(fr)],
-      ['Em andamento', and, 'viagens com CT-e ainda não entregue'],
-      ['Entregas a confirmar', aconf, 'entregas do portal da Ypê em ' + plural(aconfV, 'viagem', 'viagens') + ' — um clique confirma'],
-      ['Atrasadas', atr, 'previsão de chegada vencida, sem chegada no SSW'],
+      ['Viagens no ' + (S.meses.length > 1 ? 'período' : 'mês'), todas.length, plural(nC, 'CT-e', 'CT-e') + ' · R$ ' + moedaK(fr), '',
+       'Viagens com CT-e emitido no período (sem complementar, substituto e RPS). Embaixo: quantos CT-e e o frete somado.'],
+      ['Em andamento', and, 'viagens com CT-e ainda não entregue', '', 'Viagens com pelo menos um CT-e ainda não entregue.'],
+      ['Entregas a confirmar', aconf, 'entregas do portal da Ypê em ' + plural(aconfV, 'viagem', 'viagens') + ' — um clique confirma', '',
+       'Entregas que o portal da Ypê já mostra e ninguém confirmou na tela. A entrega que vem do SSW entra sozinha.'],
+      ['Atrasadas', atr, 'previsão de chegada vencida, sem chegada no SSW', '',
+       'Viagens com a previsão de chegada do SSW (relatório 200) vencida e sem chegada registrada.'],
       ['Descarga a cobrar', 'R$ ' + moedaK(dCob), plural(dCobV, 'viagem', 'viagens') + ' com falta, pela regra do cliente', 'desc',
-       'O que falta cobrar do cliente, pela regra da planilha de reembolso (não entra o custo Rizza nem cliente sem regra).'],
-      ['Descarga paga (477)', 'R$ ' + moedaK(dPago), 'pago ao chapa (5100) nas viagens ' + (S.meses.length > 1 ? 'do período' : 'do mês'), 'desc',
-       'Soma do 477, evento 5100 (carga e descarga com terceiros), ligado aos CT-e da tela pela NF do histórico ou vinculado à mão. Carregamento não entra.\nClique para ver a lista.', '', 'pago'],
+       'Quanto falta cobrar do cliente pela descarga, destinatário por destinatário, pela regra da planilha de reembolso. Usa o pago no 477; enquanto ele não chega, o valor informado na tela. Não entra custo da Rizza nem cliente sem regra.'],
+      ['Descarga paga (477)', 'R$ ' + moedaK(dPago), 'pago ao chapa (5100) nas viagens ' + (S.meses.length > 1 ? 'do período' : 'do mês') + (dCusto > 0.5 ? ' · dos quais custo Rizza R$ ' + moedaK(dCusto) : ''), 'desc',
+       'O que foi pago ao chapa (477, evento 5100) nas viagens do período. Liga pela NF escrita no histórico do lançamento ou pelo vínculo feito à mão. Pagamento lançado até 75 dias depois também entra. Carregamento não entra.\nClique no card para ver a lista.', '', 'pago'],
       ['Descarga cobrada (455)', 'R$ ' + moedaK(dRec), 'no frete R$ ' + moedaK(dFrete) + ' · complementar/RPS R$ ' + moedaK(dComp), 'desc',
-       'O que voltou do cliente nos CT-e do 455: o que já vai no frete (Outros da Ypê/Unilever, R$ 500 da Doce Mineiro) + os complementares e RPS de descarga ligados às viagens.\nÉ o cobrado (emitido), não a baixa do recebimento.\nClique para ver a lista.', '', 'cobr'],
-      ['Diferença', (dDif < -0.5 ? '− ' : '') + 'R$ ' + moedaK(Math.abs(dDif)), (dPago > 0 ? Math.round(dRec / dPago * 100) + '% do pago voltou' : 'sem pagamento no 477') + ' · custo Rizza R$ ' + moedaK(dCusto), 'desc',
-       'Cobrado (455) − pago (477). Negativo = a Rizza pagou mais do que cobrou.\nParte é custo Rizza de propósito (cliente que não reembolsa, ou FOB em cliente que só reembolsa CIF) — o card "Descarga a cobrar" mostra só o que dá para cobrar.',
+       'O que foi cobrado do cliente no 455: o que já vai no frete do CT-e (Outros da Ypê e da Unilever, R$ 500 da Doce Mineiro) + os complementares e RPS de descarga. Cobrança emitida em mês seguinte entra na viagem certa. É o emitido, não o dinheiro recebido.\nClique no card para ver a lista.', '', 'cobr'],
+      ['Diferença', (dDif < -0.5 ? '− ' : '') + 'R$ ' + moedaK(Math.abs(dDif)), (dReemb > 0 ? Math.round(dRec / dReemb * 100) + '% do reembolsável voltou' : 'sem pagamento reembolsável no 477'), 'desc',
+       'Cobrado (455) menos o pago (477) que o cliente reembolsa. O custo Rizza (cliente que não reembolsa, ou FOB em cliente que só reembolsa CIF) fica fora, porque nunca volta. Cliente sem regra entra, porque ainda pode ser cobrado.\nVermelho: até agora a Rizza pagou mais do que cobrou. No mês corrente tende a diminuir, porque a cobrança vem depois do pagamento.',
        dDif < -0.5 ? 'neg' : 'pos']
     ];
     $('kpis').innerHTML = k.map(function (x) {
-      return '<div class="kpi' + (x[3] ? ' ' + x[3] : '') + '"' + (x[4] ? ' title="' + esc(x[4]) + '"' : '') + (x[6] ? ' data-kpi="' + x[6] + '"' : '') + '><div class="l">' + esc(x[0]) + '</div><div class="v' + (x[5] ? ' ' + x[5] : '') + '">' + esc(x[1]) + '</div><div class="s">' + esc(x[2]) + '</div></div>';
+      return '<div class="kpi' + (x[3] ? ' ' + x[3] : '') + '"' + (x[6] ? ' data-kpi="' + x[6] + '"' : '') + '><div class="l">' + esc(x[0]) + (x[4] ? infoI(x[0], x[4]) : '') + '</div><div class="v' + (x[5] ? ' ' + x[5] : '') + '">' + esc(x[1]) + '</div><div class="s">' + esc(x[2]) + '</div></div>';
     }).join('');
 
     var h = '';
     S.dados.status.forEach(function (s) {
       var rs = todas.filter(function (r) { return r.status === s.cod; });
       var fr = rs.reduce(function (a, r) { return a + r.frete; }, 0);
-      h += card(s.cod, s.rot, s.cor, rs.length, rs.length ? 'R$ ' + moedaK(fr) : '—', 'viagens cujo CT-e menos adiantado está em "' + s.rot + '"');
+      h += card(s.cod, s.rot, s.cor, rs.length, rs.length ? 'R$ ' + moedaK(fr) : '—', 'Viagens em "' + s.rot + '". Viagem com vários CT-e conta pelo menos adiantado. Embaixo, o frete somado. Clique para filtrar a tabela.');
     });
     h += '<div class="cards-sep">Pede atenção</div>';
     Object.keys(FILTROS).forEach(function (id) {
       var f = FILTROS[id]; if (f.g) return;
       var n = todas.filter(f.f).length;
-      h += card(id, f.t, f.cor, n, plural(n, 'viagem', 'viagens'), f.d);
+      h += card(id, f.t, f.cor, n, plural(n, 'viagem', 'viagens'), (INFO_CARD[id] || f.d) + ' Clique para filtrar a tabela.');
     });
     h += '<div class="cards-sep">Descarga</div>';
     Object.keys(FILTROS).forEach(function (id) {
       var f = FILTROS[id]; if (f.g !== 'desc') return;
       var rs = todas.filter(f.f), v = rs.reduce(function (a, r) { return a + (f.v ? f.v(r) : 0); }, 0);
       // o número grande é a quantidade de viagens; embaixo, o valor (o texto inteiro não cabe no cartão)
-      h += card(id, f.t, f.cor, rs.length, rs.length ? 'R$ ' + moedaK(v) : '—', f.d + ' — ' + plural(rs.length, 'viagem', 'viagens'));
+      h += card(id, f.t, f.cor, rs.length, rs.length ? 'R$ ' + moedaK(v) : '—', (INFO_CARD[id] || f.d) + ' O número grande é de viagens; embaixo, o valor. Clique para filtrar a tabela.');
     });
     ['cobr', 'pago'].forEach(function (tp) {
       var l = S.soltas ? S.soltas[tp] : null, v = (l || []).reduce(function (a, x) { return a + (tp === 'cobr' ? x.total - (x.vinculado || 0) : x.v); }, 0);
-      h += '<button class="card' + (l && !l.length ? ' zero' : '') + '" data-caixa="' + tp + '" style="--cor:' + cor('cinza') + '" title="' + (tp === 'cobr' ? 'complementares e RPS de descarga do mês que não ligaram a nenhum CT-e — clique para vincular' : 'lançamentos do 5100 do mês sem CT-e (NF fora do histórico) — clique para vincular') + '">'
-        + '<div class="t">' + (tp === 'cobr' ? 'Cobranças sem viagem' : 'Pagamentos sem viagem') + '</div><div class="n">' + (l ? l.length : '…') + '</div><div class="r">' + (l ? (l.length ? 'R$ ' + moedaK(v) : '—') : 'carregando') + '</div></button>';
+      var tt = tp === 'cobr' ? 'Cobranças sem viagem' : 'Pagamentos sem viagem';
+      h += '<button class="card' + (l && !l.length ? ' zero' : '') + '" data-caixa="' + tp + '" style="--cor:' + cor('cinza') + '">'
+        + '<div class="t">' + tt + infoI(tt, INFO_CARD['caixa_' + tp]) + '</div><div class="n">' + (l ? l.length : '…') + '</div><div class="r">' + (l ? (l.length ? 'R$ ' + moedaK(v) : '—') : 'carregando') + '</div></button>';
     });
     $('cards').innerHTML = h;
     carregarSoltas();
   }
-  function card(id, t, c, n, r, tit) {
-    return '<button class="card' + (S.filtro === id ? ' ativo' : '') + (n ? '' : ' zero') + '" data-filtro="' + id + '" style="--cor:' + cor(c) + '" title="' + esc(tit) + '">'
-      + '<div class="t">' + esc(t) + '</div><div class="n">' + n + '</div><div class="r">' + esc(r) + '</div></button>';
+  // o "i" dos cards (30/11/2026): o mesmo balão dos cabeçalhos, com o texto no próprio elemento
+  function infoI(titulo, texto) {
+    return '<span class="info-i" data-dica="' + esc(titulo) + '" data-txt="' + esc(texto) + '" tabindex="0" aria-label="O que é: ' + esc(titulo) + '">i</span>';
   }
+  function card(id, t, c, n, r, tit) {
+    return '<button class="card' + (S.filtro === id ? ' ativo' : '') + (n ? '' : ' zero') + '" data-filtro="' + id + '" style="--cor:' + cor(c) + '">'
+      + '<div class="t">' + esc(t) + infoI(t, tit) + '</div><div class="n">' + n + '</div><div class="r">' + esc(r) + '</div></button>';
+  }
+  // explicação de cada cartão: simples, de onde vem e o que fazer
+  var INFO_CARD = {
+    atrasadas: 'A previsão de chegada do SSW (relatório 200) já passou e não há chegada registrada.',
+    agenda_vencida: 'A data da agenda já passou e a entrega ainda não foi registrada.',
+    a_confirmar: 'O portal da Ypê já mostra a entrega e ninguém confirmou na tela. Abra a viagem e confirme com um clique.',
+    avisos: 'Manifesto cancelado no SSW, ou data do canhoto (SSWScan) que não confere. Abra a viagem para ver o aviso.',
+    sem_sinal: 'Portal da Ypê: o monitoramento está ativo e o rastreador está offline agora. Sem monitoramento, a Ypê não paga diária.',
+    sinal_caiu: 'Portal da Ypê: o rastreador ficou offline em alguma leitura desta viagem.',
+    desc_a_cobrar: 'Descarga paga ao chapa (ou informada na tela) que não foi cobrada do cliente, ou foi cobrada a menos. O valor é o que falta cobrar, pela regra do cliente.',
+    desc_parcial_dest: 'Viagem com 2 ou mais destinatários com descarga, em que só parte deles foi cobrada.',
+    desc_sem_regra: 'Descarga de cliente que não está na planilha de reembolso. É preciso decidir se cobra.',
+    desc_inf_dif: 'O valor informado na tela é diferente do pago no 477. Pode ser erro de digitação ou de lançamento.',
+    desc_inf_sem_pago: 'Tem valor informado na tela, mas nenhum pagamento no 477 ligado. Pode ser pagamento por fora ou NF que não foi escrita no histórico do lançamento.',
+    desc_pago_sem_inf: 'Tem pagamento no 477, mas ninguém informou o valor da descarga na tela.',
+    desc_custo: 'Descarga que o cliente não reembolsa (pela regra dele, ou frete FOB em cliente que só reembolsa CIF). Fica como custo da Rizza.',
+    desc_dup: 'Mesmo destinatário com 2 ou mais cobranças e o cobrado passa do pago em mais de 10% (o imposto). Confira se não cobrou duas vezes.',
+    desc_ok: 'Viagens com toda a descarga resolvida: cobrada, já no frete ou custo da Rizza, e o valor informado bate com o pago.',
+    caixa_cobr: 'Complementares e RPS de descarga do período que não acharam o CT-e: a observação não cita CT-e, NF ou chave que exista. Clique para vincular na viagem certa.',
+    caixa_pago: 'Pagamentos do 5100 do período sem CT-e: a NF do histórico não foi escrita ou não existe. Clique para vincular na viagem certa.'
+  };
 
   // ── tabela ──
   // Cliente (quem paga, o pagador do CT-e) e Destinatário (onde entrega) em colunas separadas: juntas, a viagem
@@ -1393,7 +1422,7 @@
   // ── o "i" dos cabeçalhos: passar o mouse (ou tocar/focar) mostra de onde vem o dado ──
   function mostrarDica(el) {
     var d = $('dica'), nome = el.dataset.dica;
-    d.innerHTML = '<b>' + esc(nome) + '</b>' + esc(DICAS[nome] || '');
+    d.innerHTML = '<b>' + esc(nome) + '</b>' + esc(el.dataset.txt != null ? el.dataset.txt : DICAS[nome] || '');
     d.hidden = false;
     var r = el.getBoundingClientRect(), w = d.offsetWidth, h = d.offsetHeight;
     var x = Math.max(8, Math.min(r.left - 12, window.innerWidth - w - 8));
