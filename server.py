@@ -6176,13 +6176,15 @@ def _fat_dax(ds, ini, fim):
         f"EVALUATE SUMMARIZECOLUMNS({', '.join(f'{CE}[{c}]' for c in gcols)}, "
         f"FILTER(ALL({CE}[data_autorizacao]), {CE}[data_autorizacao] >= DATE({ini.year},{ini.month},{ini.day}) && "
         f"{CE}[data_autorizacao] <= DATE({fim.year},{fim.month},{fim.day})), "
-        f"\"f\", SUM({CE}[valor_frete]), \"n\", COUNTROWS({CE}))"
+        f"\"f\", SUM({CE}[valor_frete]), \"n\", COUNTROWS({CE}), "
+        # valor da mercadoria (30/11/2026) e quantos CT-e vêm com ela em R$ 1,00 (= não informada)
+        f"\"vm\", SUM({CE}[valor_mercadoria]), \"vz\", CALCULATE(COUNTROWS({CE}), {CE}[valor_mercadoria] <= 1))"
     )
     res = execute_dax(get_token(), dax, dataset_id=ds).get('results', [{}])[0]
     if res.get('error'):
         raise _FatCortada((res['error'] or {}).get('code') or str(res['error'])[:120])
     rows = res.get('tables', [{}])[0].get('rows', [])
-    if len(rows) >= 100000 or len(rows) * (len(gcols) + 2) >= 1000000:
+    if len(rows) >= 100000 or len(rows) * (len(gcols) + 4) >= 1000000:
         raise _FatCortada(f'{len(rows)} linhas')
     return rows
 
@@ -6283,7 +6285,7 @@ def api_faturamento_tomadores():
               mes)
         g = grupos.get(gk)
         if g is None:
-            g = {'f': 0.0, 'n': 0, 'fm': 0.0, 'nm': 0, 'mf': set()}
+            g = {'f': 0.0, 'n': 0, 'fm': 0.0, 'nm': 0, 'vm': 0.0, 'vz': 0, 'mf': set()}
             grupos[gk] = g
         g['f'] += vf
         g['n'] += n
@@ -6294,6 +6296,13 @@ def api_faturamento_tomadores():
             # a cidade de quem emitiu e entrariam na rota sem terem rodado nela.
             g['fm'] += vf
             g['nm'] += n
+            # VALOR DA CARGA (30/11/2026) = mercadoria só do CT-e de VIAGEM, a mesma régua do nº de
+            # cargas. Fora: complemento de frete (repete a mercadoria do original — R$ 300 mi em 2026),
+            # substituto (repete a do substituído) e cobrança sem manifesto (valor inventado: descarga,
+            # até convênio odontológico emitido como CT-e). `vz` = CT-e de viagem com a mercadoria em
+            # R$ 1,00 (não informada — subcontratação): o valor desses tomadores sai subestimado.
+            g['vm'] += float(r.get('vm') or 0)
+            g['vz'] += int(r.get('vz') or 0)
             idx = manifestos.get(man)
             if idx is None:
                 idx = len(manifestos)
@@ -6311,7 +6320,8 @@ def api_faturamento_tomadores():
 
     saida_grp = [{'t': pos[k[0]], 'o': k[1], 'd': k[2], 'm': k[3],
                   'f': round(g['f'], 2), 'n': g['n'],
-                  'fm': round(g['fm'], 2), 'nm': g['nm'], 'mf': sorted(g['mf'])}
+                  'fm': round(g['fm'], 2), 'nm': g['nm'], 'vm': round(g['vm'], 2), 'vz': g['vz'],
+                  'mf': sorted(g['mf'])}
                  for k, g in grupos.items()]
 
     resp = {'ok': True, 'ano': ano, 'anos': _fat_anos(hoje.year), 'tomadores': saida_tom, 'grupos': saida_grp,

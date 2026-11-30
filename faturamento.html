@@ -56,6 +56,7 @@
   .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 18px; }
   .kpi .l { font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-dim); font-weight: 600; }
   .kpi .v { font-size: 1.1rem; font-weight: 700; font-family: 'JetBrains Mono', monospace; margin-top: 4px; }
+  .kpi .s { font-size: 0.66rem; color: var(--text-dim); margin-top: 3px; }
 
   .table-wrapper { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
   .table-scroll { overflow: auto; max-height: 72vh; }
@@ -101,6 +102,7 @@
     <div class="toggle">
       <button id="btnFat" class="active" onclick="setModo('fat')">R$ Faturamento</button>
       <button id="btnCargas" onclick="setModo('cargas')">Nº Cargas</button>
+      <button id="btnValor" onclick="setModo('valor')" title="Valor da mercadoria transportada: soma do valor das notas dos CT-e de viagem (com manifesto)">R$ Valor da carga</button>
     </div>
     <input type="text" class="search" id="busca" placeholder="Buscar tomador..." oninput="render()">
     <button class="btn-sm" onclick="exportarCsv()">↓ Exportar CSV</button>
@@ -149,7 +151,7 @@ let ANO = parseInt(new URLSearchParams(location.search).get('ano'), 10) || new D
 const MESES = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
 let DADOS = null;          // resposta do endpoint (grão tomador × origem × destino × mês)
 let NOME_USUARIO = '';
-let modo = 'fat';          // 'fat' | 'cargas'
+let modo = 'fat';          // 'fat' | 'cargas' | 'valor' — o robô do WhatsApp conta com 'fat' de partida e com #btnCargas
 let ordem = { campo: 'total', dir: 'desc' };  // campo: 'nome' | 1..12 | 'total'
 
 window.addEventListener('DOMContentLoaded', async () => {
@@ -227,15 +229,20 @@ async function loadData() {
 
 const fmtBRL = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const fmtInt = v => Number(v || 0).toLocaleString('pt-BR');
-const cellVal = (obj, m) => modo === 'fat' ? (obj.meses[m] ? obj.meses[m].faturamento : 0)
-                                           : (obj.meses[m] ? obj.meses[m].cargas : 0);
-const totVal  = obj => modo === 'fat' ? obj.total_faturamento : obj.total_cargas;
-const fmtCell = v => modo === 'fat' ? fmtBRL(v) : fmtInt(v);
+// VALOR DA CARGA (30/11/2026): mercadoria só dos CT-e de viagem — a mesma régua do nº de cargas.
+// Complemento de frete repete a mercadoria do original; cobrança sem manifesto traz valor inventado.
+const CAMPO = { fat: 'faturamento', cargas: 'cargas', valor: 'valor' };
+const CAMPO_TOT = { fat: 'total_faturamento', cargas: 'total_cargas', valor: 'total_valor' };
+const ehReais = () => modo !== 'cargas';
+const cellVal = (obj, m) => obj.meses[m] ? obj.meses[m][CAMPO[modo]] : 0;
+const totVal  = obj => obj[CAMPO_TOT[modo]];
+const fmtCell = v => ehReais() ? fmtBRL(v) : fmtInt(v);
 
 function setModo(m) {
   modo = m;
   document.getElementById('btnFat').classList.toggle('active', m === 'fat');
   document.getElementById('btnCargas').classList.toggle('active', m === 'cargas');
+  document.getElementById('btnValor').classList.toggle('active', m === 'valor');
   render();
 }
 
@@ -331,21 +338,26 @@ function agrega() {
     let t = porTom.get(g.t);
     if (!t) {
       t = { ...DADOS.tomadores[g.t], meses: {}, _mfMes: {}, _mf: new Set(),
-            total_faturamento: 0, total_ctes: 0 };
-      for (let m = 1; m <= 12; m++) { t.meses[m] = { faturamento: 0, cargas: 0, ctes: 0 }; t._mfMes[m] = new Set(); }
+            total_faturamento: 0, total_ctes: 0, total_valor: 0, total_vz: 0 };
+      for (let m = 1; m <= 12; m++) { t.meses[m] = { faturamento: 0, cargas: 0, ctes: 0, valor: 0 }; t._mfMes[m] = new Set(); }
       porTom.set(g.t, t);
     }
     t.meses[g.m].faturamento += vf;
     t.meses[g.m].ctes += nc;
     t.total_faturamento += vf;
     t.total_ctes += nc;
+    t.meses[g.m].valor += g.vm || 0;        // já é só viagem (servidor), com ou sem filtro de rota
+    t.total_valor += g.vm || 0;
+    t.total_vz += g.vz || 0;
     g.mf.forEach(i => { t._mfMes[g.m].add(i); t._mf.add(i); });
   });
   const linhas = [...porTom.values()];
   linhas.forEach(t => {
     t.total_faturamento = Math.round(t.total_faturamento * 100) / 100;
+    t.total_valor = Math.round(t.total_valor * 100) / 100;
     for (let m = 1; m <= 12; m++) {
       t.meses[m].faturamento = Math.round(t.meses[m].faturamento * 100) / 100;
+      t.meses[m].valor = Math.round(t.meses[m].valor * 100) / 100;
       t.meses[m].cargas = t._mfMes[m].size;
     }
     t.total_cargas = t._mf.size;
@@ -358,22 +370,25 @@ function agrega() {
 function somaTotais(arr) {
   const porMes = {};
   const mfMes = {}; const mfTot = new Set();
-  for (let m = 1; m <= 12; m++) { porMes[m] = { faturamento: 0, cargas: 0, ctes: 0 }; mfMes[m] = new Set(); }
-  let totFat = 0, totCtes = 0;
+  for (let m = 1; m <= 12; m++) { porMes[m] = { faturamento: 0, cargas: 0, ctes: 0, valor: 0 }; mfMes[m] = new Set(); }
+  let totFat = 0, totCtes = 0, totValor = 0, totVz = 0;
   arr.forEach(t => {
     for (let m = 1; m <= 12; m++) {
       porMes[m].faturamento += t.meses[m].faturamento;
       porMes[m].ctes += t.meses[m].ctes;
+      porMes[m].valor += t.meses[m].valor;
       t._mfMes[m].forEach(i => mfMes[m].add(i));
     }
-    totFat += t.total_faturamento; totCtes += t.total_ctes;
+    totFat += t.total_faturamento; totCtes += t.total_ctes; totValor += t.total_valor; totVz += t.total_vz;
     t._mf.forEach(i => mfTot.add(i));
   });
   for (let m = 1; m <= 12; m++) {
     porMes[m].faturamento = Math.round(porMes[m].faturamento * 100) / 100;
+    porMes[m].valor = Math.round(porMes[m].valor * 100) / 100;
     porMes[m].cargas = mfMes[m].size;
   }
-  return { porMes, totFat: Math.round(totFat * 100) / 100, totCargas: mfTot.size, totCtes };
+  return { porMes, totFat: Math.round(totFat * 100) / 100, totCargas: mfTot.size, totCtes,
+           totValor: Math.round(totValor * 100) / 100, totVz };
 }
 
 function atualizaKpis(arr, tot, filtrado) {
@@ -386,7 +401,8 @@ function atualizaKpis(arr, tot, filtrado) {
     <div class="kpi"><div class="l">${lblTom}</div><div class="v">${fmtInt(arr.length)}</div></div>
     <div class="kpi" ${dicaFat}><div class="l">${lblFat}</div><div class="v">${fmtBRL(tot.totFat)}</div></div>
     <div class="kpi" title="Manifestos distintos: a mesma viagem faturada em mais de um CNPJ conta uma vez."><div class="l">Cargas ${ANO}</div><div class="v">${fmtInt(tot.totCargas)}</div></div>
-    <div class="kpi"><div class="l">CTe${soViagem ? ' de viagem' : ''}</div><div class="v">${fmtInt(tot.totCtes)}</div></div>`;
+    <div class="kpi"><div class="l">CTe${soViagem ? ' de viagem' : ''}</div><div class="v">${fmtInt(tot.totCtes)}</div></div>
+    <div class="kpi" title="Valor da mercadoria transportada: soma do valor das notas dos CT-e de viagem (com manifesto). Complemento de frete e cobrança sem manifesto ficam de fora.${tot.totVz ? ` ${fmtInt(tot.totVz)} CT-e de viagem vieram com a mercadoria em R$ 1,00 (não informada, comum em subcontratação): nesses o valor sai subestimado.` : ''}"><div class="l">Valor da carga ${ANO}</div><div class="v">${fmtBRL(tot.totValor)}</div>${tot.totVz ? `<div class="s">${fmtInt(tot.totVz)} CT-e sem valor informado</div>` : ''}</div>`;
 }
 
 function rotuloLocal(uf, cidade) {
@@ -455,13 +471,15 @@ function render() {
   tb.innerHTML = arr.map(t => {
     const cnpjFmt = t.cnpj_raiz ? `Raiz CNPJ ${t.cnpj_raiz}` : 'sem CNPJ';
     const semCarga = modo === 'cargas' && t.total_ctes && !t.total_cargas;
+    const semValor = modo === 'valor' && t.total_vz
+      ? ` <span style="opacity:.6" title="${fmtInt(t.total_vz)} CT-e de viagem com a mercadoria em R$ 1,00 (não informada): o valor deste tomador sai subestimado">(${fmtInt(t.total_vz)} CT-e s/ valor)</span>` : '';
     const cells = [];
     for (let m = 1; m <= 12; m++) {
       const v = cellVal(t, m);
       cells.push(`<td class="${v ? '' : 'zero'}">${v ? fmtCell(v) : '—'}</td>`);
     }
     return `<tr>
-      <td class="${semCarga ? 'sem-carga' : ''}" title="${t.nome.replace(/"/g, '&quot;')} · ${cnpjFmt} · ${fmtInt(t.total_ctes)} CTe · ${fmtInt(t.total_cargas)} cargas">${t.nome}${semCarga ? ' <span style="opacity:.6">(só CTe s/ manifesto)</span>' : ''}</td>
+      <td class="${semCarga ? 'sem-carga' : ''}" title="${t.nome.replace(/"/g, '&quot;')} · ${cnpjFmt} · ${fmtInt(t.total_ctes)} CTe · ${fmtInt(t.total_cargas)} cargas">${t.nome}${semCarga ? ' <span style="opacity:.6">(só CTe s/ manifesto)</span>' : ''}${semValor}</td>
       ${cells.join('')}
       <td class="total-col">${fmtCell(totVal(t))}</td>
     </tr>`;
@@ -471,10 +489,10 @@ function render() {
   // manifestos), não a soma das linhas — a mesma viagem pode estar em vários tomadores.
   const footCells = [];
   for (let m = 1; m <= 12; m++) {
-    const v = modo === 'fat' ? tot.porMes[m].faturamento : tot.porMes[m].cargas;
+    const v = tot.porMes[m][CAMPO[modo]];
     footCells.push(`<td>${v ? fmtCell(v) : '—'}</td>`);
   }
-  const totGeral = modo === 'fat' ? tot.totFat : tot.totCargas;
+  const totGeral = { fat: tot.totFat, cargas: tot.totCargas, valor: tot.totValor }[modo];
   const lblTotal = filtrado ? `Subtotal (${arr.length})` : 'Total geral';
   const somaLinhas = arr.reduce((s, t) => s + t.total_cargas, 0);
   const dica = modo === 'cargas' && somaLinhas !== tot.totCargas
@@ -499,7 +517,7 @@ function exportarCsv() {
     linhas.push('"Faturamento: so CTe com manifesto (viagens). Complemento de frete e cobranca de descarga ficam de fora."');
   }
   linhas.push(['Tomador', 'Raiz CNPJ', ...MESES, 'Total', 'CTe'].join(sep));
-  const num = v => modo === 'fat' ? Number(v || 0).toFixed(2).replace('.', ',') : String(v || 0);
+  const num = v => ehReais() ? Number(v || 0).toFixed(2).replace('.', ',') : String(v || 0);
   arr.forEach(t => {
     const cols = [`"${t.nome}"`, t.cnpj_raiz || ''];
     for (let m = 1; m <= 12; m++) cols.push(num(cellVal(t, m)));
@@ -509,11 +527,12 @@ function exportarCsv() {
   });
   // Total distinto, igual ao rodapé da tela (não é a soma da coluna acima).
   const totCols = ['"TOTAL"', ''];
-  for (let m = 1; m <= 12; m++) totCols.push(num(modo === 'fat' ? tot.porMes[m].faturamento : tot.porMes[m].cargas));
-  totCols.push(num(modo === 'fat' ? tot.totFat : tot.totCargas));
+  for (let m = 1; m <= 12; m++) totCols.push(num(tot.porMes[m][CAMPO[modo]]));
+  totCols.push(num({ fat: tot.totFat, cargas: tot.totCargas, valor: tot.totValor }[modo]));
   totCols.push(String(tot.totCtes));
   linhas.push(totCols.join(sep));
   if (modo === 'cargas') linhas.push('"Cargas = manifestos distintos; o TOTAL nao e a soma das linhas (viagem com varios tomadores conta uma vez)."');
+  if (modo === 'valor') linhas.push(`"Valor da carga = valor da mercadoria dos CT-e de viagem (com manifesto). ${tot.totVz} CT-e vieram com a mercadoria em R$ 1,00 (nao informada)."`);
   const blob = new Blob(['﻿' + linhas.join('\n')], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
