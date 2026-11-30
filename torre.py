@@ -59,11 +59,18 @@ FOLGA_CURTA_H = 4.0                                     # perna < 300 km: carga/
 GPS_ATUAL_H = 12.0                                      # posição até 12 h vale como atual
 R_PATIO_KM = 3.0                                        # pátio = Uberlândia (coordenada da Rizza)
 LIM_DOC_SEM_SAIDA_H = 12.0
-LIM_PARADA_ESTRADA_H = 2.0
-LIM_PARADA_ALTA_H = 4.0        # de dia: 2–4 h parado é MÉDIA (almoço, posto, fila — 30/11/26: duas ALTAS de 2,3 e
-                               # 2,8 h às 11 h da manhã); a partir de 4 h, ALTA. À noite a régua já é 11 h: ALTA.
+LIM_PARADA_ESTRADA_H = 4.0     # 30/11/26: era 2 h — C-2026-002785 (saiu 06:05, rodou 3h45, parou ~2h45 às 11 h: almoço/descanso)
+                               # ia para "Precisa olhar" vermelho. De dia, parada só é problema a partir de 4 h — no
+                               # cartão da frota E na lista, a mesma régua; abaixo é "parada curta na estrada" (trabalhando)
 PARADA_JANELA_H = 72.0         # quanto olhar para trás para medir a parada: com 24 h, "parada há 24.0 h" era o TETO
                                # da medição (nenhum movimento em 24 h), não a parada — C-2026-002778, 30/11/26
+# PARADA DO CARREGADO (30/11/26, Gabriel: "parada longe" não tem sentido — está no percurso de toda forma). "Longe" era
+# longe do PÁTIO, o que todo caminhão em viagem está. O que importa: (1) se está NO PERCURSO ou FORA da rota planejada
+# (a linha da ORS, que existe em 100% das cargas em rota) e (2) há quanto tempo. No percurso: só é problema passando
+# de LIM_PARADA_ESTRADA_H (dia) / LIM_PARADA_NOITE_H (noite). Fora da rota (> R_ROTA_KM dela) por LIM_FORA_ROTA_H ou mais:
+# alguém olha. Perto da origem ou do destino (30 km) nenhuma das duas acende: é carga/descarga.
+R_ROTA_KM = 15.0
+LIM_FORA_ROTA_H = 1.0
 NAO_FECHADA_FOLGA_H = 12.0     # carga do mesmo veículo criada até 12 h depois da saída não conta (manifestos do mesmo dia)
 LIM_PARADA_NOITE_H = 11.0      # 22h-6h (Brasília) é descanso: só acende passando da interjornada.
                                # Retrato de 19/09 à meia-noite: 10 "paradas na estrada" — motorista dormindo
@@ -218,6 +225,28 @@ def _marcar_nao_fechadas(cur, t, cargas):
                 c['nao_fechada'] = {'via': papel, 'numero': x['numero'], 'criado': x['criado'],
                                     'mais': len(achadas) - 1}
                 break
+
+
+def _km_da_rota(cur, carga_id, lat, lng, cache):
+    """Distância (km) da posição até a ROTA PLANEJADA da carga (vértice mais perto da polyline da ORS, que é densa:
+    um ponto a cada poucas centenas de metros). None = carga sem rota traçada — aí só o tempo decide."""
+    if carga_id not in cache:
+        cur.execute("SELECT rota_planejada_polyline FROM embarques_cargas WHERE id = %s", (carga_id,))
+        r = cur.fetchone()
+        pts = None
+        if r and r[0]:
+            try:
+                import ors_client
+                pts = ors_client.decodificar_polyline(r[0])
+            except Exception:
+                pts = None
+        cache[carga_id] = pts or None
+    pts = cache[carga_id]
+    if not pts or lat is None:
+        return None
+    import math
+    k = math.cos(math.radians(lat))
+    return min(math.hypot((p[0] - lat) * 110.57, (p[1] - lng) * 111.32 * k) for p in pts)
 
 
 def _horas_viagem(c):
@@ -555,6 +584,7 @@ def frota(cur, t, cargas, ordens, dias=30):
     rot = pl.rotulos(cruas)
     carretas = sorted({pl.mercosul(c) for c in cruas if pl.mercosul(c)})
     base = _base_patio(cur)
+    rotas = {}
     ativa_por = {pl.mercosul(c['carreta']): c for c in cargas if c['etapa'] in ATIVAS and c['carreta']}
     coleta_por = {pl.mercosul(o['carreta']): o for o in ordens
                   if o['estado'] == 'aguardando manifesto' and o['carreta']}
@@ -597,6 +627,13 @@ def frota(cur, t, cargas, ordens, dias=30):
                 est = 'pátio' if no_patio else 'parada fora'
         # a parada se mede no MESMO aparelho que deu a posição (30/11/26): com a carreta muda e a posição do
         # cavalo, medir na carreta devolvia o teto da janela (24 h) e virava "olhar" sem o veículo estar parado
+        # carregada parada fora do pátio: no percurso ou FORA da rota planejada (30/11/26) — depois do if/else, que
+        # é onde o grupo e o estado já estão decididos
+        km_rota = None
+        if grupo == 'carregada' and est == 'parada fora':
+            km_rota = _km_da_rota(cur, c['id'], pos[1], pos[2], rotas)
+            if km_rota is not None and km_rota > R_ROTA_KM:
+                est = 'fora da rota'
         balde = _balde(cur, grupo, est, c['cavalo'] if (via == 'cavalo' and c) else p, t, c)
         cont[(grupo, est)] += 1
         linhas.append({'carreta': rot.get(p, p), 'chave': p, 'grupo': grupo, 'estado': est, 'carga': c['numero'] if c else None,
@@ -606,7 +643,8 @@ def frota(cur, t, cargas, ordens, dias=30):
                        'posicao_idade_h': round(idade, 1) if idade is not None else None, 'via': via,
                        'lat': pos[1] if pos else None, 'lng': pos[2] if pos else None,
                        'cidade': (f'{pos[4]}/{pos[5]}' if pos and pos[4] else None) if atual else None,
-                       'no_patio': bool(no_patio), 'balde': balde})
+                       'no_patio': bool(no_patio), 'balde': balde,
+                       'km_rota': round(km_rota, 1) if km_rota is not None else None})
     # Terceiro recém-entregue entra no balde "livres" com contagem própria (grupo 'terceiro'):
     # `total` e `por_estado` seguem sendo a NOSSA frota (Frota + Agregado).
     terceiros = _terceiros_livres(cur, t)
@@ -637,6 +675,8 @@ def _balde(cur, grupo, est, placa, t, c):
         return 'trabalhando' if est == 'a caminho da coleta' else 'livres'
     if est == 'desengatada':
         return 'olhar'
+    if est == 'fora da rota':
+        return 'olhar' if _tempo_parado(cur, placa, t) >= LIM_FORA_ROTA_H else 'trabalhando'
     if est == 'parada fora':
         # parada curta (almoço, posto) é viagem normal; só vira "olhar" com a MESMA régua da
         # exceção "parada na estrada" — 2 h de dia, 11 h à noite
@@ -734,6 +774,7 @@ def excecoes(cur, t, cargas, ordens, frota_):
 
     alvo = {}
     sinais = {}
+    rotas = {}
 
     def add(grav, tipo, ref, texto, por_que, idade_h, embarcador=None, sensor=False):
         e = {'gravidade': grav, 'tipo': tipo, 'ref': ref, 'texto': texto, 'por_que': por_que,
@@ -800,7 +841,7 @@ def excecoes(cur, t, cargas, ordens, frota_):
             f = pos_frota.get(ref)
             if f is None and c['tipo'] == 'Terceiro':
                 f = _gps_terceiro(cur, c, t)
-            if f and f['estado'] == 'parada fora' and f['lat'] is not None:
+            if f and f['estado'] in ('parada fora', 'fora da rota') and f['lat'] is not None:
                 # mesmo aparelho da posição (30/11/26): a linha da frota com `via` cavalo media a carreta muda
                 placa_p = f.get('placa_gps') or (c['cavalo'] if f.get('via') == 'cavalo' and c['cavalo'] else c['carreta'])
                 parada_h = _tempo_parado(cur, placa_p, t, janela_h=PARADA_JANELA_H, camada='placa_gps' in f)
@@ -808,14 +849,18 @@ def excecoes(cur, t, cargas, ordens, frota_):
                 d_org = geocoding.km_entre(f['lat'], f['lng'], float(c['olat']), float(c['olng'])) if c['olat'] else None
                 hora_brt = (t - BRT).hour
                 limite = LIM_PARADA_NOITE_H if (hora_brt >= 22 or hora_brt < 6) else LIM_PARADA_ESTRADA_H
-                if parada_h >= limite and (d_dst or 0) > 30 and (d_org or 0) > 30:
-                    noite = limite == LIM_PARADA_NOITE_H
-                    grav = 'alta' if (noite or parada_h >= LIM_PARADA_ALTA_H) else 'media'
-                    quanto = (f"mais de {_idade(PARADA_JANELA_H)}" if parada_h >= PARADA_JANELA_H - 0.01
-                              else _idade(parada_h))
-                    add(grav, 'Parada na estrada', ref, rota,
-                        f"parada há {quanto} a {d_dst:.0f} km do destino, longe da origem",
-                        parada_h, c['embarcador'])
+                km_rota = f['km_rota'] if 'km_rota' in f else _km_da_rota(cur, c['id'], f['lat'], f['lng'], rotas)
+                quanto = (f"mais de {_idade(PARADA_JANELA_H)}" if parada_h >= PARADA_JANELA_H - 0.01
+                          else _idade(parada_h))
+                if (d_dst or 0) > 30 and (d_org or 0) > 30:
+                    if km_rota is not None and km_rota > R_ROTA_KM and parada_h >= LIM_FORA_ROTA_H:
+                        add('alta', 'Parada fora da rota', ref, rota,
+                            f"parada há {quanto} a {km_rota:.0f} km da rota planejada ({d_dst:.0f} km do destino)",
+                            parada_h, c['embarcador'])
+                    elif parada_h >= limite:
+                        add('alta', 'Parada longa no percurso', ref, rota,
+                            f"parada há {quanto} no percurso, a {d_dst:.0f} km do destino",
+                            parada_h, c['embarcador'])
             if f and f['estado'] == 'sem sinal':
                 add('sensor', 'Rastreador sem sinal', f.get('placa_gps') or c['carreta'], f'{ref} em viagem',
                     (f"última posição há {_idade(f['posicao_idade_h'])}" if f['posicao_idade_h'] is not None

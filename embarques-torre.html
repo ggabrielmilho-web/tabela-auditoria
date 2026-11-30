@@ -260,7 +260,7 @@ function iniciarMapa() {
   CAMADA = L.layerGroup().addTo(MAPA);
 }
 const COR_ESTADO = {
-  'carregada:rodando': 'var(--c-carregada)', 'carregada:parada fora': 'var(--orange)', 'carregada:parada no pátio': 'var(--c-carregada-parada)',
+  'carregada:rodando': 'var(--c-carregada)', 'carregada:parada fora': 'var(--orange)', 'carregada:fora da rota': 'var(--red)', 'carregada:parada no pátio': 'var(--c-carregada-parada)',
   'carregada:no cliente': 'var(--c-cliente)', 'carregada:aguardando saída': 'var(--accent2)', 'carregada:desengatada': 'var(--pink)',
   'carregada:sem sinal': 'var(--text-faint)', 'vazia:rodando': 'var(--c-vazia)', 'vazia:a caminho da coleta': 'var(--green)',
   'vazia:pátio': 'var(--gray-escuro)', 'vazia:parada fora': 'var(--gray-escuro)', 'vazia:sem sinal': 'var(--c-parada)',
@@ -336,11 +336,13 @@ const BALDE = {
 };
 const ROTULO = {
   trabalhando: { 'carregada:no cliente': 'no cliente', 'carregada:aguardando saída': 'aguardando saída',
-                 'carregada:parada fora': 'parada curta na estrada', 'carregada:parada no pátio': 'carregada no pátio',
+                 'carregada:parada fora': 'parada no percurso', 'carregada:fora da rota': 'parada fora da rota há menos de 1 h',
+                 'carregada:parada no pátio': 'carregada no pátio',
                  'carregada:rodando': 'rodando carregada', 'vazia:a caminho da coleta': 'indo coletar' },
   livres:      { 'vazia:pátio': 'no pátio de Uberlândia', 'vazia:parada fora': 'paradas fora do pátio', 'vazia:rodando': 'rodando vazias',
                  'terceiro:livre': 'terceiros, até 48 h da entrega' },
-  olhar:       { 'carregada:parada fora': 'carregada parada longe (≥ 2 h)', 'carregada:desengatada': 'desengatada, sem cavalo' },
+  olhar:       { 'carregada:parada fora': 'parada longa no percurso (≥ 4 h de dia, ≥ 11 h à noite)',
+                 'carregada:fora da rota': 'parada fora da rota planejada (> 15 km, ≥ 1 h)', 'carregada:desengatada': 'desengatada, sem cavalo' },
   sem_info:    { 'vazia:sem sinal': 'vazias sem GPS', 'carregada:sem sinal': 'carregadas sem GPS' },
 };
 function frota(d) {
