@@ -176,6 +176,14 @@ if ANCORA:
     for _r in cur.fetchall():
         _ANC[_r[0]] = dict(zip(('dcnpj', 'tomador') + _anc.CAMPOS, _r[1:]))
 
+# TERCEIRO MUDO NO DESTINO (30/11/26): nasce desligada (0). Ver a regra no laco.
+TERCEIRO_MUDO_H = float(os.getenv('EMBARQUES_TERCEIRO_MUDO_H', '0') or 0)
+_TERCEIRO = set()
+if TERCEIRO_MUDO_H > 0:
+    cur.execute("SELECT id FROM embarques_cargas WHERE tipo_operacao = 'Terceiro' AND data_carregamento BETWEEN %s AND %s",
+                (A.desde, A.ate))
+    _TERCEIRO = {r[0] for r in cur.fetchall()}
+
 prox = defaultdict(list)
 for r in CARGAS:
     if not r[_COL['viagem_vazia']] and r[_COL['carreta1_placa']]:
@@ -742,6 +750,24 @@ for (cid, num, status, motivo, auto, saida_auto, dcarg, dsaida, inicio, nolocal,
         if seg:
             n_conc = datetime.combine(seg[0][0], _time())
             n_motivo = 'manifesto_novo_carreta' if n_cheg else 'manifesto_novo_sem_gps'
+
+    # ── TERCEIRO MUDO NO DESTINO (EMBARQUES_TERCEIRO_MUDO_H, 30/11/26 — decisao do Gabriel). As regras de cima
+    # precisam VER um ponto depois da chegada (24 h no destino, saiu dele) ou um documento (manifesto novo, SM).
+    # O terceiro quase sempre perde o sinal quando a GR encerra a SM, raramente volta com manifesto nosso, e a
+    # regra da SM falha quando o cavalo posiciona ainda que 1 h depois do encerramento (C-1774) ou quando a SM
+    # nao e achada: em 30/11 havia 7 terceiros em `No destino` ha ate 48 dias (C-2026-001417). Com a CHEGADA
+    # PROVADA e a ultima posicao ainda no destino, TERCEIRO_MUDO_H horas sem nenhuma posicao (carreta ou cavalo)
+    # concluem no ultimo ponto visto la. Motivo proprio, `entregue_auto` FALSE: e fim de viagem, nao entrega
+    # provada. So Terceiro: a carreta nossa que cala e defeito de rastreador (alerta), nao fim de viagem.
+    if not n_conc and n_cheg and not vazia and TERCEIRO_MUDO_H > 0 and cid in _TERCEIRO:
+        _no_dst = [(d, k) for d, k, v in d_dst_validos if d >= n_cheg]
+        _ult_vista = max([p[0] for p in pts] + [p[0] for p in (serie(cav, ini, _fim_de(cav)) if cav else [])])
+        if _no_dst and _no_dst[-1][1] <= RAIO_SAIDA_DESTINO and _ult_vista <= _no_dst[-1][0] + timedelta(minutes=1) \
+                and (HOJE - _ult_vista).total_seconds() / 3600 >= TERCEIRO_MUDO_H:
+            n_conc, n_motivo = _no_dst[-1][0], 'terceiro_mudo_no_destino'
+            resumo[f'concluida: terceiro mudo no destino ({TERCEIRO_MUDO_H:.0f} h sem posicao)'] += 1
+        elif _no_dst and (HOJE - _ult_vista).total_seconds() / 3600 >= TERCEIRO_MUDO_H:
+            resumo['terceiro mudo: ultimo ponto fora do destino ou de outra placa (nao concluida)'] += 1
 
     # O manifesto nao tem hora, entao a data do seguinte vira 00:00 e pode cair ANTES da
     # chegada do mesmo dia. A viagem nao termina antes de chegar: o piso da conclusao e a

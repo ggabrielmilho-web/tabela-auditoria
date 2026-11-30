@@ -52,6 +52,7 @@ MOTIVO = {
     'gps_saiu_do_destino': 'saiu do cliente (GPS)',
     'gps_dwell_destino': '24 h no destino (GPS)',
     'sm_encerrada': 'fim de viagem na SM (Insignia)',
+    'terceiro_mudo_no_destino': 'terceiro sem posição no destino (12 h)',
     'manifesto_novo': 'manifesto seguinte da carreta',
     'manifesto_novo_carreta': 'manifesto seguinte da carreta',
     'manifesto_novo_sem_gps': 'manifesto seguinte (sem GPS)',

@@ -34,6 +34,17 @@ from datetime import date, datetime, timedelta
 BRT = timedelta(hours=3)
 
 
+def sql_com_usuario(p=''):
+    """ORDEM GERADA PELO SSW SEM NINGUÉM (30/11/26, Gabriel: "é lixo que não limparam"). A programação
+    automática do SSW abre ordem sozinha (solicitante SISTEMA-PROGRAMADA, Serra → Brasília todo dia) sem
+    quem cadastrou nem quem comandou; ninguém atende e ela vence — no lab de 27/10 eram 38, 37 vencidas e
+    nenhuma virou carga. Fica fora das telas (Torre e aba Ordens) enquanto ninguém a assumir: se alguém
+    comandar, ou ela ganhar CTRC/manifesto/carga, volta sozinha. A tabela segue guardando todas (§27.11)."""
+    p = f'{p}.' if p else ''
+    return (f"(NULLIF(TRIM({p}embarcador), '') IS NOT NULL OR {p}carga_id IS NOT NULL "
+            f"OR {p}ctrc_gerado IS NOT NULL OR {p}manifesto IS NOT NULL)")
+
+
 def agora_brt():
     """O instante atual no relógio do SSW (Brasília, sem fuso) — independe do TZ da máquina."""
     return datetime.utcnow() - BRT

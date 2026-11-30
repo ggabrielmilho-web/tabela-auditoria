@@ -4262,7 +4262,7 @@ def api_embarques_ordens():
         tab = ("(SELECT p.*, CASE WHEN p.estado IN ('aguardando manifesto', 'sem veículo') "
                "AND p.limite_em < %s THEN 'vencida sem documento' ELSE p.estado END AS estado_v "
                "FROM embarques_programacao p) q")
-        where, args = ['sumiu_em IS NULL'], []
+        where, args = ['sumiu_em IS NULL', _programacao.sql_com_usuario()], []
         if dia:
             # o "dia" da ordem: limite de coleta; sem limite, o dia em que foi comandada/cadastrada
             where.append("COALESCE(limite_em, comandada_em, cadastrada_em)::date = %s"); args.append(dia)
@@ -4310,7 +4310,8 @@ def api_embarques_ordens():
         args_c = [a for w, a in zip([w for w in where if '%s' in w], args) if not w.startswith('estado')]
         cur.execute(f"SELECT estado_v, count(*) FROM {tab} WHERE {' AND '.join(where_c)} GROUP BY 1", [agora] + args_c)
         cards = {e: n for e, n in cur.fetchall()}
-        cur.execute(f"SELECT count(*) FROM {tab} WHERE sumiu_em IS NULL AND estado_v='vencida sem documento'", [agora])
+        cur.execute(f"SELECT count(*) FROM {tab} WHERE sumiu_em IS NULL AND {_programacao.sql_com_usuario()} "
+                    "AND estado_v='vencida sem documento'", [agora])
         cards['vencidas_total'] = cur.fetchone()[0]
         cur.execute("SELECT DISTINCT embarcador FROM embarques_programacao WHERE embarcador IS NOT NULL ORDER BY 1")
         embs = [r[0] for r in cur.fetchall()]

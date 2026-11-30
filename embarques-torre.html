@@ -98,6 +98,7 @@
   .exc .t { font-weight: 600; font-size: .86rem; }
   .exc .r { font-size: .78rem; color: var(--text-dim); margin-top: 2px; }
   .exc .p { font-size: .74rem; color: var(--text-faint); margin-top: 3px; }
+  .exc .sp { font-size: .72rem; color: var(--yellow); margin-top: 3px; }
   .exc .dir { text-align: right; font-size: .72rem; color: var(--text-dim); white-space: nowrap; }
   .exc .dir .idade { font-family: 'JetBrains Mono'; font-size: .8rem; color: var(--text); font-weight: 600; }
   .vazio { padding: 30px; text-align: center; color: var(--text-dim); font-size: .85rem; }
@@ -380,6 +381,13 @@ function frota(d) {
   document.querySelectorAll('#baldes-det .placa').forEach(el => el.onclick = () => irPara(el.dataset.p));
 }
 
+// SEM POSIÇÃO (30/11/26): o alerta pode ser só falta de sinal — diz isso na própria linha
+function semPos(e) {
+  if (!e.sem_posicao || /sem posição/i.test(e.tipo)) return '';
+  const quando = e.sinal_h == null ? 'nenhuma posição nos últimos 60 dias' : 'última posição há ' + fmtIdade(e.sinal_h);
+  return `<div class="sp">⚠ sem posição — ${quando}; o alerta pode ser falta de sinal</div>`;
+}
+
 function excecoes(d) {
   let ex = d.excecoes;
   if (FILTRO && ETAPA_CAIXA[FILTRO]) ex = ex.filter(e => ETAPA_CAIXA[FILTRO].includes(e.etapa));
@@ -391,7 +399,7 @@ function excecoes(d) {
       <div><div class="gr ${e.gravidade}">${rot[e.gravidade] || esc(e.gravidade)}</div></div>
       <div><div class="t">${esc(e.tipo)}</div>
            <div class="r"><span class="mono">${esc(e.ref)}</span> · ${esc(e.texto)}</div>
-           <div class="p">${esc(e.por_que)}</div></div>
+           <div class="p">${esc(e.por_que)}</div>${semPos(e)}</div>
       <div class="dir"><div class="idade">${fmtIdade(e.idade_h)}</div>${e.embarcador ? esc(e.embarcador) : ''}</div></div>`).join('');
   document.querySelectorAll('.exc').forEach(el => el.onclick = () => {
     const e = ex[+el.dataset.i];

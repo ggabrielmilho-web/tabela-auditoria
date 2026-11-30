@@ -563,7 +563,8 @@ for (cid, num, status, motivo, auto, saida_auto, dcarg, dsaida, inicio, nolocal,
                     # ...nem na SM da Insignia encerrada com a placa muda (06/10/26): ali a conclusao
                     # e o FIM DE VIAGEM declarado, porque o ponto 24 h depois nunca vem — mesma
                     # regua do motor (`fontes_gps.encerramento_sm`), senao as duas brigam (§20.6).
-                    if not vazia and motivo != 'sm_encerrada':
+                    # ...nem no terceiro mudo no destino (30/11/26): a conclusao e o ultimo ponto visto la.
+                    if not vazia and motivo not in ('sm_encerrada', 'terceiro_mudo_no_destino'):
                         add(num, 'F3', 'media',
                             f'RECORTE ERRADO: fechou {str(conc)[:16]}, {erro:.0f} h longe do '
                             f'instante com lastro ({ref})', f'chegada={str(cheg)[:16]}')

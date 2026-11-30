@@ -47,6 +47,7 @@ import re
 from collections import Counter
 from datetime import date, datetime, timedelta
 
+import _programacao
 import fontes_gps
 import geocoding
 import placas as pl
@@ -61,7 +62,17 @@ LIM_DOC_SEM_SAIDA_H = 12.0
 LIM_PARADA_ESTRADA_H = 2.0
 LIM_PARADA_NOITE_H = 11.0      # 22h-6h (Brasília) é descanso: só acende passando da interjornada.
                                # Retrato de 19/09 à meia-noite: 10 "paradas na estrada" — motorista dormindo
-LIM_NO_DESTINO_H = 24.0
+LIM_NO_DESTINO_H = 24.0        # caixa "no destino" e "Esperando no cliente"
+# 30/11/26: 12 h foi testado e REPROVADO no lab de 27/10 — 10 "Esperando no cliente" com o veículo
+# posicionando no cliente há 13–21 h (a mediana medida em 25/09 é 21 h): metade das entregas viraria
+# alerta. Fica 24 h; quem passa disso posicionando é a conclusão pelo cliente aguardando (âncora).
+LIM_ESPERANDO_H = LIM_NO_DESTINO_H
+# SEM POSIÇÃO (30/11/26, Gabriel): todo alerta ligado a uma carga diz quando o veículo está sem
+# posicionar há mais que isso — "parada há 24 h" podia ser só falta de sinal (o teto da janela do
+# `_tempo_parado`) e parecia problema da viagem. O Terceiro no destino sem posição vira AVISO
+# explicado; o motor conclui a carga com 12 h sem posição (`terceiro_mudo_no_destino`).
+SEM_POSICAO_H = 5.0
+SINAL_JANELA_H = 24 * 60       # até onde procurar a última posição (a mostrar "há 47 d")
 LIM_DESENGATADA_D = 3.0
 PROXIMAS_H = 12
 PARADO_KMH = 3.0
@@ -236,7 +247,7 @@ def _ordens_do_dia(cur, t):
                p.dest_cidade, COALESCE(p.tipo_frota, ''), c.criado_em, c.numero, p.ultima_vez
           FROM embarques_programacao p
           LEFT JOIN embarques_cargas c ON c.id = p.carga_id
-         WHERE p.primeira_vez <= %s
+         WHERE p.primeira_vez <= %s AND {_programacao.sql_com_usuario('p')}
            AND (({_utc('p.cadastrada_em')} >= %s AND {_utc('p.cadastrada_em')} < %s)
                 OR ({_utc('p.limite_em')} >= %s AND {_utc('p.limite_em')} < %s))
     """, (t, ini, fim, ini, fim))
@@ -260,6 +271,7 @@ def _ordens_proximas(cur, t, horas=PROXIMAS_H):
         SELECT coleta_origem, carreta, COALESCE(tipo_frota, '')
           FROM embarques_programacao
          WHERE sumiu_em IS NULL AND estado IN ('aguardando manifesto', 'sem veículo')
+           AND {_programacao.sql_com_usuario()}
            AND {_utc('limite_em')} >= %s AND {_utc('limite_em')} < %s
     """, (t, t + timedelta(hours=horas)))
     return [{'coleta': a, 'carreta': b, 'tipo': c} for a, b, c in cur.fetchall()]
@@ -520,7 +532,9 @@ def frota(cur, t, cargas, ordens, dias=30):
                 est = 'rodando'
             else:
                 est = 'pátio' if no_patio else 'parada fora'
-        balde = _balde(cur, grupo, est, p, t, c)
+        # a parada se mede no MESMO aparelho que deu a posição (30/11/26): com a carreta muda e a posição do
+        # cavalo, medir na carreta devolvia o teto da janela (24 h) e virava "olhar" sem o veículo estar parado
+        balde = _balde(cur, grupo, est, c['cavalo'] if (via == 'cavalo' and c) else p, t, c)
         cont[(grupo, est)] += 1
         linhas.append({'carreta': rot.get(p, p), 'chave': p, 'grupo': grupo, 'estado': est, 'carga': c['numero'] if c else None,
                        'carga_id': c['id'] if c else None, 'cavalo': c['cavalo'] if c else None,
@@ -624,16 +638,51 @@ def _exc_prazo(add, c, t, ref, rota):
             None, c['embarcador'])
 
 
+def _sinal_h(cur, c, t, cache):
+    """Há quantas horas o veículo da carga posicionou pela última vez — a mais recente entre carreta e
+    cavalo, nas duas fontes (3S e Insignia), até SINAL_JANELA_H para trás. None = nenhuma
+    posição nessa janela. Lê as DUAS tabelas pelo índice (MAX por placa), não pela união da `fontes_gps`:
+    a união sobre 60 dias custava 1,6 s por carga (48 s numa torre com 30 exceções, lab de 27/10)."""
+    if c['id'] in cache:
+        return cache[c['id']]
+    if 'insignia' not in cache:
+        cur.execute("SELECT to_regclass('insignia_posicoes') IS NOT NULL")
+        cache['insignia'] = cur.fetchone()[0]
+    ini, ult = t - timedelta(hours=SINAL_JANELA_H), None
+    for p in (c['carreta'], c['cavalo']):
+        if not p:
+            continue
+        cur.execute("SELECT MAX(data_posicao) FROM embarques_posicoes_historico "
+                    "WHERE placa = ANY(%s) AND data_posicao BETWEEN %s AND %s", (pl.grafias(p), ini, t))
+        achadas = [cur.fetchone()[0]]
+        if cache['insignia']:
+            cur.execute("SELECT MAX(em) FROM insignia_posicoes WHERE placa_chave = %s AND em BETWEEN %s AND %s",
+                        (pl.mercosul(p), ini, t))
+            achadas.append(cur.fetchone()[0])
+        for a in achadas:
+            if a and (ult is None or a > ult):
+                ult = a
+    cache[c['id']] = round(_h(t, ult), 1) if ult else None
+    return cache[c['id']]
+
+
 def excecoes(cur, t, cargas, ordens, frota_):
     ex = []
 
     alvo = {}
+    sinais = {}
 
     def add(grav, tipo, ref, texto, por_que, idade_h, embarcador=None, sensor=False):
-        ex.append({'gravidade': grav, 'tipo': tipo, 'ref': ref, 'texto': texto, 'por_que': por_que,
-                   'idade_h': round(idade_h, 1) if idade_h is not None else None,
-                   'embarcador': embarcador, 'sensor': sensor, 'carga_id': alvo.get('id'),
-                   'etapa': alvo.get('etapa')})
+        e = {'gravidade': grav, 'tipo': tipo, 'ref': ref, 'texto': texto, 'por_que': por_que,
+             'idade_h': round(idade_h, 1) if idade_h is not None else None,
+             'embarcador': embarcador, 'sensor': sensor, 'carga_id': alvo.get('id'),
+             'etapa': alvo.get('etapa'), 'sinal_h': None, 'sem_posicao': False}
+        # o alerta de sensor já É sobre o sinal; nos outros, diz se o veículo está mudo
+        if alvo.get('carga') and not sensor:
+            s = _sinal_h(cur, alvo['carga'], t, sinais)
+            e['sinal_h'] = s
+            e['sem_posicao'] = s is None or s > SEM_POSICAO_H
+        ex.append(e)
 
     for o in ordens:
         alvo.clear(); alvo.update(etapa='coleta')
@@ -649,7 +698,7 @@ def excecoes(cur, t, cargas, ordens, frota_):
         if c['etapa'] not in ATIVAS:
             continue
         ref, rota = c['numero'], f"{c['origem'] or '?'} → {c['destino'] or '?'}"
-        alvo.clear(); alvo.update(id=c['id'], etapa=c['etapa'])
+        alvo.clear(); alvo.update(id=c['id'], etapa=c['etapa'], carga=c)
         if c['etapa'] == 'Aberta':
             h = _h(t, c['criado'])
             if h is not None and h >= LIM_DOC_SEM_SAIDA_H:
@@ -670,7 +719,9 @@ def excecoes(cur, t, cargas, ordens, frota_):
             if f is None and c['tipo'] == 'Terceiro':
                 f = _gps_terceiro(cur, c, t)
             if f and f['estado'] == 'parada fora' and f['lat'] is not None:
-                parada_h = _tempo_parado(cur, f.get('placa_gps') or c['carreta'], t, camada='placa_gps' in f)
+                # mesmo aparelho da posição (30/11/26): a linha da frota com `via` cavalo media a carreta muda
+                placa_p = f.get('placa_gps') or (c['cavalo'] if f.get('via') == 'cavalo' and c['cavalo'] else c['carreta'])
+                parada_h = _tempo_parado(cur, placa_p, t, camada='placa_gps' in f)
                 d_dst = geocoding.km_entre(f['lat'], f['lng'], float(c['dlat']), float(c['dlng'])) if c['dlat'] else None
                 d_org = geocoding.km_entre(f['lat'], f['lng'], float(c['olat']), float(c['olng'])) if c['olat'] else None
                 hora_brt = (t - BRT).hour
@@ -685,7 +736,15 @@ def excecoes(cur, t, cargas, ordens, frota_):
                     f['posicao_idade_h'], sensor=True)
         elif c['etapa'] == 'No destino':
             h = _h(t, c['chegada'])
-            if h is not None and h >= LIM_NO_DESTINO_H:
+            s = _sinal_h(cur, c, t, sinais) if c['tipo'] == 'Terceiro' else None
+            if c['tipo'] == 'Terceiro' and (s is None or s > SEM_POSICAO_H) and h is not None and h > SEM_POSICAO_H:
+                # TERCEIRO MUDO NO DESTINO (30/11/26): o terceiro perde o sinal quase sempre que a GR encerra a
+                # SM no destino — não é pendência de ninguém. Aviso explicado até o motor concluir (12 h mudo).
+                mudo = f"há {s / 24:.0f} d" if s and s >= 48 else (f"há {s:.0f} h" if s else 'nenhuma posição')
+                add('baixa', 'Terceiro sem posição no destino', ref, rota,
+                    f"chegou {c['chegada'] - BRT:%d/%m %H:%M} e está sem posição ({mudo}) — o terceiro costuma "
+                    f"perder o sinal quando a GR encerra a SM; o robô conclui com 12 h sem posição", s, c['embarcador'])
+            elif h is not None and h >= LIM_ESPERANDO_H:
                 add('media', 'Esperando no cliente', ref, rota,
                     f"{h:.0f} h no destino sem conclusão", h, c['embarcador'])
         elif c['etapa'] == 'Desengatada':
