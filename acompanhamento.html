@@ -877,7 +877,7 @@
     S.dados.status.forEach(function (s) {
       var rs = todas.filter(function (r) { return r.status === s.cod; });
       var fr = rs.reduce(function (a, r) { return a + r.frete; }, 0);
-      h += card(s.cod, s.rot, s.cor, rs.length, rs.length ? 'R$ ' + moedaK(fr) : '—', 'Viagens em "' + s.rot + '". Viagem com vários CT-e conta pelo menos adiantado. Embaixo, o frete somado. Clique para filtrar a tabela.');
+      h += card(s.cod, s.rot, s.cor, rs.length, rs.length ? 'R$ ' + moedaK(fr) : '—', (INFO_STATUS[s.cod] || 'Viagens em "' + s.rot + '".') + '\n' + INFO_STATUS_VARIOS + ' Embaixo, o frete somado. Clique para filtrar a tabela.');
     });
     h += '<div class="cards-sep">Pede atenção</div>';
     Object.keys(FILTROS).forEach(function (id) {
@@ -909,6 +909,18 @@
     return '<button class="card' + (S.filtro === id ? ' ativo' : '') + (n ? '' : ' zero') + '" data-filtro="' + id + '" style="--cor:' + cor(c) + '">'
       + '<div class="t">' + esc(t) + infoI(t, tit) + '</div><div class="n">' + n + '</div><div class="r">' + esc(r) + '</div></button>';
   }
+  // status: o que é e de onde vem (o SSW sugere Carregando, Em trânsito, No cliente e Entregue; o resto quem marca é a pessoa)
+  var INFO_STATUS = {
+    CARREGANDO: 'Viagens que ainda não saíram: o SSW tem o manifesto, mas não tem a saída. Também entram os CT-e sem manifesto.',
+    TRANSITO: 'Viagens que já saíram e ainda não chegaram ao cliente (manifesto em trânsito no SSW).',
+    NO_CLIENTE: 'O caminhão chegou ao cliente (chegada do manifesto no SSW), mas a entrega ainda não foi registrada.',
+    REAGENDADO: 'Marcado na tela: a entrega foi reagendada.',
+    PERDEU_AGENDA: 'Marcado na tela: a viagem perdeu o horário agendado.',
+    DESCARGA: 'Marcado na tela: o caminhão está descarregando.',
+    ENTREGUE: 'Entrega registrada: baixa no SSW, entrega no portal da Ypê ou marcada na tela.',
+    RECUSADA: 'Marcado na tela: a carga foi recusada ou devolvida.'
+  };
+  var INFO_STATUS_VARIOS = 'Viagem com mais de um CT-e fica no status do mais atrasado (ex.: 3 entregues e 1 em trânsito = Em trânsito).';
   // explicação de cada cartão: simples, de onde vem e o que fazer
   var INFO_CARD = {
     atrasadas: 'A previsão de chegada do SSW (relatório 200) já passou e não há chegada registrada.',
