@@ -1420,6 +1420,30 @@ def api_acompanhamento_desc_soltas():
         return jsonify({'ok': False, 'error': str(e)}), 500
 
 
+_ACOMP_EVENTO = {}
+
+
+@app.route('/api/acompanhamento/descarga/evento')
+@page_required('acompanhamento')
+def api_acompanhamento_desc_evento():
+    """?mes=AAAA-MM[,…] → o evento 5100 (CARGA E DESCARGA C/ TERCEIROS) inteiro do período pela competência — o mesmo
+    filtro da aba Despesas —, cada lançamento com o CT-e da NF do histórico e o vínculo à mão (card "Descarga paga")."""
+    import time as _t
+    import acompanhamento as ac
+    try:
+        d = ac.dados_periodo(_crm_dax_op, ac.meses_do_pedido(request.args.get('mes')), dax_dre=_crm_dax_dre)
+        c = _ACOMP_EVENTO.get(d['mes'])
+        if not c or _t.time() - c['t'] > ac.CACHE_S:
+            refs = [m.replace('-', '/') for m in d['meses']]
+            q = (f"EVALUATE FILTER({_D477}, {_D477}[REF] IN {_dax_lista_refs(refs)} && "
+                 f"{_dax_filtro_dre(evento='CARGA E DESCARGA C/ TERCEIROS')})")
+            c = _ACOMP_EVENTO[d['mes']] = {'t': _t.time(), 'linhas': _crm_dax_dre(q)}
+        vinc = _acomp_db(lambda cur: ac.vinculos_descarga(cur))
+        return jsonify({'ok': True, 'mes': d['mes'], 'linhas': ac.evento_5100(c['linhas'], d, vinc)})
+    except Exception as e:
+        return jsonify({'ok': False, 'error': str(e)}), 500
+
+
 @app.route('/crm-documentos')
 @page_required('crm_documentos')
 def crm_documentos_page():

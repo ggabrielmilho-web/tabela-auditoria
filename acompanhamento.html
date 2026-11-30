@@ -580,14 +580,14 @@
       }
       if (!j.ok) throw new Error(j.error || 'não vinculou');
       toast('Vinculado ' + j.doc + ' em ' + body.cte + (j.movidos && j.movidos.length ? ' (desvinculado de ' + j.movidos.join(', ') + ')' : ''));
-      S.soltas = null; if (depois) depois(); carregar();
+      S.soltas = null; S.evento = null; if (depois) depois(); carregar();
     }).catch(function (e) { toast('Não vinculou: ' + e.message, true); });
   }
   function desvincular(tipo, doc, cte) {
     if (!confirm('Desvincular ' + (tipo === 'pago' ? 'o pagamento ' : 'a cobrança ') + doc + ' do CT-e ' + cte + '?\nEla vai para a caixa de entrada e a ligação automática não volta.')) return;
     postJson('/api/acompanhamento/descarga/desvincular', { tipo: tipo, doc: doc, cte: cte }).then(function (j) {
       if (!j.ok) throw new Error(j.error || 'não desvinculou');
-      toast(doc + ' desvinculado de ' + cte); S.soltas = null; carregar();
+      toast(doc + ' desvinculado de ' + cte); S.soltas = null; S.evento = null; carregar();
     }).catch(function (e) { toast('Não desvinculou: ' + e.message, true); });
   }
   // caixa de entrada: cobranças e pagamentos do mês que não ligam a nenhum CT-e
@@ -600,6 +600,18 @@
       if (mes !== S.mes) { render(); return; }   // trocou de mês no meio: descarta e busca o mês novo
       if (j.ok) { S.soltas = j; render(); if (S.gav && S.gav.tipo === 'caixa') abrirCaixa(S.gav.k); }
     }).catch(function () { S.soltasCarregando = false; });
+  }
+  // o evento 5100 inteiro do período, pela competência (a régua da aba Despesas) — card "Descarga paga" (30/11/2026)
+  function carregarEvento() {
+    if (S.evento || S.eventoCarregando) return;
+    S.eventoCarregando = true;
+    var mes = S.mes;
+    fetch('/api/acompanhamento/descarga/evento?mes=' + mes).then(function (r) { return r.json(); }).then(function (j) {
+      S.eventoCarregando = false;
+      if (mes !== S.mes) { render(); return; }
+      if (j.ok) { S.evento = j.linhas; S.eventoErro = null; render(); if (S.gav && S.gav.tipo === 'kpi' && S.gav.k === 'pago') abrirListaDescarga('pago'); }
+      else S.eventoErro = j.error;
+    }).catch(function () { S.eventoCarregando = false; });
   }
   function abrirCaixa(tipo) {
     S.gav = { tipo: 'caixa', k: tipo };
@@ -690,7 +702,7 @@
   function trocarMeses(ms) {
     ms = Array.from(new Set(ms)).filter(function (m) { return m <= mesAtual(); }).sort().slice(-12);
     if (!ms.length) ms = [mesAtual()];
-    S.meses = ms; S.mes = ms.join(','); S.abertas.clear(); S.soltas = null;
+    S.meses = ms; S.mes = ms.join(','); S.abertas.clear(); S.soltas = null; S.evento = null; S.eventoErro = null;
     carregar();
   }
   // seletor de meses (vários, salteados ou não)
@@ -851,6 +863,17 @@
     });
     // Custo Rizza (cliente que não reembolsa) fica fora da diferença: por regra ele nunca volta (30/11/2026)
     var dRec = dFrete + dComp, dReemb = dPago - dCusto, dDif = dRec - dReemb;
+    // Descarga paga (30/11/2026): o evento 5100 inteiro da competência; com clientes escolhidos, só o das viagens deles
+    var filtCli = nCliSel() > 0, evTot = S.evento ? S.evento.reduce(function (a, x) { return a + (x.v || 0); }, 0) : null;
+    var pagoV = filtCli ? 'R$ ' + moedaK(dPago) : evTot == null ? '…' : 'R$ ' + moedaK(evTot);
+    var evTela = 0;   // do evento (competência do período), o que caiu nas viagens da tela — a mesma conta da lista
+    if (S.evento) {
+      var ligT = {};
+      todas.forEach(function (r) { r.cs.forEach(function (c) { ((c.desc || {}).pago || []).forEach(function (x) { ligT[x.lanc] = 1; }); }); });
+      S.evento.forEach(function (x) { if (ligT[x.lanc]) evTela += x.v || 0; });
+    }
+    var pagoS = (filtCli ? 'nas viagens dos clientes escolhidos' : evTot == null ? (S.eventoErro ? 'não leu o 477' : 'lendo o evento 5100…') : 'R$ ' + moedaK(evTela) + ' nas viagens ' + (S.meses.length > 1 ? 'do período' : 'do mês'))
+      + (dCusto > 0.5 ? ' · custo Rizza R$ ' + moedaK(dCusto) : '');
     var k = [
       ['Viagens no ' + (S.meses.length > 1 ? 'período' : 'mês'), todas.length, plural(nC, 'CT-e', 'CT-e') + ' · R$ ' + moedaK(fr), '',
        'Viagens com CT-e emitido no período (sem complementar, substituto e RPS). Embaixo: quantos CT-e e o frete somado.'],
@@ -861,12 +884,12 @@
        'Viagens com a previsão de chegada do SSW (relatório 200) vencida e sem chegada registrada.'],
       ['Descarga a cobrar', 'R$ ' + moedaK(dCob), plural(dCobV, 'viagem', 'viagens') + ' com falta, pela regra do cliente', 'desc',
        'Quanto falta cobrar do cliente pela descarga, destinatário por destinatário, pela regra da planilha de reembolso. Usa o pago no 477; enquanto ele não chega, o valor informado na tela. Não entra custo da Rizza nem cliente sem regra.'],
-      ['Descarga paga (477)', 'R$ ' + moedaK(dPago), 'pago ao chapa (5100) nas viagens ' + (S.meses.length > 1 ? 'do período' : 'do mês') + (dCusto > 0.5 ? ' · dos quais custo Rizza R$ ' + moedaK(dCusto) : ''), 'desc',
-       'O que foi pago ao chapa (477, evento 5100) nas viagens do período. Liga pela NF escrita no histórico do lançamento ou pelo vínculo feito à mão. Pagamento lançado até 75 dias depois também entra. Carregamento não entra.\nClique no card para ver a lista.', '', 'pago'],
+      ['Descarga paga (477)', pagoV, pagoS, 'desc',
+       'Tudo o que foi pago no evento 5100 do 477 (carga e descarga com terceiros) na competência do período: o mesmo número da aba Despesas.\nEmbaixo, quanto disso caiu nas viagens da tela (pela NF do histórico ou vinculado à mão). O resto é pagamento de viagem de outro mês, carregamento ou lançamento sem NF no histórico.\nCom clientes escolhidos, mostra só o pago nas viagens deles.\nClique no card para ver a lista.', '', 'pago'],
       ['Descarga cobrada (455)', 'R$ ' + moedaK(dRec), 'no frete R$ ' + moedaK(dFrete) + ' · complementar/RPS R$ ' + moedaK(dComp), 'desc',
        'O que foi cobrado do cliente no 455: o que já vai no frete do CT-e (Outros da Ypê e da Unilever, R$ 500 da Doce Mineiro) + os complementares e RPS de descarga. Cobrança emitida em mês seguinte entra na viagem certa. É o emitido, não o dinheiro recebido.\nClique no card para ver a lista.', '', 'cobr'],
       ['Diferença', (dDif < -0.5 ? '− ' : '') + 'R$ ' + moedaK(Math.abs(dDif)), (dReemb > 0 ? Math.round(dRec / dReemb * 100) + '% do reembolsável voltou' : 'sem pagamento reembolsável no 477'), 'desc',
-       'Cobrado (455) menos o pago (477) que o cliente reembolsa. O custo Rizza (cliente que não reembolsa, ou FOB em cliente que só reembolsa CIF) fica fora, porque nunca volta. Cliente sem regra entra, porque ainda pode ser cobrado.\nVermelho: até agora a Rizza pagou mais do que cobrou. No mês corrente tende a diminuir, porque a cobrança vem depois do pagamento.',
+       'Cobrado (455) menos o pago (477) que o cliente reembolsa, viagem com viagem: usa só o pago nas viagens da tela, não o evento inteiro (pagamento de viagem de outro mês é comparado com a cobrança daquele mês). O custo Rizza (cliente que não reembolsa, ou FOB em cliente que só reembolsa CIF) fica fora, porque nunca volta. Cliente sem regra entra, porque ainda pode ser cobrado.\nVermelho: até agora a Rizza pagou mais do que cobrou. No mês corrente tende a diminuir, porque a cobrança vem depois do pagamento.',
        dDif < -0.5 ? 'neg' : 'pos']
     ];
     $('kpis').innerHTML = k.map(function (x) {
@@ -899,7 +922,7 @@
         + '<div class="t">' + tt + infoI(tt, INFO_CARD['caixa_' + tp]) + '</div><div class="n">' + (l ? l.length : '…') + '</div><div class="r">' + (l ? (l.length ? 'R$ ' + moedaK(v) : '—') : 'carregando') + '</div></button>';
     });
     $('cards').innerHTML = h;
-    carregarSoltas();
+    carregarSoltas(); carregarEvento();
   }
   // o "i" dos cards (30/11/2026): o mesmo balão dos cabeçalhos, com o texto no próprio elemento
   function infoI(titulo, texto) {
@@ -1296,6 +1319,7 @@
   function abrirListaDescarga(tipo) {
     S.gav = { tipo: 'kpi', k: tipo };
     var todas = S.todas || [], h = '', per = rotPeriodo(S.meses) + (nCliSel() ? ' · ' + plural(nCliSel(), 'cliente escolhido', 'clientes escolhidos') : '');
+    if (tipo === 'pago' && !nCliSel()) { abrirListaEvento(per); return; }
     if (tipo === 'pago') {
       var l = [];
       todas.forEach(function (r) { r.cs.forEach(function (c) { ((c.desc || {}).pago || []).forEach(function (x) { l.push({ x: x, c: c, r: r }); }); }); });
@@ -1333,6 +1357,42 @@
         + esc(g.regra ? g.regra.cliente + (g.regra.tipo === 'acima_500' ? ' (R$ 500)' : ' (Outros)') : '') + '</td><td class="num">' + moeda(g.incluso) + '</td><td>' + lkViagem(y.r) + '</td></tr>';
     }).join('') + '</table>' : '<div class="nota">Nada no frete neste período.</div>') + '</div>';
     gaveta('Descargas cobradas (455)', esc(per), h, true);
+  }
+  function abrirListaEvento(per) {
+    var lkDesp = '<a class="link" href="/dre/despesas?meses=' + encodeURIComponent(S.meses.join(',')) + '&evento=' + encodeURIComponent(EVENTO_5100) + '" target="_blank" rel="noopener">abrir na aba Despesas ↗</a>';
+    if (!S.evento) { gaveta('Descargas pagas (477)', 'Evento 5100 · ' + esc(per), '<div class="nota">' + (S.eventoErro ? 'Não leu o 477: ' + esc(S.eventoErro) : 'lendo o evento 5100…') + '</div>', true); carregarEvento(); return; }
+    var lig = {};   // lançamento → viagem da tela em que caiu
+    (S.todas || []).forEach(function (r) { r.cs.forEach(function (c) { ((c.desc || {}).pago || []).forEach(function (x) { (lig[x.lanc] = lig[x.lanc] || []).push({ x: x, c: c, r: r }); }); }); });
+    var noEv = {}, T = { tela: 0, outro: 0, carr: 0, solto: 0 };
+    var linhas = S.evento.map(function (x) {
+      noEv[x.lanc] = 1;
+      var ys = lig[x.lanc], onde, cat;
+      if (ys) { cat = 'tela'; onde = 'viagem ' + (S.meses.length > 1 ? 'do período' : 'do mês') + ' <span class="dim">(' + (ys[0].x.manual ? 'à mão' : 'NF') + ')</span>'; }
+      else if (x.carregamento) { cat = 'carr'; onde = 'carregamento'; }
+      else if (x.cte || x.manual.length) {
+        cat = 'outro'; var m = (x.cte_em || '').slice(0, 7);
+        onde = x.cte ? (m && S.meses.indexOf(m) < 0 ? '<a href="#" data-ir-mes="' + esc(m) + '">viagem de ' + esc(rotCurto(m)) + ' ↗</a>' : 'CT-e que não aparece na tela')
+          : 'vinculado à mão fora da tela';
+      } else {   // a caixa "Pagamentos sem viagem" é pela emissão: lançamento emitido fora do período não está nela
+        cat = 'solto'; onde = S.meses.indexOf((x.em || '').slice(0, 7)) >= 0 ? '<a href="#" data-caixa="pago">sem viagem (vincular)</a>' : 'sem viagem <span class="dim">(emitido em ' + esc(dm(x.em)) + ')</span>';
+      }
+      T[cat] += x.v || 0;
+      var cte = ys ? ys.map(function (y) { return lkCte(y.c.k); }).join(' ') : esc(x.cte || x.manual.join(' '));
+      return '<tr title="' + esc(x.hist || '') + '"><td class="mono">' + esc(x.lanc) + '</td><td>' + dm(x.em) + '</td><td>' + dm(x.pgto) + '</td><td class="cort">' + esc(x.forn || '') + '</td><td class="num">' + moeda(x.v)
+        + '</td><td style="white-space:nowrap">' + onde + '</td><td class="mono" style="white-space:nowrap">' + cte + '</td><td style="white-space:nowrap">' + (ys ? lkViagem(ys[0].r) : '') + '</td><td class="cort">' + (ys ? esc(ys[0].c.cliente) : '') + '</td></tr>';
+    });
+    // ligado a viagem da tela, mas com a competência fora do período: aparece, sem somar (o total é o da aba Despesas)
+    var fora = [];
+    Object.keys(lig).forEach(function (k) { if (!noEv[k]) fora.push(lig[k][0]); });
+    var tot = T.tela + T.outro + T.carr + T.solto;
+    var h = '<div class="lista-tot"><span>Total <b>R$ ' + moeda(tot) + '</b></span><span>' + plural(linhas.length, 'lançamento', 'lançamentos') + '</span>' + lkDesp + '</div>'
+      + '<div class="lista-tot"><span>nas viagens da tela R$ ' + moeda(T.tela) + '</span><span>viagem de outro mês R$ ' + moeda(T.outro) + '</span><span>carregamento R$ ' + moeda(T.carr) + '</span><span>sem viagem R$ ' + moeda(T.solto) + '</span></div>'
+      + '<div class="nota" style="margin-bottom:8px">O evento 5100 inteiro pela competência, como na aba Despesas. A coluna "Onde caiu" diz se o lançamento ligou a uma viagem da tela (pela NF do histórico ou à mão), a uma viagem de outro mês, se é carregamento ou se ficou sem viagem.</div>';
+    h += linhas.length ? '<table class="mini"><tr><th>Lançamento</th><th>Emissão</th><th>Pago em</th><th>Fornecedor</th><th class="num">Valor</th><th>Onde caiu</th><th>CT-e</th><th>Viagem</th><th>Cliente</th></tr>'
+      + linhas.join('') + '</table>' : '<div class="nota">Nenhum lançamento no evento 5100 neste período.</div>';
+    if (fora.length) h += '<div class="bloco"><h3>Nas viagens da tela, com competência de outro mês (fora do total)</h3><table class="mini"><tr><th>Lançamento</th><th>Emissão</th><th>Fornecedor</th><th class="num">Valor</th><th>CT-e</th><th>Viagem</th></tr>'
+      + fora.map(function (y) { return '<tr title="' + esc(y.x.hist || '') + '"><td class="mono">' + esc(y.x.lanc) + '</td><td>' + dm(y.x.em) + '</td><td class="cort">' + esc(y.x.forn || '') + '</td><td class="num">' + moeda(y.x.v) + '</td><td>' + lkCte(y.c.k) + '</td><td>' + lkViagem(y.r) + '</td></tr>'; }).join('') + '</table></div>';
+    gaveta('Descargas pagas (477)', 'Evento 5100 · ' + esc(per), h, true);
   }
   function kv(pares) { return '<dl class="kv">' + pares.filter(function (p) { return p[1] !== '' && p[1] != null; }).map(function (p) { return '<dt>' + esc(p[0]) + '</dt><dd>' + (p[2] ? p[1] : esc(p[1])) + '</dd>'; }).join('') + '</dl>'; }
   function abrirViagem(vid) {
@@ -1472,7 +1532,8 @@
     }
     if (S.edit && !S.edit.td.contains(t)) salvarEditor(false);
     var el;
-    if ((el = t.closest('[data-caixa]'))) { abrirCaixa(el.dataset.caixa); return; }
+    if ((el = t.closest('[data-ir-mes]'))) { ev.preventDefault(); $('gaveta').hidden = true; S.gav = null; trocarMeses([el.dataset.irMes]); return; }
+    if ((el = t.closest('[data-caixa]'))) { ev.preventDefault(); abrirCaixa(el.dataset.caixa); return; }
     if ((el = t.closest('[data-kpi]'))) { abrirListaDescarga(el.dataset.kpi); return; }
     if ((el = t.closest('[data-vinc-g]'))) { S.vinc = { g: el.dataset.vincG, tipo: 'cobr' }; abrirGavetaDe(); setTimeout(function () { if ($('vincQ')) $('vincQ').focus(); }, 0); return; }
     if (t.id === 'vincFechar') { S.vinc = null; abrirGavetaDe(); return; }

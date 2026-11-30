@@ -322,7 +322,25 @@ def chave_lanc(numlancto, parcela):
 def _pagamento(l):
     return {'cte': str(l.get('cte') or '').replace(' ', '').upper(), 'lanc': chave_lanc(l.get('numlancto'), l.get('parcela')),
             'em': _iso(l.get('emissao')), 'forn': l.get('nome_fornecedor'), 'v': _num(l.get('vlr_final')) or 0.0,
-            'hist': l.get('historico_despesa'), 'pgto': _iso(l.get('data_pgto'))}
+            'hist': l.get('historico_despesa'), 'pgto': _iso(l.get('data_pgto')), 'cte_em': _iso(l.get('cte_emissao'))}
+
+
+def evento_5100(linhas, d, vinc):
+    """O evento 5100 inteiro do período pela competência (REF, a régua da aba Despesas), cada lançamento com o CT-e
+    que a NF do histórico aponta (do 5100 lido para as viagens), os CT-e vinculados à mão e se é carregamento.
+    Se ele caiu numa viagem da tela quem diz é a tela (30/11/2026: o card "Descarga paga" é o evento inteiro)."""
+    por_lanc = {p['lanc']: p for p in d.get('p5100') or []}
+    out = []
+    for l in linhas:
+        p = _pagamento(l)
+        q = por_lanc.get(p['lanc']) or {}
+        cte = q.get('cte') or ''
+        if cte and ('pago', p['lanc'], cte) in vinc['bloq']:
+            cte = ''   # desvinculado à mão: a ligação automática não vale mais
+        out.append(dict(p, ref=str(l.get('REF') or '').strip().replace('/', '-'), cte=cte, cte_em=q.get('cte_em') if cte else None,
+                        manual=sorted(vinc['manual'].get(('pago', p['lanc'])) or {}),
+                        carregamento=bool(RE_CARREGAMENTO.search(_sem_acento(p['hist'] or '').upper()))))
+    return sorted(out, key=lambda x: (x['em'] or '', -x['v']))
 
 
 def _dax_ou_vazio(dax, q):
