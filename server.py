@@ -24,6 +24,7 @@ import fontes_gps
 import viagem as _viagem
 import verda_painel
 import vale_pedagio as _vped
+import km_vazio as _km_vazio
 from flask import Flask, Response, jsonify, send_from_directory, request, session, redirect, url_for, send_file, stream_with_context
 from werkzeug.security import generate_password_hash, check_password_hash
 from dotenv import load_dotenv
@@ -7351,6 +7352,18 @@ def api_veiculos_analise():
         for a in saida:
             a['prop_cavalo'] = '' if a['tipo'] == 'FROTA' else (cadastro.get(a['dim'], {}).get('proprietario') or '')
 
+    # ── KM VAZIO (30/11/2026): as pernas vazias do Embarques, inteiras para cada recorte do conjunto
+    # (sem rateio) — `km_vazio.py`. Antes do rótulo: casa pela chave (Mercosul / nome em 30 letras).
+    # Falha aqui não derruba a tela: a coluna fica vazia e o resumo diz o erro.
+    try:
+        _cv = get_db()
+        try:
+            vazio = _km_vazio.anexar(saida, dim, _km_vazio.pernas(_cv.cursor(), meses_comp, tipos), cadastro)
+        finally:
+            _cv.close()
+    except Exception as e:
+        vazio = {'erro': str(e)}
+
     # O rótulo da linha é a placa do SSW, não a chave Mercosul que juntou as duas grafias
     # (GZQ3080 aparecia como GZQ3A80, placa que não existe — 03/10/2026). Fica por último:
     # custo, cadastro e proprietário acima são buscados pela chave.
@@ -7362,7 +7375,8 @@ def api_veiculos_analise():
     return jsonify({'ok': True, 'dim': dim, 'meses': meses_comp,
                     'tipos': tipos, 'rows': saida, 'count': len(saida),
                     'custos_frota': custos_frota, 'custos_carreta': custos_carreta,
-                    'custos_rizza': custos_rizza, 'custos_cliente': False, 'totais_custo': totais_custo})
+                    'custos_rizza': custos_rizza, 'custos_cliente': False, 'totais_custo': totais_custo,
+                    'vazio': vazio})
 
 
 _COST_MONEY = ('pedagio', 'combustivel', 'arla', 'pessoal', 'manut_cavalo', 'seguro', 'rastreador', 'pneu',
@@ -7653,6 +7667,17 @@ def api_veiculos_detalhe():
         if dim in ('cavalo', 'carreta'):
             cad = _cadastro_veiculos(token)
             out['perfil'] = cad.get(_placa_mercosul(valor)) or {}   # a linha mostra a placa do SSW
+
+        # ── KM VAZIO: as pernas do veículo/pessoa + conferência pelo odômetro do rastreador (km_vazio.py)
+        try:
+            _cv = get_db()
+            try:
+                out['vazio'] = _km_vazio.detalhe(_cv.cursor(), dim, valor, meses_comp, tipos,
+                                                 _cadastro_veiculos(token) if dim == 'proprietario' else None)
+            finally:
+                _cv.close()
+        except Exception as e:
+            out['vazio'] = {'erro': str(e), 'pernas': [], 'km': 0, 'n': 0}
 
         # ── QUEBRA POR VEÍCULO — motorista e proprietário ──
         if dim in ('motorista', 'proprietario'):

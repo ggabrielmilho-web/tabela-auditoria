@@ -81,6 +81,9 @@
   .kpi .l { font-size: 0.64rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-dim); font-weight: 600; }
   .kpi .v { font-size: 1.1rem; font-weight: 700; font-family: 'JetBrains Mono', monospace; margin-top: 4px; }
   .kpi .v.pos { color: var(--green); } .kpi .v.neg { color: var(--red); }
+  .kpi .s { font-size: 0.66rem; color: var(--text-dim); margin-top: 3px; }
+  .vz-conf { font-size: 0.74rem; color: var(--text-dim); line-height: 1.45; margin: 0 0 8px; }
+  .vz-conf b { color: var(--text); }
 
   .charts { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 18px; }
   @media (max-width: 1000px) { .charts { grid-template-columns: 1fr; } }
@@ -398,6 +401,7 @@ async function carregar() {
     DADOS = j;
     // Custo Carreta aberto nas quatro partes (o total segue em custo_carreta para o Resultado)
     (DADOS.rows || []).forEach(r => { const d = r.custo_carreta_det || {}; CC_COMP.forEach(c => { r[c.k] = d[c.det] || 0; }); });
+    (DADOS.rows || []).forEach(r => { r.km_vazio = r.km_vazio || 0; r.pernas_vazias = r.pernas_vazias || 0; r.pct_vazio = pctVazio(r.km, r.km_vazio); });
     // derivadas da frota (custo real por cavalo): inclui pessoal + manutenção cavalo
     if (DADOS.custos_frota) (DADOS.rows || []).forEach(r => {
       r.custo_frota = (r.pedagio || 0) + (r.combustivel || 0) + (r.arla || 0) + (r.pessoal || 0) + (r.manut_cavalo || 0) + (r.seguro || 0) + (r.rastreador || 0) + (r.pneu || 0) + (r.financiamento || 0) + (r.custo_carreta || 0);
@@ -448,6 +452,18 @@ const CC_COMP = [
   { k: 'cc_fin', l: 'Financ. Carreta', det: 'financiamento', tip: 'Parcelas dos contratos das carretas Rizza, pela taxa sobre o frete feito com carreta Rizza. Truck não recebe.' },
   { k: 'cc_3s', l: '3S Carreta', det: 'tres_s', tip: 'Rastreador 3S da carreta Rizza: R$ 55 por carreta/mês, dividido pelo frete de cada viagem.' },
 ];
+// KM VAZIO (30/11/2026): pernas vazias do Embarques — inteiras no cavalo, na carreta e no motorista do conjunto
+const VAZIO_TIP = 'Km das pernas vazias do Embarques: do destino de uma carga até a origem da próxima do mesmo conjunto, pela rota planejada, no mês da perna. Sem rateio: cavalo, carreta e motorista do conjunto levam o km inteiro.';
+const pctVazio = (km, kv) => ((km || 0) + (kv || 0)) ? (kv || 0) / ((km || 0) + (kv || 0)) : 0;
+const thVazio = () => `<th onclick="ordenar('km_vazio')" title="${VAZIO_TIP}">KM Vazio${setaOrd('km_vazio')}</th><th onclick="ordenar('pct_vazio')" title="KM Vazio ÷ (KM + KM Vazio)">% Vazio${setaOrd('pct_vazio')}</th>`;
+const tdVazio = r => `<td>${r.km_vazio ? fmtInt(r.km_vazio) : '—'}</td><td>${r.km_vazio ? fmtPct(r.pct_vazio) : '—'}</td>`;
+const totVazio = t => `<td>${fmtInt(t.km_vazio)}</td><td>${fmtPct(t.pct_vazio)}</td>`;
+function kpiVazio(t) {
+  const v = (DADOS && DADOS.vazio) || {};
+  if (v.erro) return `<div class="kpi" title="${esc(v.erro)}"><div class="l">KM Vazio</div><div class="v">—</div><div class="s">não carregou</div></div>`;
+  const fora = v.sem_linha ? ` Fora da tabela: ${fmtInt(v.sem_linha)} perna(s), ${fmtKm(v.km_sem_linha)} — veículo sem CTRB no mês ou de outro tipo: ${(v.sem_linha_chaves || []).join(', ')}.` : '';
+  return `<div class="kpi" title="${esc(VAZIO_TIP + fora)}"><div class="l">KM Vazio <span style="opacity:.6">· pernas</span></div><div class="v">${fmtKm(t.km_vazio)}</div><div class="s">${fmtPct(t.pct_vazio)} do rodado · ${fmtInt(t.pernas_vazias)} perna${t.pernas_vazias === 1 ? '' : 's'}${v.sem_linha ? ` · +${fmtInt(v.sem_linha)} fora` : ''}</div></div>`;
+}
 const ccKpis = t => CC_COMP.map(c => `<div class="kpi"><div class="l">${c.l}</div><div class="v">${fmtBRL(t[c.k])}</div></div>`).join('');
 const ccThs = () => CC_COMP.map(c => `<th onclick="ordenar('${c.k}')" title="${c.tip}">${c.l}${setaOrd(c.k)}</th>`).join('');
 const ccTds = r => CC_COMP.map(c => `<td>${r[c.k] ? fmtBRL(r[c.k]) : '—'}</td>`).join('');
@@ -456,13 +472,15 @@ const ccTot = t => CC_COMP.map(c => `<td>${fmtBRL(t[c.k])}</td>`).join('');
 function totais(arr) {
   const t = { faturamento: 0, pagamento: 0, km: 0, viagens: 0, vale_pedagio: 0, retencao: 0, pedagio: 0, combustivel: 0, litros: 0, arla: 0,
               pessoal: 0, manut_cavalo: 0, seguro: 0, rastreador: 0, pneu: 0, manut_carreta: 0, tres_s: 0, km_hodometro: 0, financiamento: 0,
-              custo_cavalo: 0, custo_carreta: 0, frete_terceiros: 0, rec_frota: 0, rec_agregado: 0, rec_carreteiro: 0 };
+              custo_cavalo: 0, custo_carreta: 0, frete_terceiros: 0, rec_frota: 0, rec_agregado: 0, rec_carreteiro: 0,
+              km_vazio: 0, pernas_vazias: 0 };
   arr.forEach(r => {
     t.faturamento += r.faturamento; t.pagamento += r.pagamento; t.km += r.km; t.viagens += r.viagens;
     t.vale_pedagio += r.vale_pedagio || 0; t.retencao += r.retencao || 0;
     t.pedagio += r.pedagio || 0; t.combustivel += r.combustivel || 0; t.litros += r.litros || 0; t.arla += r.arla || 0;
     t.pessoal += r.pessoal || 0; t.manut_cavalo += r.manut_cavalo || 0; t.seguro += r.seguro || 0; t.rastreador += r.rastreador || 0; t.pneu += r.pneu || 0; t.manut_carreta += r.manut_carreta || 0; t.tres_s += r.tres_s || 0;
     t.km_hodometro += r.km_hodometro || 0; t.financiamento += r.financiamento || 0;
+    t.km_vazio += r.km_vazio || 0; t.pernas_vazias += r.pernas_vazias || 0;
     t.custo_cavalo += r.custo_cavalo || 0; t.custo_carreta += r.custo_carreta || 0; t.frete_terceiros += r.frete_terceiros || 0;
     t.rec_frota += r.rec_frota || 0; t.rec_agregado += r.rec_agregado || 0; t.rec_carreteiro += r.rec_carreteiro || 0;
     CC_COMP.forEach(c => { t[c.k] = (t[c.k] || 0) + (r[c.k] || 0); });
@@ -473,6 +491,7 @@ function totais(arr) {
   // Cavalo com Agregado: o resultado desconta o que a Rizza paga (cavalo da frota, rastreador, carreta)
   if (DADOS && DADOS.custos_rizza) t.resultado -= t.custo_cavalo + t.rastreador + t.custo_carreta;
   t.margem = t.faturamento ? t.resultado / t.faturamento : 0;
+  t.pct_vazio = pctVazio(t.km, t.km_vazio);
   t.rskm_frete = t.km ? t.pagamento / t.km : 0;
   t.custo_frota = t.pedagio + t.combustivel + t.arla + t.pessoal + t.manut_cavalo + t.seguro + t.rastreador + t.pneu + t.financiamento + t.custo_carreta;
   t.resultado_frota = t.faturamento - t.custo_frota;
@@ -529,6 +548,7 @@ function render() {
     <div class="kpi"><div class="l">Litros</div><div class="v">${fmtInt(t.litros)} L</div></div>
     <div class="kpi"><div class="l">KM Rodado <span style="opacity:.6">· rota</span></div><div class="v">${fmtKm(t.km)}</div></div>
     <div class="kpi"><div class="l">KM Abastec. <span style="opacity:.6">· hodôm.</span></div><div class="v">${fmtKm(t.km_hodometro)}</div></div>
+    ${kpiVazio(t)}
     <div class="kpi"><div class="l">R$/L</div><div class="v">${fmtBRL2(t.rsl)}</div></div>
     <div class="kpi"><div class="l">Km/L</div><div class="v">${t.kml.toFixed(2).replace('.', ',')}</div></div>`;
   } else if (carretaCusto) {
@@ -545,6 +565,7 @@ function render() {
     <div class="kpi"><div class="l">Result. Carreta</div><div class="v ${t.resultado_carreta >= 0 ? 'pos' : 'neg'}">${fmtBRL(t.resultado_carreta)}</div></div>
     <div class="kpi"><div class="l">Margem</div><div class="v">${fmtPct(t.margem_carreta)}</div></div>
     <div class="kpi"><div class="l">KM Rodado</div><div class="v">${fmtKm(t.km)}</div></div>
+    ${kpiVazio(t)}
     <div class="kpi"><div class="l">Viagens</div><div class="v">${fmtInt(t.viagens)}</div></div>`;
   } else {
     kpisHTML = `
@@ -559,6 +580,7 @@ function render() {
     <div class="kpi"><div class="l">Resultado</div><div class="v ${t.resultado >= 0 ? 'pos' : 'neg'}">${fmtBRL(t.resultado)}</div></div>
     <div class="kpi"><div class="l">Margem</div><div class="v">${fmtPct(t.margem)}</div></div>
     <div class="kpi"><div class="l">KM Rodado</div><div class="v">${fmtKm(t.km)}</div></div>
+    ${kpiVazio(t)}
     <div class="kpi"><div class="l">R$/km Frete</div><div class="v">${fmtBRL2(t.rskm_frete)}</div></div>
     <div class="kpi"><div class="l">Viagens</div><div class="v">${fmtInt(t.viagens)}</div></div>`;
   }
@@ -811,6 +833,7 @@ function renderTabela(arr, t) {
     ${colProp}
     <th onclick="ordenar('viagens')">Viagens${setaOrd('viagens')}</th>
     <th onclick="ordenar('km')">KM${setaOrd('km')}</th>
+    ${thVazio()}
     <th onclick="ordenar('faturamento')">Faturamento${setaOrd('faturamento')}</th>
     <th onclick="ordenar('pagamento')">Pagamento${setaOrd('pagamento')}</th>
     <th onclick="ordenar('retencao')">Retenção${setaOrd('retencao')}</th>
@@ -822,7 +845,7 @@ function renderTabela(arr, t) {
 
   const tb = document.getElementById('tbody');
   if (!arr.length) {
-    tb.innerHTML = `<tr><td colspan="${(showProp ? 13 : 12) + (rz ? 2 + CC_COMP.length : 0)}" class="empty-state">Nenhum registro no período/recorte.</td></tr>`;
+    tb.innerHTML = `<tr><td colspan="${(showProp ? 15 : 14) + (rz ? 2 + CC_COMP.length : 0)}" class="empty-state">Nenhum registro no período/recorte.</td></tr>`;
     document.getElementById('tfoot').innerHTML = '';
     return;
   }
@@ -842,6 +865,7 @@ function renderTabela(arr, t) {
       ${cellProp}
       <td>${fmtInt(r.viagens)}</td>
       <td>${fmtInt(r.km)}</td>
+      ${tdVazio(r)}
       <td class="bar"><div class="barfill" style="width:${w}%"></div><span>${fmtBRL(r.faturamento)}</span></td>
       <td>${r.pagamento ? fmtBRL(r.pagamento) : '—'}</td>
       <td>${r.retencao ? fmtBRL(r.retencao) : '—'}</td>
@@ -858,7 +882,7 @@ function renderTabela(arr, t) {
 
   document.getElementById('tfoot').innerHTML = `<tr>
     <td>Total (${arr.length})</td><td></td>${showProp ? '<td></td>' : ''}
-    <td>${fmtInt(t.viagens)}</td><td>${fmtInt(t.km)}</td>
+    <td>${fmtInt(t.viagens)}</td><td>${fmtInt(t.km)}</td>${totVazio(t)}
     <td>${fmtBRL(t.faturamento)}</td><td>${fmtBRL(t.pagamento)}</td><td>${fmtBRL(t.retencao)}</td><td>${fmtBRL(t.vale_pedagio)}</td>
     ${rz ? `<td>${fmtBRL(t.custo_cavalo)}</td><td>${fmtBRL(t.rastreador)}</td>${ccTot(t)}` : ''}<td>${fmtBRL(t.resultado)}</td>
     <td>${fmtPct(t.margem)}</td><td>${t.faturamento ? fmtPct(t.pagamento / t.faturamento) : '—'}</td><td>${t.km ? fmtBRL2(t.pagamento / t.km) : '—'}</td>
@@ -872,6 +896,7 @@ function renderTabelaFrota(arr, t) {
     <th onclick="ordenar('dim')">Cavalo${setaOrd('dim')}</th>
     <th onclick="ordenar('viagens')">Viagens${setaOrd('viagens')}</th>
     <th onclick="ordenar('km')">KM Rota${setaOrd('km')}</th>
+    ${thVazio()}
     <th onclick="ordenar('km_hodometro')">KM Abast.${setaOrd('km_hodometro')}</th>
     <th onclick="ordenar('faturamento')">Faturamento${setaOrd('faturamento')}</th>
     <th onclick="ordenar('pedagio')">Pedágio${setaOrd('pedagio')}</th>
@@ -893,7 +918,7 @@ function renderTabelaFrota(arr, t) {
 
   const tb = document.getElementById('tbody');
   if (!arr.length) {
-    tb.innerHTML = `<tr><td colspan="${19 + CC_COMP.length}" class="empty-state">Nenhum registro no período/recorte.</td></tr>`;
+    tb.innerHTML = `<tr><td colspan="${21 + CC_COMP.length}" class="empty-state">Nenhum registro no período/recorte.</td></tr>`;
     document.getElementById('tfoot').innerHTML = '';
     return;
   }
@@ -905,6 +930,7 @@ function renderTabelaFrota(arr, t) {
       <td title="${String(r.dim).replace(/"/g, '&quot;')}">${r.dim}</td>
       <td>${fmtInt(r.viagens)}</td>
       <td>${fmtInt(r.km)}</td>
+      ${tdVazio(r)}
       <td>${r.km_hodometro ? fmtInt(r.km_hodometro) : '—'}</td>
       <td class="bar"><div class="barfill" style="width:${w}%"></div><span>${fmtBRL(r.faturamento)}</span></td>
       <td>${r.pedagio ? fmtBRL(r.pedagio) : '—'}</td>
@@ -926,7 +952,7 @@ function renderTabelaFrota(arr, t) {
   }).join('');
 
   document.getElementById('tfoot').innerHTML = `<tr>
-    <td>Total (${arr.length})</td><td>${fmtInt(t.viagens)}</td><td>${fmtInt(t.km)}</td><td>${fmtInt(t.km_hodometro)}</td>
+    <td>Total (${arr.length})</td><td>${fmtInt(t.viagens)}</td><td>${fmtInt(t.km)}</td>${totVazio(t)}<td>${fmtInt(t.km_hodometro)}</td>
     <td>${fmtBRL(t.faturamento)}</td><td>${fmtBRL(t.pedagio)}</td><td>${fmtBRL(t.combustivel)}</td>
     <td>${fmtInt(t.litros)} L</td><td>${fmtBRL(t.arla)}</td>
     <td>${fmtBRL(t.pessoal)}</td><td>${fmtBRL(t.manut_cavalo)}</td>
@@ -946,6 +972,7 @@ function renderTabelaCarreta(arr, t) {
     <th onclick="ordenar('tipo')">Tipo${setaOrd('tipo')}</th>
     <th onclick="ordenar('viagens')">Viagens${setaOrd('viagens')}</th>
     <th onclick="ordenar('km')">KM${setaOrd('km')}</th>
+    ${thVazio()}
     <th onclick="ordenar('faturamento')">Faturamento${setaOrd('faturamento')}</th>
     <th onclick="ordenar('pagamento')">Pagamento${setaOrd('pagamento')}</th>
     <th onclick="ordenar('retencao')">Retenção${setaOrd('retencao')}</th>
@@ -960,7 +987,7 @@ function renderTabelaCarreta(arr, t) {
 
   const tb = document.getElementById('tbody');
   if (!arr.length) {
-    tb.innerHTML = `<tr><td colspan="14" class="empty-state">Nenhum registro no período/recorte.</td></tr>`;
+    tb.innerHTML = `<tr><td colspan="16" class="empty-state">Nenhum registro no período/recorte.</td></tr>`;
     document.getElementById('tfoot').innerHTML = '';
     return;
   }
@@ -973,6 +1000,7 @@ function renderTabelaCarreta(arr, t) {
       <td><span class="pill ${r.tipo}">${r.tipo}</span></td>
       <td>${fmtInt(r.viagens)}</td>
       <td>${fmtInt(r.km)}</td>
+      ${tdVazio(r)}
       <td class="bar"><div class="barfill" style="width:${w}%"></div><span>${fmtBRL(r.faturamento)}</span></td>
       <td>${r.pagamento ? fmtBRL(r.pagamento) : '—'}</td>
       <td>${r.retencao ? fmtBRL(r.retencao) : '—'}</td>
@@ -987,7 +1015,7 @@ function renderTabelaCarreta(arr, t) {
   }).join('');
 
   document.getElementById('tfoot').innerHTML = `<tr>
-    <td>Total (${arr.length})</td><td></td><td>${fmtInt(t.viagens)}</td><td>${fmtInt(t.km)}</td>
+    <td>Total (${arr.length})</td><td></td><td>${fmtInt(t.viagens)}</td><td>${fmtInt(t.km)}</td>${totVazio(t)}
     <td>${fmtBRL(t.faturamento)}</td><td>${fmtBRL(t.pagamento)}</td><td>${fmtBRL(t.retencao)}</td><td>${fmtBRL(t.vale_pedagio)}</td><td>${fmtBRL(t.manut_carreta)}</td>
     <td>${fmtBRL(t.pneu)}</td>
     <td>${fmtBRL(t.financiamento)}</td><td>${fmtBRL(t.tres_s)}</td>
@@ -1106,6 +1134,7 @@ function renderDrawer(d) {
   if (k.frete) chips += dChip('Frete', fmtBRL(k.frete));
   if (k.km != null) chips += dChip('KM', fmtInt(k.km));
   if (k.viagens != null) chips += dChip('Viagens', fmtInt(k.viagens));
+  if (d.vazio && !d.vazio.erro) chips += dChip('KM vazio', fmtInt(d.vazio.km) + (k.km ? ` <span style="opacity:.6">· ${fmtPct(pctVazio(k.km, d.vazio.km))}</span>` : ''));
   if (k.frota != null) chips += dChip('Frota', fmtInt(k.frota));
   if (cons) {
     chips += dChip('Consumo', cons.km_por_litro ? cons.km_por_litro.toFixed(2).replace('.', ',') + ' km/L' : '—');
@@ -1126,6 +1155,8 @@ function renderDrawer(d) {
     { h: 'Rota', f: r => esc((r.origem || '—') + ' → ' + (r.destino || '—')) }, { h: 'Cliente', f: r => esc(r.cliente) },
     { h: 'Receita', f: r => fmtBRL(r.receita) }, { h: 'KM', f: r => fmtInt(r.km) },
   ], d.cargas));
+
+  if (d.vazio) html += secVazio(d);
 
   if (d.abastecimentos) html += dSec('Abastecimentos', d.abastecimentos.length, miniTable([
     { h: 'Data', f: r => fmtData(r.data) },
@@ -1153,6 +1184,34 @@ function renderDrawer(d) {
   }
 
   document.getElementById('drawerBody').innerHTML = html;
+}
+
+// Km vazio no painel: cada perna (abre a ficha da viagem) + a conferência pelo odômetro do rastreador
+function secVazio(d) {
+  const vz = d.vazio;
+  if (vz.erro) return dSec('Km vazio (pernas do Embarques)', 0, `<div class="dsec-empty" style="color:var(--red)">Erro: ${esc(vz.erro)}</div>`);
+  const dataBR = s => s ? String(s).slice(0, 10).split('-').reverse().join('/') : '—';
+  const c = vz.conferencia;
+  let conf = '';
+  if (c && c.odometro) {
+    conf = `<div class="vz-conf">Conferência pelo odômetro do rastreador (${fmtInt(c.dias_odometro)} dias com leitura): rodou <b>${fmtKm(c.odometro)}</b>.
+      Carregado no Embarques ${fmtKm(c.carregado)} (${fmtInt(c.cargas)} cargas, rota planejada) + vazio ${fmtKm(c.vazio)} = <b>${fmtPct(c.cobertura)}</b> do odômetro
+      (sem o vazio: ${fmtPct(c.cobertura_sem_vazio)}). Perto de 100%: o vazio explica o que faltava. Bem abaixo: andou sem documento
+      (oficina, pátio, troca de carreta). Bem acima: viagem atravessando o mês ou rastreador com buraco.</div>`;
+  } else if (c) {
+    conf = `<div class="vz-conf">Sem odômetro do rastreador para esta placa no período: não há como conferir o km pelo aparelho.</div>`;
+  }
+  const cols = [
+    { h: 'Perna', f: r => `<a href="/viagem/${encodeURIComponent(r.numero)}" target="_blank" rel="noopener" style="color:var(--accent)">${esc(r.numero)}</a>${r.manual ? ' <span style="color:var(--text-dim)">(à mão)</span>' : ''}` },
+    { h: 'Data', f: r => dataBR(r.data) },
+    { h: 'Tipo', f: r => `<span class="pill-sm ${r.tipo}">${esc(r.tipo)}</span>` },
+    { h: 'De → Para', f: r => esc(r.origem + ' → ' + r.destino) },
+  ];
+  if (d.dim !== 'cavalo') cols.push({ h: 'Cavalo', f: r => esc(r.cavalo) });
+  if (d.dim !== 'carreta') cols.push({ h: 'Carreta', f: r => esc((r.carretas || []).join(' + ')) });
+  if (d.dim !== 'motorista') cols.push({ h: 'Motorista', f: r => esc(r.motorista) });
+  cols.push({ h: 'KM rota', f: r => r.sem_km ? 'sem rota' : fmtInt(r.km) });
+  return dSec(`Km vazio (pernas do Embarques) · ${fmtKm(vz.km)}`, vz.n, conf + miniTable(cols, vz.pernas));
 }
 
 function renderDrawerCliente(d) {
@@ -1212,23 +1271,23 @@ function exportarCsv() {
   const num = v => Number(v || 0).toFixed(2).replace('.', ',');
   let cab, linhaFn;
   if (DADOS.custos_frota) {
-    cab = ['Cavalo', 'Viagens', 'KM Rota', 'KM Abast', 'Faturamento', 'Pedagio', 'Combustivel', 'Litros', 'Arla', 'Pessoal', 'Manut Cavalo', 'Seguro', 'Rastreador', 'Pneu', 'Financiamento', ...CC_COMP.map(c => c.l), 'R$/L', 'Km/L', 'Resultado Frota', 'Margem%'];
-    linhaFn = r => [`"${r.dim}"`, r.viagens, num(r.km), num(r.km_hodometro), num(r.faturamento), num(r.pedagio), num(r.combustivel), num(r.litros), num(r.arla), num(r.pessoal), num(r.manut_cavalo), num(r.seguro), num(r.rastreador), num(r.pneu), num(r.financiamento), ...CC_COMP.map(c => num(r[c.k])), num(r.rsl), num(r.kml), num(r.resultado_frota), num((r.margem_frota || 0) * 100)];
+    cab = ['Cavalo', 'Viagens', 'KM Rota', 'KM Vazio', '% Vazio', 'KM Abast', 'Faturamento', 'Pedagio', 'Combustivel', 'Litros', 'Arla', 'Pessoal', 'Manut Cavalo', 'Seguro', 'Rastreador', 'Pneu', 'Financiamento', ...CC_COMP.map(c => c.l), 'R$/L', 'Km/L', 'Resultado Frota', 'Margem%'];
+    linhaFn = r => [`"${r.dim}"`, r.viagens, num(r.km), num(r.km_vazio), num(r.pct_vazio * 100), num(r.km_hodometro), num(r.faturamento), num(r.pedagio), num(r.combustivel), num(r.litros), num(r.arla), num(r.pessoal), num(r.manut_cavalo), num(r.seguro), num(r.rastreador), num(r.pneu), num(r.financiamento), ...CC_COMP.map(c => num(r[c.k])), num(r.rsl), num(r.kml), num(r.resultado_frota), num((r.margem_frota || 0) * 100)];
   } else if (DADOS.custos_carreta) {
-    cab = ['Carreta', 'Rizza', 'Tipo', 'Viagens', 'KM', 'Faturamento', 'Pagamento', 'Retencao', 'Pedagio', 'Manut Carreta', 'Pneu', 'Financiamento', '3S', 'Resultado Carreta', 'Margem%'];
-    linhaFn = r => [`"${r.dim}"`, r.rizza ? 'S' : 'N', r.tipo, r.viagens, num(r.km), num(r.faturamento), num(r.pagamento), num(r.retencao), num(r.vale_pedagio), num(r.manut_carreta), num(r.pneu), num(r.financiamento), num(r.tres_s), num(r.resultado_carreta), num((r.margem_carreta || 0) * 100)];
+    cab = ['Carreta', 'Rizza', 'Tipo', 'Viagens', 'KM', 'KM Vazio', '% Vazio', 'Faturamento', 'Pagamento', 'Retencao', 'Pedagio', 'Manut Carreta', 'Pneu', 'Financiamento', '3S', 'Resultado Carreta', 'Margem%'];
+    linhaFn = r => [`"${r.dim}"`, r.rizza ? 'S' : 'N', r.tipo, r.viagens, num(r.km), num(r.km_vazio), num(r.pct_vazio * 100), num(r.faturamento), num(r.pagamento), num(r.retencao), num(r.vale_pedagio), num(r.manut_carreta), num(r.pneu), num(r.financiamento), num(r.tres_s), num(r.resultado_carreta), num((r.margem_carreta || 0) * 100)];
   } else if (DADOS.custos_cliente) {
     cab = ['Cliente', 'Raiz CNPJ', 'Viagens', 'Receita', 'Rec Frota', 'Rec Agregado', 'Rec Carreteiro', 'Frete Terceiros', 'Custo Cavalo', 'Custo Carreta', 'Custo Frota', 'Resultado', 'Margem%'];
     linhaFn = r => [`"${r.dim}"`, r.cnpj_raiz || '', r.viagens, num(r.faturamento), num(r.rec_frota), num(r.rec_agregado), num(r.rec_carreteiro), num(r.frete_terceiros), num(r.custo_cavalo), num(r.custo_carreta), num(r.custo_frota), num(r.resultado), num((r.margem || 0) * 100)];
   } else {
     const showProp = DIM === 'cavalo';
     const rz = !!DADOS.custos_rizza;
-    cab = [DIM_LABEL[DIM], 'Tipo', ...(showProp ? ['Proprietario'] : []), 'Viagens', 'KM', 'Faturamento', 'Pagamento', 'Retencao', 'Pedagio', ...(rz ? ['Custo Cavalo', 'Rastreador', ...CC_COMP.map(c => c.l)] : []), 'Resultado', 'Margem%', 'R$/km frete'];
+    cab = [DIM_LABEL[DIM], 'Tipo', ...(showProp ? ['Proprietario'] : []), 'Viagens', 'KM', 'KM Vazio', '% Vazio', 'Faturamento', 'Pagamento', 'Retencao', 'Pedagio', ...(rz ? ['Custo Cavalo', 'Rastreador', ...CC_COMP.map(c => c.l)] : []), 'Resultado', 'Margem%', 'R$/km frete'];
     linhaFn = r => {
       const margem = r.faturamento ? (r.resultado / r.faturamento) : 0;
       const rspagkm = r.km ? r.pagamento / r.km : 0;
       const prop = r.tipo === 'FROTA' ? '' : (r.prop_cavalo || '');
-      return [`"${r.dim}"`, r.tipo, ...(showProp ? [`"${prop}"`] : []), r.viagens, num(r.km), num(r.faturamento), num(r.pagamento), num(r.retencao), num(r.vale_pedagio), ...(rz ? [num(r.custo_cavalo), num(r.rastreador), ...CC_COMP.map(c => num(r[c.k]))] : []), num(r.resultado), num(margem * 100), num(rspagkm)];
+      return [`"${r.dim}"`, r.tipo, ...(showProp ? [`"${prop}"`] : []), r.viagens, num(r.km), num(r.km_vazio), num(r.pct_vazio * 100), num(r.faturamento), num(r.pagamento), num(r.retencao), num(r.vale_pedagio), ...(rz ? [num(r.custo_cavalo), num(r.rastreador), ...CC_COMP.map(c => num(r[c.k]))] : []), num(r.resultado), num(margem * 100), num(rspagkm)];
     };
   }
   const linhas = [cab.join(sep)];
