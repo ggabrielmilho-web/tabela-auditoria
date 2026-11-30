@@ -56,8 +56,9 @@ def ligado():
 
 def garantir_colunas(cur):
     global _HAS_COLS
-    for col, tipo in COLUNAS:
-        cur.execute(f"ALTER TABLE embarques_cargas ADD COLUMN IF NOT EXISTS {col} {tipo};")
+    import ddl_seguro                     # só o que falta, com lock_timeout (30/11/26 — ver ddl_seguro)
+    ddl_seguro.garantir(cur, ';\n'.join(f"ALTER TABLE embarques_cargas ADD COLUMN IF NOT EXISTS {col} {tipo}"
+                                         for col, tipo in COLUNAS))
     _HAS_COLS = True
 
 

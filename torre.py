@@ -60,6 +60,11 @@ GPS_ATUAL_H = 12.0                                      # posição até 12 h va
 R_PATIO_KM = 3.0                                        # pátio = Uberlândia (coordenada da Rizza)
 LIM_DOC_SEM_SAIDA_H = 12.0
 LIM_PARADA_ESTRADA_H = 2.0
+LIM_PARADA_ALTA_H = 4.0        # de dia: 2–4 h parado é MÉDIA (almoço, posto, fila — 30/11/26: duas ALTAS de 2,3 e
+                               # 2,8 h às 11 h da manhã); a partir de 4 h, ALTA. À noite a régua já é 11 h: ALTA.
+PARADA_JANELA_H = 72.0         # quanto olhar para trás para medir a parada: com 24 h, "parada há 24.0 h" era o TETO
+                               # da medição (nenhum movimento em 24 h), não a parada — C-2026-002778, 30/11/26
+NAO_FECHADA_FOLGA_H = 12.0     # carga do mesmo veículo criada até 12 h depois da saída não conta (manifestos do mesmo dia)
 LIM_PARADA_NOITE_H = 11.0      # 22h-6h (Brasília) é descanso: só acende passando da interjornada.
                                # Retrato de 19/09 à meia-noite: 10 "paradas na estrada" — motorista dormindo
 LIM_NO_DESTINO_H = 24.0        # caixa "no destino" e "Esperando no cliente"
@@ -80,6 +85,20 @@ TERCEIRO_LIVRE_H = 48.0        # terceiro que entregou fica em "livres" até 48 
 
 ATIVAS = ('Aberta', 'Em rota', 'No destino', 'Desengatada')
 BRT = timedelta(hours=3)
+
+
+def _idade(h):
+    """Horas → texto no MESMO formato da coluna da tela (`fmtIdade` do embarques-torre.html): "48 min", "12h06",
+    "3,1 d". Antes os textos diziam "74.9 h" e "24.0 h" ao lado de "3,1 d" (30/11/26)."""
+    if h is None:
+        return '—'
+    if h < 1:
+        return f'{round(h * 60)} min'
+    if h < 48:
+        hh, mm = int(h), round((h % 1) * 60)
+        hh, mm = (hh + 1, 0) if mm == 60 else (hh, mm)
+        return f'{hh}h{mm:02d}'
+    return f'{h / 24:.1f} d'.replace('.', ',')
 
 
 def _dia_brt(t):
@@ -163,6 +182,42 @@ def _cargas(cur, t, retrato):
         c['etapa'] = _etapa_pelas_datas(c, t) if retrato else _etapa_viva(c)
         out.append(c)
     return out
+
+
+def _marcar_nao_fechadas(cur, t, cargas):
+    """VIAGEM NÃO FECHADA (30/11/26). Carga `Aberta`/`Em rota` cujo VEÍCULO já tem carga mais nova não está
+    atrasada: ficou aberta. C-2026-002640 e C-002668 apareciam como "Atrasando" há 4–5 dias com o veículo
+    tendo feito 4–5 cargas depois (a mais próxima do destino foi 570 e 123 km). O motor não fecha quando a
+    carga nova é só do CAVALO (com outra carreta): pela regra, é desengate e "a viagem da carreta continua" —
+    e o gatilho de desengate por GPS está desligado desde 19/09. Marca `c['nao_fechada']` com a carga mais
+    nova e por onde casou ('carreta' manda sobre 'cavalo'). Só documento: sem GPS, sem custo."""
+    for c in cargas:
+        c['nao_fechada'] = None
+    alvo = [c for c in cargas if c['etapa'] in ('Aberta', 'Em rota')]
+    if not alvo:
+        return
+    desde = min(c['criado'] for c in alvo)
+    cur.execute("""SELECT numero, criado_em, carreta1_placa, cavalo_placa FROM embarques_cargas
+                    WHERE status <> 'Cancelada' AND NOT COALESCE(viagem_vazia, FALSE)
+                      AND criado_em > %s AND criado_em <= %s""", (desde, t))
+    novas = [dict(zip(('numero', 'criado', 'carreta', 'cavalo'), r)) for r in cur.fetchall()]
+    por = {'carreta': {}, 'cavalo': {}}
+    for x in novas:
+        for papel in ('carreta', 'cavalo'):
+            k = pl.mercosul(x[papel] or '')
+            if k:
+                por[papel].setdefault(k, []).append(x)
+    for c in alvo:
+        piso = (c['saida'] or c['criado']) + timedelta(hours=NAO_FECHADA_FOLGA_H)
+        for papel in ('carreta', 'cavalo'):
+            k = pl.mercosul(c[papel] or '')
+            achadas = ([x for x in por[papel].get(k, []) if x['numero'] != c['numero'] and x['criado'] > piso]
+                       if k else [])
+            if achadas:
+                x = min(achadas, key=lambda x: x['criado'])
+                c['nao_fechada'] = {'via': papel, 'numero': x['numero'], 'criado': x['criado'],
+                                    'mais': len(achadas) - 1}
+                break
 
 
 def _horas_viagem(c):
@@ -298,17 +353,24 @@ def caixas(t, cargas, ordens, retrato):
     doc = [c for c in ativas if c['etapa'] == 'Aberta']
     trans = [c for c in ativas if c['etapa'] in ('Em rota', 'Desengatada')]
     rota = [c for c in trans if c['etapa'] == 'Em rota']
+    com_agenda = sum(1 for c in rota if c.get('agenda'))      # "X de Y em rota com entrega agendada": todas
+    # viagem não fechada (o veículo já está em outra carga) não é atraso: conta à parte (30/11/26)
+    doc_nf = [c for c in doc if c.get('nao_fechada')]
+    rota_nf = [c for c in rota if c.get('nao_fechada')]
+    doc = [c for c in doc if not c.get('nao_fechada')]
+    rota = [c for c in rota if not c.get('nao_fechada')]
     dest = [c for c in ativas if c['etapa'] == 'No destino']
     out = {
         'coletas': col,
         'documento_sem_saida': {
-            'estoque': len(doc),
+            'estoque': len(doc) + len(doc_nf),
             'hoje_entraram': sum(1 for c in cargas if no_dia(c['criado'])),
             'hoje_sairam': sum(1 for c in cargas if no_dia(c['saida'])),
-            'mais_12h': sum(1 for c in doc if (_h(t, c['criado']) or 0) >= LIM_DOC_SEM_SAIDA_H),
+            'mais_12h': sum(1 for c in doc if (_h(t, c['criado']) or 0) >= LIM_DOC_SEM_SAIDA_H),  # sem as não fechadas
             # nem saiu e a entrega agendada já passou / já não cabe na viagem
             'agenda_vencida': sum(1 for c in doc if c.get('agenda') and _atrasando(c, t)),
             'vai_atrasar': sum(1 for c in doc if vai_atrasar(c, t)),
+            'nao_fechadas': len(doc_nf),
         },
         'em_transito': {
             'estoque': len(trans),
@@ -317,8 +379,9 @@ def caixas(t, cargas, ordens, retrato):
             'atrasando': sum(1 for c in rota if _atrasando(c, t)),
             'atrasando_agenda': sum(1 for c in rota if c.get('agenda') and _atrasando(c, t)),
             'vai_atrasar': sum(1 for c in rota if vai_atrasar(c, t)),
-            'com_agenda': sum(1 for c in rota if c.get('agenda')),
+            'com_agenda': com_agenda,
             'desengatadas': sum(1 for c in trans if c['etapa'] == 'Desengatada'),
+            'nao_fechadas': len(rota_nf),
         },
         'no_destino': {
             'estoque': len(dest),
@@ -699,6 +762,25 @@ def excecoes(cur, t, cargas, ordens, frota_):
             continue
         ref, rota = c['numero'], f"{c['origem'] or '?'} → {c['destino'] or '?'}"
         alvo.clear(); alvo.update(id=c['id'], etapa=c['etapa'], carga=c)
+        nf = c.get('nao_fechada')
+        if nf:
+            # o veículo já está em outra carga: atraso, parada e sinal desta não dizem mais nada — o que há para
+            # fazer é encerrar (ou lançar o desengate). Uma linha só, no lugar das outras (30/11/26).
+            mais = f" (+{nf['mais']} depois)" if nf['mais'] else ''
+            quando = f"{nf['criado'] - BRT:%d/%m}"
+            if c['etapa'] == 'Aberta':
+                # nunca saiu: não há desengate a lançar — ou a viagem foi feita por outro conjunto, ou não aconteceu
+                quem = f"a carreta {c['carreta']}" if nf['via'] == 'carreta' else f"o cavalo {c['cavalo']}"
+                por_que = (f"{quem} já está na {nf['numero']} (desde {quando}){mais} e esta carga nunca saiu — "
+                           f"confira se a viagem foi feita por outro conjunto ou se o manifesto caiu")
+            elif nf['via'] == 'carreta':
+                por_que = (f"a carreta {c['carreta']} já está na {nf['numero']} (desde {quando}){mais} — "
+                           f"esta viagem ficou aberta: confira e encerre")
+            else:
+                por_que = (f"o cavalo {c['cavalo']} já saiu com outra carreta na {nf['numero']} (desde {quando}){mais} — "
+                           f"a carreta {c['carreta'] or '?'} pode ter ficado sem o desengate lançado")
+            add('media', 'Viagem não fechada', ref, rota, por_que, _h(t, nf['criado']), c['embarcador'])
+            continue
         if c['etapa'] == 'Aberta':
             h = _h(t, c['criado'])
             if h is not None and h >= LIM_DOC_SEM_SAIDA_H:
@@ -711,7 +793,7 @@ def excecoes(cur, t, cargas, ordens, frota_):
                         h, c['embarcador'])
                 else:
                     add('media', 'Documento sem saída', ref, rota,
-                        f"carga existe há {h:.0f} h e o GPS não mostrou a saída", h, c['embarcador'])
+                        f"carga existe há {_idade(h)} e o GPS não mostrou a saída", h, c['embarcador'])
             _exc_prazo(add, c, t, ref, rota)
         elif c['etapa'] == 'Em rota':
             _exc_prazo(add, c, t, ref, rota)
@@ -721,18 +803,23 @@ def excecoes(cur, t, cargas, ordens, frota_):
             if f and f['estado'] == 'parada fora' and f['lat'] is not None:
                 # mesmo aparelho da posição (30/11/26): a linha da frota com `via` cavalo media a carreta muda
                 placa_p = f.get('placa_gps') or (c['cavalo'] if f.get('via') == 'cavalo' and c['cavalo'] else c['carreta'])
-                parada_h = _tempo_parado(cur, placa_p, t, camada='placa_gps' in f)
+                parada_h = _tempo_parado(cur, placa_p, t, janela_h=PARADA_JANELA_H, camada='placa_gps' in f)
                 d_dst = geocoding.km_entre(f['lat'], f['lng'], float(c['dlat']), float(c['dlng'])) if c['dlat'] else None
                 d_org = geocoding.km_entre(f['lat'], f['lng'], float(c['olat']), float(c['olng'])) if c['olat'] else None
                 hora_brt = (t - BRT).hour
                 limite = LIM_PARADA_NOITE_H if (hora_brt >= 22 or hora_brt < 6) else LIM_PARADA_ESTRADA_H
                 if parada_h >= limite and (d_dst or 0) > 30 and (d_org or 0) > 30:
-                    add('alta', 'Parada na estrada', ref, rota,
-                        f"parada há {parada_h:.1f} h a {d_dst:.0f} km do destino, longe da origem",
+                    noite = limite == LIM_PARADA_NOITE_H
+                    grav = 'alta' if (noite or parada_h >= LIM_PARADA_ALTA_H) else 'media'
+                    quanto = (f"mais de {_idade(PARADA_JANELA_H)}" if parada_h >= PARADA_JANELA_H - 0.01
+                              else _idade(parada_h))
+                    add(grav, 'Parada na estrada', ref, rota,
+                        f"parada há {quanto} a {d_dst:.0f} km do destino, longe da origem",
                         parada_h, c['embarcador'])
             if f and f['estado'] == 'sem sinal':
                 add('sensor', 'Rastreador sem sinal', f.get('placa_gps') or c['carreta'], f'{ref} em viagem',
-                    f"última posição há {f['posicao_idade_h'] or '—'} h — a viagem segue pelo documento",
+                    (f"última posição há {_idade(f['posicao_idade_h'])}" if f['posicao_idade_h'] is not None
+                     else "nenhuma posição registrada") + " — a viagem segue pelo documento",
                     f['posicao_idade_h'], sensor=True)
         elif c['etapa'] == 'No destino':
             h = _h(t, c['chegada'])
@@ -740,17 +827,26 @@ def excecoes(cur, t, cargas, ordens, frota_):
             if c['tipo'] == 'Terceiro' and (s is None or s > SEM_POSICAO_H) and h is not None and h > SEM_POSICAO_H:
                 # TERCEIRO MUDO NO DESTINO (30/11/26): o terceiro perde o sinal quase sempre que a GR encerra a
                 # SM no destino — não é pendência de ninguém. Aviso explicado até o motor concluir (12 h mudo).
-                mudo = f"há {s / 24:.0f} d" if s and s >= 48 else (f"há {s:.0f} h" if s else 'nenhuma posição')
+                mudo = f"há {_idade(s)}" if s is not None else 'nenhuma posição'
+                # o que o robô faz depende da chave e de a carga ainda estar na janela dele: passou da conta, não promete
+                mudo_h = float(os.getenv('EMBARQUES_TERCEIRO_MUDO_H', '0') or 0)
+                if mudo_h and (s is not None and s <= mudo_h + 12):
+                    depois = f"o robô conclui com {mudo_h:.0f} h sem posição"
+                elif mudo_h:
+                    depois = ("o robô não conseguiu concluir sozinho (último ponto fora do destino ou carga fora da "
+                              "janela de revisão) — confira e encerre")
+                else:
+                    depois = "não é pendência da viagem"
                 add('baixa', 'Terceiro sem posição no destino', ref, rota,
                     f"chegou {c['chegada'] - BRT:%d/%m %H:%M} e está sem posição ({mudo}) — o terceiro costuma "
-                    f"perder o sinal quando a GR encerra a SM; o robô conclui com 12 h sem posição", s, c['embarcador'])
+                    f"perder o sinal quando a GR encerra a SM; {depois}", s, c['embarcador'])
             elif h is not None and h >= LIM_ESPERANDO_H:
                 add('media', 'Esperando no cliente', ref, rota,
-                    f"{h:.0f} h no destino sem conclusão", h, c['embarcador'])
+                    f"{_idade(h)} no destino sem conclusão", h, c['embarcador'])
         elif c['etapa'] == 'Desengatada':
             h = _h(t, c['desengate'] or c['atualizado'])
             if h is not None and h >= LIM_DESENGATADA_D * 24:
-                add('media', 'Desengatada', ref, rota, f"sem cavalo há {h / 24:.1f} dias", h, c['embarcador'])
+                add('media', 'Desengatada', ref, rota, f"sem cavalo há {_idade(h)}", h, c['embarcador'])
     # 'baixa' = viagem local (aviso, não problema). Gravidade fora da lista vai para o fim em vez de
     # derrubar a torre inteira (06/11/2026: KeyError 'baixa' deixou a tela vazia).
     ordem = {'alta': 0, 'media': 1, 'sensor': 2, 'baixa': 3}
@@ -903,6 +999,7 @@ def montar(cur, dia=None, agora=None):
     t = (datetime.combine(dia + timedelta(days=1), datetime.min.time()) + BRT - timedelta(seconds=1)
          if retrato else agora)
     cargas = _cargas(cur, t, retrato)
+    _marcar_nao_fechadas(cur, t, cargas)
     ordens = _ordens_do_dia(cur, t)
     fr = frota(cur, t, cargas, ordens)
     out = {

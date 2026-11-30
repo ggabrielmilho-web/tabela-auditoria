@@ -139,13 +139,18 @@ CAMPOS = tuple(c for c, _ in COLUNAS)
 
 
 def garantir_tabelas(cur):
-    cur.execute(DDL)
-    cur.execute(DDL_META)
+    import ddl_seguro                     # só o que falta, com lock_timeout (30/11/26 — ver ddl_seguro)
+    ddl_seguro.garantir(cur, DDL)
+    ddl_seguro.garantir(cur, DDL_META)
 
 
 def garantir_colunas(cur):
-    for col, tipo in COLUNAS:
-        cur.execute(f"ALTER TABLE embarques_cargas ADD COLUMN IF NOT EXISTS {col} {tipo}")
+    """30/11/26: o motor rodava este ALTER no início de CADA rodada (`preparar`) e só fazia COMMIT depois da
+    geocodificação, dos pátios e do aprendizado — a `embarques_cargas` ficava com trava EXCLUSIVA esse tempo
+    todo; atrás de uma leitura longa, a fila derrubou o banco (30/11 10:15). Agora só o que falta, com limite."""
+    import ddl_seguro
+    ddl_seguro.garantir(cur, ';\n'.join(f"ALTER TABLE embarques_cargas ADD COLUMN IF NOT EXISTS {col} {tipo}"
+                                         for col, tipo in COLUNAS))
 
 
 def colunas_existem(cur):

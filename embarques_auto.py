@@ -608,12 +608,17 @@ def garantir_colunas(cur):
     """DDL idempotente (mesmo padrão do init_db.py).
 
     `manifesto_origem` com índice ÚNICO é o que torna o job seguro de repetir:
-    rodar duas vezes o mesmo dia não duplica carga."""
-    cur.execute("ALTER TABLE embarques_cargas ADD COLUMN IF NOT EXISTS manifesto_origem VARCHAR(30);")
-    cur.execute("ALTER TABLE embarques_cargas ADD COLUMN IF NOT EXISTS ctrb_origem VARCHAR(20);")
-    cur.execute("ALTER TABLE embarques_cargas ADD COLUMN IF NOT EXISTS criada_por_robo BOOLEAN DEFAULT FALSE;")
-    cur.execute("ALTER TABLE embarques_cargas ADD COLUMN IF NOT EXISTS auto_incompleta BOOLEAN DEFAULT FALSE;")
-    cur.execute("ALTER TABLE embarques_cargas ADD COLUMN IF NOT EXISTS encerrada_motivo VARCHAR(30);")
+    rodar duas vezes o mesmo dia não duplica carga.
+
+    30/11/26: tudo por `ddl_seguro` — só o que falta, com `lock_timeout`. O ALTER "IF NOT EXISTS" pedia trava
+    EXCLUSIVA da `embarques_cargas` a cada rodada e a segurava até o COMMIT do robô: as telas paravam durante
+    o robô, e atrás de uma leitura longa a fila derrubou o banco (too many clients, 30/11 10:15)."""
+    import ddl_seguro
+    ddl = ["ALTER TABLE embarques_cargas ADD COLUMN IF NOT EXISTS manifesto_origem VARCHAR(30)",
+           "ALTER TABLE embarques_cargas ADD COLUMN IF NOT EXISTS ctrb_origem VARCHAR(20)",
+           "ALTER TABLE embarques_cargas ADD COLUMN IF NOT EXISTS criada_por_robo BOOLEAN DEFAULT FALSE",
+           "ALTER TABLE embarques_cargas ADD COLUMN IF NOT EXISTS auto_incompleta BOOLEAN DEFAULT FALSE",
+           "ALTER TABLE embarques_cargas ADD COLUMN IF NOT EXISTS encerrada_motivo VARCHAR(30)"]
     # COMO a chegada foi estabelecida. Ate 09/09/26 essa informacao era CALCULADA e jogada
     # fora: o motor sabia se a chegada veio de um ponto parado no raio, de um silencio depois
     # de entrar nele, ou da tolerancia de metropole — e gravava so o instante. A tela, o
@@ -621,14 +626,15 @@ def garantir_colunas(cur):
     # e como as reguas divergem. A conclusao ja tinha `encerrada_motivo` e a saida ja tinha
     # `saida_auto`; a chegada era a unica sem lastro declarado.
     # O vocabulario e o MESMO da `embarques_regua` — uma linguagem so.
-    cur.execute("ALTER TABLE embarques_cargas ADD COLUMN IF NOT EXISTS no_local_fonte VARCHAR(32);")
+    ddl.append("ALTER TABLE embarques_cargas ADD COLUMN IF NOT EXISTS no_local_fonte VARCHAR(32)")
     # De onde veio a SAÍDA (13/10/26): 'parada_gr' quando é o fim da parada da GR na cidade de origem
     # (EMBARQUES_PARADAS_GR); NULL = a régua de sempre (GPS, worker ou lançamento à mão).
     import fontes_gps as _fg
     if _fg.paradas_gr_ligado():
-        cur.execute("ALTER TABLE embarques_cargas ADD COLUMN IF NOT EXISTS saida_fonte VARCHAR(32);")
-    cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_cargas_manifesto_origem "
-                "ON embarques_cargas (manifesto_origem) WHERE manifesto_origem IS NOT NULL;")
+        ddl.append("ALTER TABLE embarques_cargas ADD COLUMN IF NOT EXISTS saida_fonte VARCHAR(32)")
+    ddl.append("CREATE UNIQUE INDEX IF NOT EXISTS ux_cargas_manifesto_origem "
+               "ON embarques_cargas (manifesto_origem) WHERE manifesto_origem IS NOT NULL")
+    ddl_seguro.garantir(cur, ';\n'.join(ddl))
     # Continuação/desengate de pátio (§24): colunas aditivas, só com a chave ligada.
     import embarques_continuacao as _ec
     if _ec.ligado():

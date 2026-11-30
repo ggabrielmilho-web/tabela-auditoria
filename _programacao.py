@@ -205,7 +205,10 @@ def atualizar(conn, dados, cadastro=None, ligacoes=None):
     from _locais import cnpj14
     from embarques_auto import _norm
     cur = conn.cursor()
-    cur.execute(DDL)
+    # 30/11/26: só o que falta, com lock_timeout — o DDL inteiro (com ALTERs) rodava a cada atualização do BI e
+    # segurava a `embarques_programacao` (Torre, aba Ordens) em trava exclusiva até o COMMIT da fita
+    import ddl_seguro
+    ddl_seguro.garantir(cur, DDL)
     cte = {str(r.get('serie_numero_ctrc') or '').strip(): r for r in dados.get('cte', {}).values()}
     manifestos = dados.get('manifesto', {})        # já indexado por _norm(CHAVE_MANIFESTO)
     vendidas = frozenset()

@@ -291,15 +291,17 @@ function caixas(d) {
         `<div class="l faint">${co.terceiros} de terceiro (fora do robô)</div>` },
     { id: 'documento_sem_saida', k: 'Documento sem saída', v: ds.estoque,
       f: `<span class="mais">+${ds.hoje_entraram}</span> <span class="menos">−${ds.hoje_sairam}</span> no dia`,
-      extra: barra([[ds.estoque - ds.mais_12h, 'var(--accent)', ds.estoque], [ds.mais_12h, 'var(--orange)', ds.estoque]]) +
-        `<div class="l">${ds.estoque - ds.mais_12h} há menos de 12 h</div>` +
+      extra: barra([[ds.estoque - ds.mais_12h - (ds.nao_fechadas || 0), 'var(--accent)', ds.estoque], [ds.mais_12h, 'var(--orange)', ds.estoque], [ds.nao_fechadas || 0, 'var(--yellow)', ds.estoque]]) +
+        `<div class="l">${ds.estoque - ds.mais_12h - (ds.nao_fechadas || 0)} há menos de 12 h</div>` +
+        (ds.nao_fechadas ? `<div class="l warn" title="o veículo já está em outra carga: esta ficou aberta">${ds.nao_fechadas} não fechadas (veículo já em outra carga)</div>` : '') +
         `<div class="l ${ds.mais_12h ? 'warn' : ''}">${ds.mais_12h} há mais de 12 h${ds.mais_12h ? ' ⚠' : ''}</div>` +
         (ds.agenda_vencida ? `<div class="l bad">${ds.agenda_vencida} com a entrega agendada já vencida ⚠</div>` : '') +
         (ds.vai_atrasar ? `<div class="l warn">${ds.vai_atrasar} não chegam mais na data agendada</div>` : '') },
     { id: 'em_transito', k: 'Em trânsito', v: tr.estoque,
       f: `<span class="mais">+${tr.hoje_entraram}</span> <span class="menos">−${tr.hoje_chegaram}</span> no dia`,
-      extra: barra([[tr.estoque - tr.atrasando, 'var(--green)', tr.estoque], [tr.atrasando, 'var(--orange)', tr.estoque]]) +
-        `<div class="l">${tr.estoque - tr.atrasando} no prazo</div>` +
+      extra: barra([[tr.estoque - tr.atrasando - (tr.nao_fechadas || 0), 'var(--green)', tr.estoque], [tr.atrasando, 'var(--orange)', tr.estoque], [tr.nao_fechadas || 0, 'var(--yellow)', tr.estoque]]) +
+        `<div class="l">${tr.estoque - tr.atrasando - (tr.nao_fechadas || 0)} no prazo</div>` +
+        (tr.nao_fechadas ? `<div class="l warn" title="o veículo já está em outra carga: esta ficou aberta (não é atraso)">${tr.nao_fechadas} não fechadas (veículo já em outra carga)</div>` : '') +
         `<div class="l ${tr.atrasando ? 'bad' : ''}">${tr.atrasando} atrasadas${tr.atrasando ? ' ⚠' : ''}` +
           `${tr.atrasando ? ` <span class="faint">(${tr.atrasando_agenda} pela agenda · ${tr.atrasando - tr.atrasando_agenda} pelos 600 km/dia)</span>` : ''}</div>` +
         (tr.vai_atrasar ? `<div class="l warn">${tr.vai_atrasar} vão atrasar (não chegam na data agendada)</div>` : '') +

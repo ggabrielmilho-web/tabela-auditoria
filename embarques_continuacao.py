@@ -107,10 +107,11 @@ def desengate_por_cavalo_ligado():
 # ── DDL (idempotente, aditiva) ───────────────────────────────────────────
 
 def garantir_colunas(cur):
-    cur.execute("ALTER TABLE embarques_cargas ADD COLUMN IF NOT EXISTS continua_em INTEGER;")
-    cur.execute("ALTER TABLE embarques_cargas ADD COLUMN IF NOT EXISTS desengate_local VARCHAR(10);")
-    cur.execute("CREATE INDEX IF NOT EXISTS ix_cargas_continua_em ON embarques_cargas (continua_em) "
-                "WHERE continua_em IS NOT NULL;")
+    import ddl_seguro                     # só o que falta, com lock_timeout (30/11/26 — ver ddl_seguro)
+    ddl_seguro.garantir(cur, """
+        ALTER TABLE embarques_cargas ADD COLUMN IF NOT EXISTS continua_em INTEGER;
+        ALTER TABLE embarques_cargas ADD COLUMN IF NOT EXISTS desengate_local VARCHAR(10);
+        CREATE INDEX IF NOT EXISTS ix_cargas_continua_em ON embarques_cargas (continua_em) WHERE continua_em IS NOT NULL;""")
     global _HAS_COLS
     _HAS_COLS = True
 
