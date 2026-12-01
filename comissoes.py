@@ -750,9 +750,41 @@ def existente(cur, resp_chave, mes):
     return _fech(r) if r else None
 
 
+# O que define a viagem para a conferência. `lin` fica de fora (inserir uma linha empurra as de baixo);
+# status, canhoto, pago e margem também (não entram na conta e mudam sem mexer no valor).
+_CAMPOS_ASSINATURA = ('ctrb', 'data', 'cliente', 'responsavel', 'motorista', 'veiculo', 'origem', 'destino') + _NUMERICOS
+
+
+def _assinatura(l):
+    return tuple(chave_ctrb(l.get('ctrb')) or l.get('ctrb') if c == 'ctrb' else l.get(c) for c in _CAMPOS_ASSINATURA)
+
+
+def herdar(antigas, novas, decisoes_antigas):
+    """Planilha corrigida no lugar de um rascunho (01/12/2026): a viagem que voltou IGUAL (mesmo CTRB e
+    mesmos valores, em qualquer linha) leva a decisão da versão anterior e fica marcada `igual_anterior`;
+    a que mudou ou é nova entra sem decisão, para ser olhada de novo.
+    `decisoes_antigas` = {chave: qualquer coisa}; devolve {chave_nova: o valor da chave antiga} — o 'X<ctrb>'
+    (CTRB de fora) não depende da linha e passa direto. Marca as `novas` no lugar."""
+    sobra = defaultdict(list)
+    for l in antigas:
+        sobra[_assinatura(l)].append(l['lin'])
+    herdadas = {k: v for k, v in decisoes_antigas.items() if k.startswith('X')}
+    for l in novas:
+        l.pop('igual_anterior', None)
+        fila = sobra.get(_assinatura(l))
+        if fila:
+            lin_antiga = fila.pop(0)
+            l['igual_anterior'] = True
+            d = decisoes_antigas.get(f'L{lin_antiga}')
+            if d is not None:
+                herdadas[f"L{l['lin']}"] = d
+    return herdadas
+
+
 def salvar_planilha(cur, responsavel, mes, arquivo, linhas, por):
     """Cria o fechamento (responsável, mês) ou troca a planilha de um rascunho. Aprovado não muda:
-    tem de ser reaberto antes. Trocar a planilha apaga as decisões (as linhas podem ter mudado)."""
+    tem de ser reaberto antes. Na troca, a viagem que não mudou mantém a decisão (`herdar`); a que
+    mudou volta sem decisão."""
     rk = nome_norm(responsavel)
     atual = existente(cur, rk, mes)
     total = round(sum(l.get('comissao') or 0 for l in linhas), 2)
@@ -760,12 +792,24 @@ def salvar_planilha(cur, responsavel, mes, arquivo, linhas, por):
         raise ValueError(f'A comissão de {atual["mes_rotulo"]} de {atual["responsavel"]} já foi aprovada. '
                          f'Reabra antes de trocar a planilha.')
     if atual:
+        fid = atual['id']
+        cur.execute('SELECT planilha FROM comissao_fechamento WHERE id = %s', (fid,))
+        antigas = cur.fetchone()[0] or []
+        cur.execute('SELECT chave, escolha, motivo, por, em FROM comissao_decisao WHERE fechamento_id = %s', (fid,))
+        dec_antigas = {r[0]: r[1:] for r in cur.fetchall()}
+        herdadas = herdar(antigas, linhas, dec_antigas)
+        iguais = sum(1 for l in linhas if l.get('igual_anterior'))
         cur.execute("""UPDATE comissao_fechamento SET planilha = %s, arquivo = %s, responsavel = %s,
                               total_planilha = %s, total_pagar = NULL, conferencia = NULL WHERE id = %s""",
-                    (json.dumps(linhas, ensure_ascii=False), arquivo, responsavel, total, atual['id']))
-        cur.execute('DELETE FROM comissao_decisao WHERE fechamento_id = %s', (atual['id'],))
-        _log(cur, atual['id'], None, 'planilha trocada', str(atual['linhas']), str(len(linhas)), por)
-        return atual['id'], True
+                    (json.dumps(linhas, ensure_ascii=False), arquivo, responsavel, total, fid))
+        cur.execute('DELETE FROM comissao_decisao WHERE fechamento_id = %s', (fid,))
+        for chave, (escolha, motivo, por_d, em) in herdadas.items():
+            cur.execute("""INSERT INTO comissao_decisao (fechamento_id, chave, escolha, motivo, por, em)
+                           VALUES (%s,%s,%s,%s,%s,%s)""", (fid, chave, escolha, motivo, por_d, em))
+        _log(cur, fid, None, 'planilha trocada', f"{atual['linhas']} linhas",
+             f'{len(linhas)} linhas · {arquivo or ""} · {iguais} iguais à anterior · '
+             f'{len(herdadas)} de {len(dec_antigas)} decisões mantidas', por)
+        return fid, True
     cur.execute("""INSERT INTO comissao_fechamento (resp_chave, responsavel, mes, arquivo, planilha, total_planilha, criado_por)
                    VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
                 (rk, responsavel, mes, arquivo, json.dumps(linhas, ensure_ascii=False), total, por))

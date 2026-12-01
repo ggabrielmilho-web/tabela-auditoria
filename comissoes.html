@@ -368,6 +368,7 @@
     S.tot = t;
   }
   function precisaDecisao(it) { return it.status === 'diverge' || it.alertas.length > 0; }
+  function igualAnterior(it) { return !!(it.planilha && it.planilha.igual_anterior); }
   function editavel() { return S.f && S.f.situacao === 'rascunho'; }
 
   function desenharFechamento() {
@@ -402,11 +403,22 @@
     if (aprov) h += '<div class="faixa ok">✓ Aprovada por <b>' + esc(f.aprovado_por) + '</b> em ' + esc(f.aprovado_em) +
       '. Os valores ficaram congelados como estavam na aprovação — o Excel sai igual. Para mudar, reabra.</div>';
 
-    // decisões
+    // decisões — com planilha corrigida, as viagens iguais à versão anterior vão para um bloco recolhido
+    var iguais = dec.filter(igualAnterior);
+    dec = dec.filter(function (it) { return !igualAnterior(it); });
     h += '<div class="sec-titulo" id="secDec">Precisa da sua decisão <span class="n">' + dec.length + '</span><span class="lin"></span></div>';
-    if (!dec.length) h += '<div class="faixa ok">Todas as linhas conferem com o SSW. É só aprovar.</div>';
-    else h += '<div class="nota-sec" style="font-size:.78rem;color:var(--text-dim);margin:-4px 0 10px">Da maior diferença para a menor. A opção marcada já vale — mude só se discordar.</div>';
+    if (!dec.length && !iguais.length) h += '<div class="faixa ok">Todas as linhas conferem com o SSW. É só aprovar.</div>';
+    else if (!dec.length) h += '<div class="faixa ok">Nada mudou na planilha nova que precise de decisão. As ' + iguais.length + ' abaixo vieram iguais à versão anterior.</div>';
+    else h += '<div class="nota-sec" style="font-size:.78rem;color:var(--text-dim);margin:-4px 0 10px">' +
+      (iguais.length ? 'Só as viagens que mudaram (ou entraram) na planilha nova. ' : '') +
+      'Da maior diferença para a menor. A opção marcada já vale — mude só se discordar.</div>';
     dec.forEach(function (it) { h += cartaoDecisao(it); });
+    if (iguais.length) {
+      h += '<details class="todas" id="detIguais"' + (S.abertaIguais ? ' open' : '') + '><summary class="sec-titulo"><span class="seta">▸</span>Iguais à planilha anterior <span class="n">' + iguais.length + '</span><span class="lin"></span></summary>' +
+        '<div style="font-size:.78rem;color:var(--text-dim);margin:-4px 0 10px">Mesmo CTRB e mesmos valores da versão anterior: a decisão que você tinha tomado foi mantida.</div>';
+      iguais.forEach(function (it) { h += cartaoDecisao(it); });
+      h += '</details>';
+    }
 
     // fora da planilha
     if (c.fora.length) {
@@ -539,6 +551,7 @@
     });
     $('busca').oninput = function () { S.busca = this.value; desenharTabela(); };
     $('detTodas').addEventListener('toggle', function () { S.abertaTodas = this.open; });
+    if ($('detIguais')) $('detIguais').addEventListener('toggle', function () { S.abertaIguais = this.open; });
     if ($('btnAprovar')) $('btnAprovar').onclick = aprovar;
     if ($('btnReabrir')) $('btnReabrir').onclick = function () { acao('reabrir', 'Reabrir a comissão aprovada? Ela volta a rascunho e os valores voltam a ser lidos do SSW.'); };
     if ($('btnExcluir')) $('btnExcluir').onclick = function () { acao('excluir', 'Excluir este rascunho? A planilha e as decisões somem (o histórico fica).'); };
@@ -734,7 +747,7 @@
     j.previa.forEach(function (p) {
       var ex = p.existente, aviso = '';
       if (ex && ex.situacao === 'aprovada') { bloq = true; aviso = '<div class="av bloq">Já existe a comissão aprovada deste mês — reabra antes de trocar a planilha.</div>'; }
-      else if (ex) aviso = '<div class="av">Já existe um rascunho deste mês: a planilha nova entra no lugar e as decisões tomadas nele se perdem.</div>';
+      else if (ex) aviso = '<div class="av">Já existe um rascunho deste mês: a planilha nova entra no lugar. As viagens que vierem iguais mantêm a decisão; as que mudaram voltam para você conferir.</div>';
       h += '<div class="grupo-p"><div><b>' + esc(p.nome) + '</b> · ' + plural(p.linhas, 'linha', 'linhas') + aviso + '</div><span class="mono">' + brl(p.comissao) + '</span></div>';
     });
     $('previa').innerHTML = h;
