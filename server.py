@@ -1310,6 +1310,12 @@ def api_acompanhamento():
         for v in r['viagens'].values():   # mapa, ficha e status embarque da viagem: a carga do Embarques
             v['mapa'] = cargas.get(re.sub(r'[^A-Z0-9]', '', (v['manifesto'] or '').upper()))
             v['carga_id'] = v['mapa']['id'] if v['mapa'] else None
+        try:   # anexos da descarga (01/12/2026): o 📎 da linha; falhar aqui não derruba a tela
+            n_anx = _acomp_db(lambda cur: ac.contar_anexos(cur, set(r['viagens']), {c['k']: c['v'] for c in r['ctes']}))
+        except Exception:
+            n_anx = {}
+        for k, v in r['viagens'].items():
+            v['anexos'] = n_anx.get(k, 0)
         return jsonify({'ok': True, 'mes': d['mes'], 'meses': d['meses'], 'ini': d['ini'], 'fim': d['fim'], 'lido_em': d['lido_em'],
                         'hoje': ac.hoje_brt().isoformat(), 'status': ac.STATUS, 'rotulos': ac.ROTULO_CAMPO,
                         'ctes': r['ctes'], 'viagens': r['viagens']})
@@ -1417,6 +1423,93 @@ def api_acompanhamento_desc_soltas():
             c = _ACOMP_SOLTAS[d['mes']] = {'t': _t.time(), 'janela': janela}
         vinc = _acomp_db(lambda cur: ac.vinculos_descarga(cur))
         return jsonify(dict(ac.documentos_soltos(d, vinc, c['janela']), ok=True))
+    except Exception as e:
+        return jsonify({'ok': False, 'error': str(e)}), 500
+
+
+# ── Anexos da descarga (01/12/2026): qualquer formato, no disco (volume dos canhotos); a ficha no Postgres ──
+@app.route('/api/acompanhamento/anexos', methods=['GET'])
+@page_required('acompanhamento')
+def api_acompanhamento_anexos():
+    """?viagem=…&ctes=A,B → os anexos da viagem (pela chave ou por um CT-e dela)."""
+    import acompanhamento as ac
+    try:
+        ctes = [k for k in str(request.args.get('ctes') or '').split(',') if k]
+        l = _acomp_db(lambda cur: ac.anexos_da_viagem(cur, request.args.get('viagem'), ctes))
+        return jsonify({'ok': True, 'anexos': l, 'max_mb': round(ac.anexo_max_bytes() / 1048576)})
+    except Exception as e:
+        return jsonify({'ok': False, 'error': str(e)}), 500
+
+
+@app.route('/api/acompanhamento/anexos', methods=['POST'])
+@page_required('acompanhamento')
+def api_acompanhamento_anexar():
+    """multipart: arquivos (vários), viagem, ctes (JSON), cte (opcional), descr (opcional)."""
+    import acompanhamento as ac
+    limite = ac.anexo_max_bytes()
+    # o tamanho é conferido antes de ler o corpo (o MAX_CONTENT_LENGTH global não existe: a Reunião sobe áudio grande)
+    if request.content_length and request.content_length > limite * ac.ANEXO_MAX_ARQUIVOS + 1048576:
+        return jsonify({'ok': False, 'error': f'Envio grande demais (até {ac.ANEXO_MAX_ARQUIVOS} arquivos de {limite // 1048576} MB).'}), 413
+    try:
+        arqs = request.files.getlist('arquivos')
+        if not arqs:
+            return jsonify({'ok': False, 'error': 'Nenhum arquivo.'}), 400
+        if len(arqs) > ac.ANEXO_MAX_ARQUIVOS:
+            return jsonify({'ok': False, 'error': f'No máximo {ac.ANEXO_MAX_ARQUIVOS} arquivos por vez.'}), 400
+        try:
+            ctes = json.loads(request.form.get('ctes') or '[]')
+            ctes = ctes if isinstance(ctes, list) else []
+        except ValueError:
+            ctes = []
+        viagem, cte, descr = request.form.get('viagem'), request.form.get('cte'), request.form.get('descr')
+        por = session.get('nome') or 'usuário'
+        feitos, recusados = [], []
+        for a in arqs:
+            dados = a.read(limite + 1)
+            nome = a.filename or 'arquivo'
+            if len(dados) > limite:
+                recusados.append({'nome': nome, 'motivo': f'passa de {limite // 1048576} MB'})
+                continue
+            if not dados:
+                recusados.append({'nome': nome, 'motivo': 'arquivo vazio'})
+                continue
+            feitos.append(_acomp_db(lambda cur: ac.salvar_anexo(cur, viagem, ctes, cte, nome, dados, descr, por)))
+        return jsonify({'ok': True, 'feitos': feitos, 'recusados': recusados})
+    except ValueError as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+    except Exception as e:
+        return jsonify({'ok': False, 'error': str(e)}), 500
+
+
+@app.route('/api/acompanhamento/anexo/<uid>')
+@page_required('acompanhamento')
+def api_acompanhamento_anexo(uid):
+    """Abre (imagem, PDF, áudio, vídeo, texto) ou baixa (todo o resto). ?baixar=1 sempre baixa."""
+    import acompanhamento as ac
+    r = _acomp_db(lambda cur: ac.anexo_arquivo(cur, uid))
+    if not r or not os.path.isfile(r[0]):
+        return jsonify({'ok': False, 'error': 'Anexo não encontrado.'}), 404
+    caminho, nome, mime = r
+    abre = mime in ac.ANEXO_ABRE and request.args.get('baixar') != '1'
+    resp = send_file(caminho, mimetype=mime or 'application/octet-stream', as_attachment=not abre,
+                     download_name=nome, conditional=True, max_age=0)
+    resp.headers['X-Content-Type-Options'] = 'nosniff'
+    if mime != 'application/pdf':   # o leitor de PDF do Chrome não abre com sandbox
+        resp.headers['Content-Security-Policy'] = "sandbox; default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'"
+    resp.headers['Cache-Control'] = 'private, no-store'
+    return resp
+
+
+@app.route('/api/acompanhamento/anexo/<uid>/excluir', methods=['POST'])
+@page_required('acompanhamento')
+def api_acompanhamento_anexo_excluir(uid):
+    """Exclusão lógica: some da tela, fica quem e quando; o arquivo continua no disco."""
+    import acompanhamento as ac
+    try:
+        nome = _acomp_db(lambda cur: ac.excluir_anexo(cur, uid, session.get('nome') or 'usuário'))
+        return jsonify({'ok': True, 'nome': nome})
+    except ValueError as e:
+        return jsonify({'ok': False, 'error': str(e)}), 404
     except Exception as e:
         return jsonify({'ok': False, 'error': str(e)}), 500
 

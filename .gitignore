@@ -81,3 +81,6 @@ _*
 !_auditoria_geral.py
 !_snapshot_embarques.py
 !_ensaio_pipeline.py
+
+# anexos da descarga (local; em produção ficam no volume dos canhotos)
+descarga_anexos/

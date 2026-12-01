@@ -773,11 +773,168 @@ CREATE TABLE IF NOT EXISTS acomp_desc_bloqueio (
     por  TEXT, em TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (tipo, doc, cte)
 );
+-- anexos da descarga (01/12/2026): qualquer formato; o arquivo fica no disco (volume), aqui só a ficha
+CREATE TABLE IF NOT EXISTS acomp_desc_anexo (
+    id           BIGSERIAL PRIMARY KEY,
+    uid          TEXT NOT NULL UNIQUE,
+    viagem       TEXT NOT NULL,                 -- a viagem da tela (manifesto, ou SEM:… do CT-e sem manifesto)
+    ctes         TEXT[] NOT NULL DEFAULT '{}',  -- os CT-e da viagem ao anexar: acha o anexo se a chave da viagem mudar
+    cte          TEXT,                          -- CT-e/destinatário escolhido; vazio = a viagem toda
+    nome         TEXT NOT NULL,                 -- nome original do arquivo
+    mime         TEXT,
+    bytes        BIGINT NOT NULL,
+    sha256       TEXT NOT NULL,
+    arquivo      TEXT NOT NULL,                 -- relativo à pasta: AAAA/MM/<uid>.<ext>
+    descr        TEXT,
+    por          TEXT,
+    em           TIMESTAMPTZ NOT NULL DEFAULT now(),
+    excluido_por TEXT,
+    excluido_em  TIMESTAMPTZ                    -- exclusão só lógica: o arquivo fica no disco
+);
+CREATE INDEX IF NOT EXISTS acomp_desc_anexo_viagem ON acomp_desc_anexo (viagem) WHERE excluido_em IS NULL;
+CREATE INDEX IF NOT EXISTS acomp_desc_anexo_ctes ON acomp_desc_anexo USING GIN (ctes) WHERE excluido_em IS NULL;
 """
 
 
 def garantir_tabelas(cur):
+    cur.execute("SET LOCAL lock_timeout = '5s'")   # DDL nunca fica na fila travando a tela (rizza_ddl_trava_conexoes)
     cur.execute(DDL)
+
+
+# ── Anexos da descarga (01/12/2026) ────────────────────────────────────────────
+# Qualquer formato (foto, PDF, planilha, e-mail, áudio, vídeo, ZIP…). O arquivo vai para o disco — o mesmo volume
+# das fotos dos canhotos, numa pasta própria — e o Postgres guarda só a ficha (o dump diário não incha).
+
+# o navegador abre estes sem risco; o resto (HTML, SVG, planilha, e-mail…) sempre baixa
+ANEXO_ABRE = {'image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/bmp', 'application/pdf', 'text/plain',
+              'video/mp4', 'video/webm', 'video/quicktime', 'audio/mpeg', 'audio/ogg', 'audio/wav', 'audio/mp4', 'audio/webm'}
+_MIME_EXTRA = {'.heic': 'image/heic', '.heif': 'image/heif', '.msg': 'application/vnd.ms-outlook', '.eml': 'message/rfc822',
+               '.opus': 'audio/ogg', '.m4a': 'audio/mp4', '.webp': 'image/webp', '.7z': 'application/x-7z-compressed',
+               '.rar': 'application/vnd.rar', '.ofx': 'application/x-ofx', '.xml': 'text/xml'}
+ANEXO_MAX_ARQUIVOS = 20   # por envio
+
+
+def pasta_anexos():
+    """DESC_ANEXO_DIR; senão uma subpasta do volume dos canhotos (montado em produção); senão ao lado do código."""
+    import os
+    if os.getenv('DESC_ANEXO_DIR'):
+        return os.getenv('DESC_ANEXO_DIR')
+    if os.getenv('CANHOTO_DIR'):
+        return os.path.join(os.getenv('CANHOTO_DIR'), 'descarga')
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), 'descarga_anexos')
+
+
+def anexo_max_bytes():
+    import os
+    try:
+        return int(float(os.getenv('DESC_ANEXO_MAX_MB', '25')) * 1024 * 1024)
+    except ValueError:
+        return 25 * 1024 * 1024
+
+
+def mime_do_nome(nome):
+    """O tipo sai do nome (nunca do que o navegador diz): é ele que decide se o arquivo abre ou baixa."""
+    import mimetypes
+    import os
+    ext = os.path.splitext(nome or '')[1].lower()
+    return _MIME_EXTRA.get(ext) or mimetypes.guess_type('x' + ext)[0] or 'application/octet-stream'
+
+
+def _nome_limpo(nome):
+    nome = re.split(r'[\\/]', str(nome or ''))[-1].strip().replace('\x00', '')
+    return (nome or 'arquivo')[:200]
+
+
+def _ctes_limpos(ctes):
+    return sorted({str(k or '').replace(' ', '').upper()[:40] for k in (ctes or []) if str(k or '').strip()})[:300]
+
+
+def salvar_anexo(cur, viagem, ctes, cte, nome, dados, descr, por):
+    """Grava o arquivo e a ficha. O mesmo arquivo (sha256) já anexado na mesma viagem não duplica."""
+    import hashlib
+    import os
+    import uuid
+    viagem = str(viagem or '').strip()[:120]
+    if not viagem:
+        raise ValueError('Faltou a viagem.')
+    if not dados:
+        raise ValueError('Arquivo vazio.')
+    nome, ctes = _nome_limpo(nome), _ctes_limpos(ctes)
+    cte = (str(cte or '').replace(' ', '').upper()[:40] or None)
+    sha = hashlib.sha256(dados).hexdigest()
+    cur.execute("""SELECT uid FROM acomp_desc_anexo WHERE excluido_em IS NULL AND sha256 = %s
+                    AND (viagem = %s OR ctes && %s::text[]) LIMIT 1""", (sha, viagem, ctes))
+    r = cur.fetchone()
+    if r:
+        return {'uid': r[0], 'nome': nome, 'repetido': True}
+    uid = uuid.uuid4().hex
+    ext = re.sub(r'[^a-z0-9]', '', os.path.splitext(nome)[1].lower())[:10]
+    agora = datetime.now()
+    rel = f'{agora:%Y}/{agora:%m}/{uid}' + ('.' + ext if ext else '')
+    destino = os.path.join(pasta_anexos(), *rel.split('/'))
+    os.makedirs(os.path.dirname(destino), exist_ok=True)
+    tmp = destino + '.parcial'
+    with open(tmp, 'wb') as fh:
+        fh.write(dados)
+    os.replace(tmp, destino)
+    try:
+        cur.execute("""INSERT INTO acomp_desc_anexo (uid, viagem, ctes, cte, nome, mime, bytes, sha256, arquivo, descr, por)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                    (uid, viagem, ctes, cte, nome, mime_do_nome(nome), len(dados), sha, rel,
+                     (str(descr or '').strip()[:300] or None), por))
+    except Exception:
+        try:
+            os.remove(destino)
+        except OSError:
+            pass
+        raise
+    return {'uid': uid, 'nome': nome, 'repetido': False}
+
+
+def _anexo_dict(r):
+    uid, viagem, cte, nome, mime, nb, descr, por, em = r
+    return {'uid': uid, 'viagem': viagem, 'cte': cte, 'nome': nome, 'mime': mime, 'bytes': nb, 'descr': descr,
+            'por': por, 'em': em, 'abre': mime in ANEXO_ABRE}
+
+
+def anexos_da_viagem(cur, viagem, ctes):
+    cur.execute("""SELECT uid, viagem, cte, nome, mime, bytes, descr, por,
+                          to_char(em AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YY HH24:MI')
+                     FROM acomp_desc_anexo WHERE excluido_em IS NULL AND (viagem = %s OR ctes && %s::text[])
+                    ORDER BY em DESC, id DESC""", (str(viagem or ''), _ctes_limpos(ctes)))
+    return [_anexo_dict(r) for r in cur.fetchall()]
+
+
+def contar_anexos(cur, viagens, ctes):
+    """{viagem: nº de anexos} das viagens da tela (pela chave da viagem ou por um CT-e dela)."""
+    if not viagens:
+        return {}
+    cur.execute("""SELECT viagem, ctes FROM acomp_desc_anexo
+                    WHERE excluido_em IS NULL AND (viagem = ANY(%s) OR ctes && %s::text[])""",
+                (list(viagens), _ctes_limpos(ctes.keys())))
+    out = {}
+    for v, cs in cur.fetchall():
+        alvo = v if v in viagens else next((ctes[k] for k in cs or [] if k in ctes), None)
+        if alvo:
+            out[alvo] = out.get(alvo, 0) + 1
+    return out
+
+
+def anexo_arquivo(cur, uid):
+    """uid → (caminho no disco, nome original, mime) ou None (excluído ou inexistente)."""
+    import os
+    cur.execute('SELECT arquivo, nome, mime FROM acomp_desc_anexo WHERE uid = %s AND excluido_em IS NULL', (str(uid or ''),))
+    r = cur.fetchone()
+    return (os.path.join(pasta_anexos(), *r[0].split('/')), r[1], r[2]) if r else None
+
+
+def excluir_anexo(cur, uid, por):
+    cur.execute("""UPDATE acomp_desc_anexo SET excluido_em = now(), excluido_por = %s
+                    WHERE uid = %s AND excluido_em IS NULL RETURNING nome""", (por, str(uid or '')))
+    r = cur.fetchone()
+    if not r:
+        raise ValueError('Anexo não encontrado (já excluído?).')
+    return r[0]
 
 
 def marcacoes(cur, chaves=None):

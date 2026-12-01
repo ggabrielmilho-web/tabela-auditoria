@@ -180,6 +180,22 @@
   table.mini td, table.mini th { padding: 4px 6px; border-bottom: 1px solid var(--border); text-align: left; }
   table.mini th { color: var(--text-dim); font-size: 0.64rem; text-transform: uppercase; }
 
+  /* anexos da descarga (01/12/2026) */
+  .anx-drop { border: 1px dashed var(--border); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 7px; transition: border-color .12s, background .12s; }
+  #anxBloco.arrastando .anx-drop { border-color: var(--accent); background: rgba(var(--accent-rgb),.08); }
+  .anx-linha { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 0.72rem; }
+  .anx-linha select, .anx-linha input { padding: 4px 7px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; color: var(--text); font-size: 0.76rem; max-width: 100%; }
+  .anx-linha input { flex: 1; min-width: 180px; }
+  .anx-btn { cursor: pointer; }
+  .anx-lista { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+  .anx-item { display: flex; gap: 10px; align-items: center; border: 1px solid var(--border); border-radius: 8px; padding: 6px; }
+  .anx-img { width: 56px; height: 56px; object-fit: cover; border-radius: 6px; display: block; background: var(--surface2); }
+  .anx-ico { width: 56px; height: 56px; display: grid; place-items: center; font-size: 1.5rem; background: var(--surface2); border-radius: 6px; flex: none; }
+  .anx-info { flex: 1; min-width: 0; font-size: 0.74rem; }
+  .anx-nome { color: var(--accent); word-break: break-all; font-weight: 600; }
+  .anx-acoes { display: flex; gap: 10px; align-items: center; flex: none; }
+  .anx-acoes a { color: var(--text-dim); text-decoration: none; }
+  .anx-n { font-size: 0.66rem; margin-left: 6px; color: var(--text-dim); text-decoration: none; white-space: nowrap; }
   .vinc-form { margin: 8px 0; padding: 9px 10px; border: 1px solid rgba(var(--accent-rgb),.35); border-radius: 8px; background: rgba(var(--accent-rgb),.05); }
   .vinc-linha { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; font-size: 0.76rem; }
   .vinc-form select, .vinc-form input, .gaveta input.cx-cte, .gaveta input.cx-valor { padding: 4px 7px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; color: var(--text); font-size: 0.76rem; }
@@ -288,7 +304,8 @@
     agrupar: pref('acomp:agrupar') === '1', ocultarEntregues: pref('acomp:ocultar') === '1', edit: null,
     ordem: (function () { try { return JSON.parse(pref('acomp:ordem') || 'null'); } catch (e) { return null; } })(),
     // clientes escolhidos por quem usa (27/11/2026): {chave: nome}; vazio = todos. Fica no navegador da pessoa.
-    clientes: (function () { try { return JSON.parse(pref('acomp:clientes') || '{}') || {}; } catch (e) { return {}; } })()
+    clientes: (function () { try { return JSON.parse(pref('acomp:clientes') || '{}') || {}; } catch (e) { return {}; } })(),
+    anx: {}, anxCtx: null, anxMax: 25
   };
 
   // ── utilidades ──
@@ -549,6 +566,98 @@
       }).join('') + '</table>';
     if (cr.length) h += '<div class="nota" style="margin-top:6px">Carregamento pago no 5100 (não entra na descarga): ' + cr.map(function (x) { return esc(x[0].k) + ' R$ ' + moeda(x[1].v); }).join(' · ') + '</div>';
     return h + '<div class="nota" style="margin-top:6px">Ligado sozinho: o pagamento pela NF do histórico do 477; a cobrança pela referência da observação (chave, CTRC, nº do CT-e ou NF). O que estiver errado: ✕ desvincula (vai para a caixa de entrada); "+ vincular" liga à mão.</div></div>';
+  }
+  // ── anexos da descarga (01/12/2026): qualquer formato; botão, arrastar e soltar, ou Ctrl+V de print ──
+  var ANX_ICONE = [[/\.(pdf)$/i, '📄'], [/\.(xlsx?|xlsm|csv|ods)$/i, '📊'], [/\.(docx?|odt|rtf|txt)$/i, '📝'], [/\.(eml|msg)$/i, '✉️'],
+    [/\.(zip|rar|7z|gz|tar)$/i, '🗜️'], [/\.(mp3|ogg|opus|m4a|wav|aac|amr)$/i, '🎧'], [/\.(mp4|mov|avi|webm|mkv|3gp)$/i, '🎞️'],
+    [/\.(xml|ofx|json)$/i, '🧾'], [/\.(jpe?g|png|gif|webp|bmp|heic|heif|tiff?)$/i, '🖼️']];
+  // clipe em SVG: o emoji 📎 sai como um traço fino na fonte da tela
+  var CLIPE_PATH = '<path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>';
+  var CLIPE = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:2px">' + CLIPE_PATH + '</svg>';
+  var CLIPE_G = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + CLIPE_PATH + '</svg>';
+  function anxIcone(nome) { for (var i = 0; i < ANX_ICONE.length; i++) if (ANX_ICONE[i][0].test(nome || '')) return ANX_ICONE[i][1]; return CLIPE_G; }
+  function anxTam(b) { return b >= 1048576 ? (b / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB'; }
+  function blocoAnexos(vid, cs, cte) {
+    // mesma gaveta redesenhada: guarda o que já foi escolhido/digitado; gaveta nova: começa do CT-e dela
+    var mesma = S.anxCtx && S.anxCtx.vid === vid && S.anxCtx.cte === (cte || '') && $('anxBloco');
+    S.anxCtx = { vid: vid, cs: cs, cte: cte || '' };
+    if (!S.anx[vid]) recarregarAnexos(vid);
+    return '<div class="bloco" id="anxBloco">' + anexosHtml(!mesma) + '</div>';
+  }
+  function anexosHtml(novo) {
+    var ctx = S.anxCtx, st = S.anx[ctx.vid] || {}, l = st.l;
+    var cteSel = !novo && $('anxCte') ? $('anxCte').value : ctx.cte, descr = !novo && $('anxDescr') ? $('anxDescr').value : '';
+    var h = '<h3>Anexos da descarga' + (l && l.length ? ' · ' + l.length : '') + '</h3><div class="anx-drop">'
+      + '<div class="anx-linha"><select id="anxCte" title="A que CT-e/destinatário o anexo se refere"><option value="">Viagem toda</option>'
+      + ctx.cs.map(function (c) { return '<option value="' + esc(c.k) + '"' + (c.k === cteSel ? ' selected' : '') + '>' + esc(c.k + ' · ' + String(c.dest || '').slice(0, 26)) + '</option>'; }).join('') + '</select>'
+      + '<input id="anxDescr" maxlength="300" placeholder="Descrição (opcional): recibo do chapa, e-mail do cliente…" value="' + esc(descr) + '"></div>'
+      + '<div class="anx-linha"><label class="btn-sm anx-btn">' + CLIPE + ' Anexar arquivos<input type="file" id="anxArq" multiple hidden></label>'
+      + '<span class="dim">ou arraste para cá · Ctrl+V cola um print · qualquer formato, até ' + (S.anxMax || 25) + ' MB cada</span></div>'
+      + (st.enviando ? '<div class="nota">enviando ' + plural(st.enviando, 'arquivo', 'arquivos') + '…</div>' : '') + '</div>';
+    if (!l) return h + '<div class="nota" style="margin-top:6px">' + (st.erro ? 'Não leu os anexos: ' + esc(st.erro) : 'carregando…') + '</div>';
+    if (!l.length) return h + '<div class="nota" style="margin-top:6px">Nenhum anexo ainda.</div>';
+    return h + '<div class="anx-lista">' + l.map(function (a) {
+      var url = '/api/acompanhamento/anexo/' + encodeURIComponent(a.uid);
+      var img = a.abre && /^image\//.test(a.mime || '');
+      return '<div class="anx-item">'
+        + (img ? '<a href="' + url + '" target="_blank" rel="noopener"><img class="anx-img" src="' + url + '" loading="lazy" alt=""></a>' : '<div class="anx-ico">' + anxIcone(a.nome) + '</div>')
+        + '<div class="anx-info"><a class="anx-nome" href="' + url + '" target="_blank" rel="noopener" title="' + (a.abre ? 'Abrir' : 'Baixar') + '">' + esc(a.nome) + '</a>'
+        + (a.descr ? '<div>' + esc(a.descr) + '</div>' : '')
+        + '<div class="dim">' + esc(a.cte || 'viagem toda') + ' · ' + anxTam(a.bytes) + ' · ' + esc(a.por || '') + ' · ' + esc(a.em || '') + '</div></div>'
+        + '<div class="anx-acoes"><a href="' + url + '?baixar=1" title="Baixar">⬇</a><button class="link desv" data-anx-del="' + esc(a.uid) + '" data-nome="' + esc(a.nome) + '" title="Excluir o anexo">✕</button></div></div>';
+    }).join('') + '</div>';
+  }
+  function desenharAnexos() { if ($('anxBloco') && S.anxCtx) $('anxBloco').innerHTML = anexosHtml(); }
+  function recarregarAnexos(vid) {
+    var st = S.anx[vid] = Object.assign(S.anx[vid] || {}, { carregando: true, erro: null });
+    var cs = (S.anxCtx && S.anxCtx.vid === vid ? S.anxCtx.cs : []).map(function (c) { return c.k; });
+    fetch('/api/acompanhamento/anexos?viagem=' + encodeURIComponent(vid) + '&ctes=' + encodeURIComponent(cs.join(','))).then(function (r) { return r.json(); }).then(function (j) {
+      st.carregando = false;
+      if (!j.ok) { st.erro = j.error; desenharAnexos(); return; }
+      st.l = j.anexos; S.anxMax = j.max_mb;
+      var v = S.viagens[vid];
+      if (v && (v.anexos || 0) !== j.anexos.length) { v.anexos = j.anexos.length; render(); }
+      if (S.anxCtx && S.anxCtx.vid === vid) desenharAnexos();
+    }).catch(function (e) { st.carregando = false; st.erro = e.message; desenharAnexos(); });
+  }
+  function enviarAnexos(files) {
+    var ctx = S.anxCtx; if (!ctx || !$('anxBloco') || !files || !files.length) return;
+    var max = (S.anxMax || 25) * 1048576, ok = [], grandes = [];
+    Array.prototype.forEach.call(files, function (f) { (f.size > max ? grandes : ok).push(f); });
+    if (grandes.length) toast('Passa de ' + (S.anxMax || 25) + ' MB, não foi: ' + grandes.map(function (f) { return f.name; }).join(', '), true);
+    if (!ok.length) return;
+    var d = new Date(), z = function (n) { return (n < 10 ? '0' : '') + n; };   // hora local, não UTC
+    var carimbo = d.getFullYear() + z(d.getMonth() + 1) + z(d.getDate()) + '-' + z(d.getHours()) + z(d.getMinutes()) + z(d.getSeconds());
+    var fd = new FormData();
+    ok.forEach(function (f, i) {   // print colado chega como "image.png": ganha um nome com data e hora
+      var nome = (!f.name || /^image\.\w+$/i.test(f.name)) ? 'print-' + carimbo + (ok.length > 1 ? '-' + (i + 1) : '') + '.' + ((f.type || 'image/png').split('/')[1] || 'png') : f.name;
+      fd.append('arquivos', f, nome);
+    });
+    fd.append('viagem', ctx.vid); fd.append('ctes', JSON.stringify(ctx.cs.map(function (c) { return c.k; })));
+    fd.append('cte', $('anxCte') ? $('anxCte').value : ctx.cte); fd.append('descr', $('anxDescr') ? $('anxDescr').value : '');
+    var st = S.anx[ctx.vid] = S.anx[ctx.vid] || {}; st.enviando = ok.length; desenharAnexos();
+    fetch('/api/acompanhamento/anexos', { method: 'POST', body: fd }).then(function (r) {
+      return r.json().catch(function () { return { ok: false, error: r.status === 413 ? 'arquivo grande demais' : 'HTTP ' + r.status }; });
+    }).then(function (j) {
+      st.enviando = 0;
+      if (!j.ok) throw new Error(j.error || 'não anexou');
+      var novos = j.feitos.filter(function (x) { return !x.repetido; }).length, rep = j.feitos.length - novos;
+      var msg = [];
+      if (novos) msg.push(plural(novos, 'arquivo anexado', 'arquivos anexados'));
+      if (rep) msg.push(plural(rep, 'já estava anexado', 'já estavam anexados'));
+      if (j.recusados.length) msg.push('recusado: ' + j.recusados.map(function (x) { return x.nome + ' (' + x.motivo + ')'; }).join(', '));
+      toast(msg.join(' · '), !!j.recusados.length);
+      if ($('anxDescr') && novos) $('anxDescr').value = '';
+      recarregarAnexos(ctx.vid);
+    }).catch(function (e) { st.enviando = 0; desenharAnexos(); toast('Não anexou: ' + e.message, true); });
+  }
+  function excluirAnexo(uid, nome) {
+    if (!confirm('Excluir o anexo "' + nome + '"?\nEle some da tela; o arquivo continua guardado e fica registrado quem excluiu.')) return;
+    postJson('/api/acompanhamento/anexo/' + encodeURIComponent(uid) + '/excluir', {}).then(function (j) {
+      if (!j.ok) throw new Error(j.error || 'não excluiu');
+      toast('Anexo excluído: ' + j.nome);
+      if (S.anxCtx) recarregarAnexos(S.anxCtx.vid);
+    }).catch(function (e) { toast('Não excluiu: ' + e.message, true); });
   }
   // o formulário de vincular, dentro da gaveta
   function formVinculo(g) {
@@ -1085,6 +1194,7 @@
     return '<tr class="' + cls.join(' ') + '" data-v="' + esc(v.v) + '">'
       + '<td class="chave">' + chk('data-selv="' + esc(v.v) + '"', selDe(r.cs), 'Selecionar os CT-e da viagem') + '<span class="seta" data-abre="' + esc(v.v) + '">▸</span>'
       + '<a href="#" data-gav-v="' + esc(v.v) + '"' + (v.manifesto ? '' : ' class="sem-man" title="CT-e sem manifesto no SSW — agrupados pela placa da coleta e o dia"') + '>' + esc(nome) + '</a><span class="ncte">' + plural(r.cs.length, 'CT-e', 'CT-e') + '</span>'
+      + (v.anexos ? '<a href="#" class="anx-n" data-gav-v="' + esc(v.v) + '" title="' + plural(v.anexos, 'anexo', 'anexos') + ' na descarga — abrir a viagem">' + CLIPE + v.anexos + '</a>' : '')
       + (v.carga_id ? '<a class="mapa-lk" href="/embarques/cargas/' + v.carga_id + '/mapa" target="_blank" rel="noopener" title="Mapa da viagem (rastreamento do Embarques)">🗺️</a>'
                     + '<a class="mapa-lk" href="/viagem/' + v.carga_id + '" target="_blank" rel="noopener" title="Ficha da viagem">🛣️</a>'
          : v.manifesto ? '<span class="mapa-lk off" title="Sem mapa e sem ficha: o Embarques ainda não abriu a carga do manifesto ' + esc(v.manifesto) + ' (o robô abre todo dia a partir do manifesto)">🗺️🛣️</span>' : '')
@@ -1419,6 +1529,7 @@
       ['Status embarque', v.mapa ? mapaPill(v) + ' <span class="dim">' + esc(mapaInfo(v.mapa).tit.split('\n')[0].replace(/^Embarques: [^—]*— ?/, '')) + '</span>' : '', true]]) + '</div>';
     h += blocoYpe(r.cs);
     h += blocoDescarga(r.cs);
+    h += blocoAnexos(vid, r.cs, '');
     h += '<div class="bloco"><h3>' + plural(r.cs.length, 'CT-e', 'CT-e') + '</h3><table class="mini"><tr><th>CTRC</th><th>Destinatário</th><th>Status</th><th>Entrega</th></tr>' + r.cs.map(function (c) {
       var s = statusDe(c), e = entregaDe(c);
       return '<tr><td class="mono"><a href="#" data-gav-c="' + esc(c.k) + '" style="color:var(--accent)">' + esc(c.k) + '</a></td><td>' + esc(c.dest) + '</td><td>' + pillStatus(s.cod, s.sug) + '</td><td>' + (e ? dm(e.data) + (seloOrigem(e) ? ' <span class="selo">' + esc(seloOrigem(e)) + (e.conf ? '' : ' · a confirmar') + '</span>' : '') : '—') + '</td></tr>';
@@ -1446,6 +1557,7 @@
       ['Ocorrência no cliente', c.m.ocorrencia || '—'], ['Anotação', c.m.anotacao || '—'], ['Última mudança', c.por ? c.por : '']]) + '</div>';
     base += blocoYpe([c]);
     base += blocoDescarga([c]);
+    base += blocoAnexos(c.v, S.viagens[c.v] ? resumo(c.v).cs : [c], c.k);
     if (c.crm) base += '<div class="bloco"><h3>Documentos (CRM - Documentos)</h3>' + kv([['Carteira', c.crm.carteira], ['Etapa', '<span class="pill" style="--cor:' + cor(c.crm.cor) + '">' + esc(c.crm.rot) + '</span>', true],
       ['Custo extra', (c.crm.custos || []).length ? c.crm.custos.map(function (x) { return x.tipo + ' R$ ' + moeda(x.valor) + (x.status ? ' (' + x.status + ')' : ''); }).join(' · ') : '—']]) + '<div class="nota" style="margin-top:6px">Só leitura aqui — a etapa e o custo extra se mudam no <a href="/crm-documentos" style="color:var(--accent)">CRM - Documentos</a>.</div></div>';
     gaveta(c.k, esc(c.cliente) + ' · NF ' + esc(c.nf), base + '<div class="bloco"><h3>Ocorrências no SSW e histórico</h3><div class="nota">carregando…</div></div>');
@@ -1532,6 +1644,7 @@
     }
     if (S.edit && !S.edit.td.contains(t)) salvarEditor(false);
     var el;
+    if ((el = t.closest('[data-anx-del]'))) { ev.preventDefault(); excluirAnexo(el.dataset.anxDel, el.dataset.nome); return; }
     if ((el = t.closest('[data-ir-mes]'))) { ev.preventDefault(); $('gaveta').hidden = true; S.gav = null; trocarMeses([el.dataset.irMes]); return; }
     if ((el = t.closest('[data-caixa]'))) { ev.preventDefault(); abrirCaixa(el.dataset.caixa); return; }
     if ((el = t.closest('[data-kpi]'))) { abrirListaDescarga(el.dataset.kpi); return; }
@@ -1620,6 +1733,21 @@
   $('cliBusca').addEventListener('keydown', function (ev) { if (ev.key === 'Escape') $('cliPop').hidden = true; });
   $('gavFechar').addEventListener('click', function () { $('gaveta').hidden = true; S.vinc = null; S.gav = null; });
   document.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' && ev.target.id === 'vincQ') buscarVinculo(); });
+  document.addEventListener('change', function (ev) { if (ev.target.id === 'anxArq') { enviarAnexos(ev.target.files); ev.target.value = ''; } });
+  // Ctrl+V de print com a gaveta aberta (texto colado no campo segue normal: só arquivo vira anexo)
+  document.addEventListener('paste', function (ev) {
+    if ($('gaveta').hidden || !$('anxBloco')) return;
+    var fs = ev.clipboardData && ev.clipboardData.files;
+    if (!fs || !fs.length) return;
+    ev.preventDefault(); enviarAnexos(fs);
+  });
+  (function () {
+    var gv = $('gaveta');
+    function temArquivo(e) { return e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') >= 0; }
+    gv.addEventListener('dragover', function (e) { if (!$('anxBloco') || !temArquivo(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; $('anxBloco').classList.add('arrastando'); });
+    gv.addEventListener('dragleave', function (e) { if ($('anxBloco') && (!e.relatedTarget || !gv.contains(e.relatedTarget))) $('anxBloco').classList.remove('arrastando'); });
+    gv.addEventListener('drop', function (e) { if (!$('anxBloco') || !temArquivo(e)) return; e.preventDefault(); $('anxBloco').classList.remove('arrastando'); enviarAnexos(e.dataTransfer.files); });
+  })();
   document.addEventListener('change', function (ev) { if (ev.target.id === 'vincTipo' && S.vinc) { S.vinc.tipo = ev.target.value; S.vinc.docs = null; abrirGavetaDe(); } });
   function buscarVinculo() {
     var q = ($('vincQ') || {}).value || ''; if (q.trim().length < 3) { toast('Digite ao menos 3 caracteres', true); return; }
