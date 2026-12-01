@@ -94,6 +94,9 @@
     { id: 'veiculos',      page: 'veiculos',      href: '/veiculos',          label: '🚛 Veículos' },
     // km/L da frota pelo hodômetro do CAIS + cartão ValeCard (01/12/26). ⛽ é bloco antigo (glifo no Windows 10).
     { id: 'consumo',       page: 'consumo',       href: '/consumo',           label: '⛽ Consumo' },
+    // Preço do diesel do CAIS pela nota do 477 + conferência das cobranças dos agregados no 455 (01/12/26).
+    // 🛢 (U+1F6E2) é Unicode 7 / Emoji 1.0 (glifo no Windows 10).
+    { id: 'cais',          page: 'cais',          href: '/cais',              label: '🛢 CAIS' },
     // 🌱 e não ♻/🌍: é inventário de emissão, não reciclagem nem "planeta".
     // Emoji de bloco antigo, pela mesma razão do 🚛 acima (glifo no Windows 10).
     { id: 'verda',         page: 'verda',         href: '/verda',             label: '🌱 Verda' },
@@ -110,7 +113,7 @@
   // Grupos da barra E dos cards do /inicio — uma lista só, para os dois não divergirem
   // no dia em que alguém mover uma aba de grupo.
   var GRUPOS = [
-    { nome: 'Operação',   abas: ['torre', 'acompanhamento', 'viagem', 'canhotos', 'embarques', 'ordens', 'semordem', 'sm', 'mapa', 'pgr', 'jornada', 'ciot', 'veiculos', 'consumo', 'verda'] },
+    { nome: 'Operação',   abas: ['torre', 'acompanhamento', 'viagem', 'canhotos', 'embarques', 'ordens', 'semordem', 'sm', 'mapa', 'pgr', 'jornada', 'ciot', 'veiculos', 'consumo', 'cais', 'verda'] },
     { nome: 'RH',         abas: ['rh_admissoes'] },
     { nome: 'Comercial',  abas: ['tarifas', 'faturamento', 'contratos'] },
     { nome: 'Financeiro', abas: ['auditoria', 'dre', 'projecao', 'despesas', 'conhecimentos', 'contabil', 'contas_receber', 'comissoes', 'pagamentos_ctrb', 'fechamento_autonomos', 'crm_documentos', 'cte_nestle'] },

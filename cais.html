@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CAIS — Rizza Log</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%2338bdf8'/%3E%3Ctext x='50' y='72' font-family='Arial,sans-serif' font-size='68' font-weight='900' text-anchor='middle' fill='%230a0e17'%3ER%3C/text%3E%3C/svg%3E">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/tema.css">
+<script>try{if(localStorage.getItem("rizza:tema")==="claro")document.documentElement.dataset.tema="claro"}catch(e){}</script>
+<script src="/tema.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'DM Sans', sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .loading-screen { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 70vh; gap: 18px; }
+  .spinner { width: 40px; height: 40px; border: 3px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.7s linear infinite; }
+  .loading-screen p { color: var(--text-dim); font-size: 0.85rem; }
+  .error-box { padding: 14px 20px; background: rgba(var(--red-rgb),0.08); border: 1px solid rgba(var(--red-rgb),0.25); border-radius: 10px; color: var(--red-txt); font-size: 0.82rem; max-width: 620px; text-align: center; line-height: 1.5; }
+  .dashboard { padding: 22px; }
+  .topo { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
+  .topo h1 { font-size: 1.45rem; font-weight: 700; background: linear-gradient(135deg, var(--accent), var(--accent2)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .topo .sub { font-size: 0.78rem; color: var(--text-dim); margin-top: 4px; }
+  .controles { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .meses { display: flex; flex-wrap: wrap; background: var(--surface2); border: 1px solid var(--border); border-radius: 9px; overflow: hidden; }
+  .meses button { background: none; border: none; color: var(--text-dim); font: 600 0.74rem 'DM Sans'; padding: 7px 10px; cursor: pointer; }
+  .meses button.on { background: var(--accent); color: var(--sobre-accent); }
+  .meses button:hover:not(.on) { color: var(--text); }
+  .busca { background: var(--surface2); border: 1px solid var(--border); border-radius: 9px; color: var(--text); padding: 7px 12px; font: 0.8rem 'DM Sans'; width: 210px; }
+  .aviso { display: flex; gap: 10px; align-items: flex-start; background: rgba(var(--yellow-rgb),0.08); border: 1px solid rgba(var(--yellow-rgb),0.3); border-radius: 10px; padding: 9px 14px; margin-bottom: 12px; font-size: 0.78rem; line-height: 1.45; }
+  .aviso b { color: var(--yellow-txt); }
+
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; }
+  .kpi .l { font-size: 0.64rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-dim); font-weight: 600; }
+  .kpi .v { font-size: 1.4rem; font-weight: 700; font-family: 'JetBrains Mono', monospace; margin-top: 4px; }
+  .kpi .v small { font-size: 0.72rem; color: var(--text-dim); font-weight: 500; }
+  .kpi .s { font-size: 0.7rem; color: var(--text-dim); margin-top: 4px; line-height: 1.35; }
+  .kpi.destaque { border-color: rgba(var(--accent-rgb),0.5); background: linear-gradient(160deg, rgba(var(--accent-rgb),0.10), var(--surface) 55%); }
+  .kpi.clica { cursor: pointer; } .kpi.clica:hover { border-color: var(--accent); }
+  .up { color: var(--green-txt); } .down { color: var(--red-txt); } .warn { color: var(--yellow-txt); }
+
+  .grade { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 14px; align-items: start; }
+  @media (max-width: 1250px) { .grade { grid-template-columns: minmax(0, 1fr); } }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+  .card + .card { margin-top: 14px; }
+  .card h3 { font-size: 0.85rem; font-weight: 700; margin-bottom: 4px; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .card h3 small { color: var(--text-dim); font-weight: 500; font-size: 0.7rem; }
+  .card .expl { font-size: 0.72rem; color: var(--text-dim); margin-bottom: 10px; line-height: 1.4; }
+  .vazio-msg { font-size: 0.74rem; color: var(--text-dim); padding: 6px 0; line-height: 1.45; }
+  .caixa { overflow: auto; max-height: calc(100vh - 300px); border-radius: 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
+  th { position: sticky; top: 0; background: var(--cab-tabela, var(--surface2)); color: var(--text-dim); font-size: 0.64rem; text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600; text-align: left; padding: 8px 10px; white-space: nowrap; z-index: 1; }
+  th.n, td.n { text-align: right; }
+  td { padding: 7px 10px; border-top: 1px solid var(--border); white-space: nowrap; }
+  tr.clica { cursor: pointer; } tr.clica:hover { background: rgba(var(--accent-rgb),0.06); }
+  .mono, .placa { font-family: 'JetBrains Mono', monospace; }
+  .placa { font-weight: 600; }
+  .dim { color: var(--text-dim); }
+  .obs { white-space: normal; min-width: 260px; max-width: 520px; font-size: 0.72rem; color: var(--text-dim); line-height: 1.35; }
+  .chip { display: inline-flex; align-items: center; gap: 4px; font-size: 0.64rem; font-weight: 700; border-radius: 999px; padding: 2px 8px; }
+  .chip.ok { background: rgba(var(--green-rgb),0.12); color: var(--green-txt); }
+  .chip.atencao { background: rgba(var(--yellow-rgb),0.14); color: var(--yellow-txt); }
+  .chip.alerta { background: rgba(var(--red-rgb),0.13); color: var(--red-txt); }
+  .chip.neutro { background: rgba(var(--text-dim-rgb),0.12); color: var(--text-dim); }
+  .tabs { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
+  .tabs button { background: var(--surface2); border: 1px solid var(--border); color: var(--text-dim); font: 600 0.74rem 'DM Sans'; padding: 6px 12px; border-radius: 8px; cursor: pointer; }
+  .tabs button.on { border-color: var(--accent); color: var(--accent-txt); background: rgba(var(--accent-rgb),0.10); }
+  .preco-linha { display: grid; grid-template-columns: 70px 1fr auto; gap: 8px; align-items: baseline; padding: 6px 0; border-top: 1px solid var(--border); font-size: 0.75rem; }
+  .preco-linha:first-child { border-top: none; }
+  .preco-linha b { font-family: 'JetBrains Mono', monospace; }
+  select.pag, button.acao { background: var(--surface2); border: 1px solid var(--border); color: var(--text); border-radius: 7px; font: 0.72rem 'DM Sans'; padding: 4px 6px; }
+  select.pag { max-width: 260px; }
+  button.acao { cursor: pointer; font-weight: 600; }
+  button.acao:hover { border-color: var(--accent); color: var(--accent-txt); }
+  details.metodo { margin-top: 14px; }
+  details.metodo summary { cursor: pointer; font-size: 0.78rem; color: var(--text-dim); }
+  details.metodo div { font-size: 0.76rem; line-height: 1.55; color: var(--text-dim); margin-top: 8px; max-width: 980px; }
+  details.metodo b { color: var(--text); }
+  .rodape { font-size: 0.68rem; color: var(--text-faint); margin-top: 10px; }
+
+  .veu { position: fixed; inset: 0; background: rgba(var(--sombra-rgb),0.55); z-index: 200; opacity: 0; pointer-events: none; transition: opacity 0.2s; }
+  .veu.open { opacity: 1; pointer-events: auto; }
+  .drawer { position: fixed; top: 0; right: 0; height: 100vh; width: min(1000px, 96vw); z-index: 201; background: var(--gaveta, var(--surface)); border-left: 1px solid var(--border); transform: translateX(100%); transition: transform 0.25s ease; display: flex; flex-direction: column; }
+  .drawer.open { transform: translateX(0); }
+  .drawer-head { display: flex; justify-content: space-between; gap: 12px; padding: 18px 22px; border-bottom: 1px solid var(--border); }
+  .drawer-head h2 { font-size: 1.15rem; font-weight: 700; }
+  .drawer-head .sub { font-size: 0.76rem; color: var(--text-dim); margin-top: 3px; }
+  .fechar { background: var(--surface2); border: 1px solid var(--border); color: var(--text); width: 32px; height: 32px; border-radius: 8px; cursor: pointer; font-size: 1.1rem; flex-shrink: 0; }
+  .fechar:hover { border-color: var(--accent); color: var(--accent); }
+  .drawer-body { overflow-y: auto; padding: 16px 22px 40px; flex: 1; }
+  .bloco { margin-top: 18px; } .bloco:first-child { margin-top: 0; }
+  .bloco h4 { font-size: 0.8rem; font-weight: 700; margin-bottom: 6px; }
+  .bloco .expl { font-size: 0.7rem; color: var(--text-dim); margin-bottom: 8px; }
+</style>
+</head>
+<body>
+<div id="carregando" class="loading-screen"><div class="spinner"></div><p>Lendo o CAIS, as notas do 477 e as cobranças do 455…</p></div>
+
+<div class="dashboard" id="app" style="display:none">
+  <div class="topo">
+    <div>
+      <h1>CAIS</h1>
+      <div class="sub">Preço do diesel <b>pela nota</b> de cada CAIS (Uberlândia e São José) · agregados: <b>abasteceu × cobrado</b> no 455</div>
+    </div>
+    <div class="controles">
+      <div class="meses" id="meses"></div>
+      <input class="busca" id="busca" placeholder="Buscar placa, pagador ou motorista…">
+      <span data-nav-menu data-nav-style="btn-anchor" data-nav-active="cais"></span>
+    </div>
+  </div>
+
+  <div id="avisos"></div>
+  <div class="kpis" id="kpis"></div>
+
+  <div class="grade">
+    <div>
+      <div class="card">
+        <div class="tabs" id="tabs">
+          <button data-t="pagador" class="on">Por quem paga</button>
+          <button data-t="pend">Pendências</button>
+          <button data-t="mapa">Placa → quem paga</button>
+        </div>
+        <div id="painel"></div>
+      </div>
+      <details class="metodo"><summary>Como o preço e a conferência são feitos</summary><div id="metodo"></div></details>
+      <div class="rodape" id="rodape"></div>
+    </div>
+    <div>
+      <div class="card">
+        <h3>Preço pela nota <small>R$/L · vale da entrada no tanque até a próxima</small></h3>
+        <div class="expl">Valor da nota no 477 ÷ litros da nota. Agregado = nota + R$ <span id="acr"></span>/L no diesel; ARLA R$ <span id="arla"></span>/L fixo.</div>
+        <div id="precos"></div>
+      </div>
+      <div class="card" id="cardFrota">
+        <h3>Frota pela nota <small id="frotaSub"></small></h3>
+        <div class="expl">O custo do diesel do CAIS na aba Veículos sai daqui a partir de <span id="nfDesde"></span> — o lote manual deixa de contar.</div>
+        <div id="frota"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="veu" id="veu"></div>
+<aside class="drawer" id="drawer" aria-hidden="true">
+  <div class="drawer-head"><div><h2 id="dTit"></h2><div class="sub" id="dSub"></div></div><button class="fechar" id="fechar" aria-label="Fechar">×</button></div>
+  <div class="drawer-body" id="dBody"></div>
+</aside>
+
+<script src="/nav-perms.js"></script>
+<script>
+let D = null, MES = null, ABA = 'pagador', BUSCA = '';
+const NOME_MES = ['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
+const nm = m => m === 'tudo' ? 'Tudo' : NOME_MES[+m.slice(5) - 1] + '/' + m.slice(2, 4);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const brl = v => v == null ? '—' : 'R$ ' + Number(v).toLocaleString('pt-BR', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const brl0 = v => v == null ? '—' : 'R$ ' + Math.round(v).toLocaleString('pt-BR');
+const l0 = v => v == null ? '—' : Math.round(v).toLocaleString('pt-BR') + ' L';
+const n2 = v => v == null ? '—' : Number(v).toLocaleString('pt-BR', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const rl = v => v == null ? '—' : Number(v).toLocaleString('pt-BR', {minimumFractionDigits: 4, maximumFractionDigits: 4});
+const dBR = s => s ? s.slice(8, 10) + '/' + s.slice(5, 7) + '/' + s.slice(2, 4) : '—';
+const noMes = m => MES === 'tudo' || m === MES;
+const casa = s => !BUSCA || String(s || '').toLowerCase().includes(BUSCA);
+
+async function carregar() {
+  try {
+    const r = await fetch('/api/cais'); const d = await r.json();
+    if (!d.ok) throw new Error(d.error || 'falha ao carregar');
+    D = d;
+    const ms = D.meses.slice(-8);
+    MES = ms[ms.length - 1];
+    document.getElementById('meses').innerHTML = [...ms, 'tudo'].map(m => `<button data-m="${m}" class="${m === MES ? 'on' : ''}">${nm(m)}</button>`).join('');
+    document.getElementById('acr').textContent = n2(D.parametros.acrescimo_agregado);
+    document.getElementById('arla').textContent = n2(D.parametros.arla);
+    document.getElementById('nfDesde').textContent = nm(D.parametros.nf_desde);
+    document.getElementById('carregando').style.display = 'none';
+    document.getElementById('app').style.display = '';
+    desenhar();
+  } catch (e) {
+    document.getElementById('carregando').innerHTML = `<div class="error-box">${esc(e.message)}</div>`;
+  }
+}
+
+function abastMes() { return D.abastecimentos.filter(a => noMes(a.mes)); }
+function porPagador() {
+  const g = {};
+  for (const a of abastMes()) {
+    const k = a.pag || '—';
+    const x = g[k] ??= {pag: k, nome: a.pag_nome || a.pag || 'sem pagador', placas: new Set(), n: 0, litros: 0, devido: 0, devido_c: 0, cobrado: 0, sem: 0, n_sem: 0, fontes: new Set()};
+    x.placas.add(a.placa); x.n++; x.litros += a.litros; x.devido += a.devido || 0; x.fontes.add(a.fonte_pag);
+    if (a.doc) { x.devido_c += a.devido || 0; x.cobrado += a.cobrado || 0; } else { x.sem += a.devido || 0; x.n_sem++; }
+  }
+  return Object.values(g).filter(x => casa(x.nome) || [...x.placas].some(casa)).sort((a, b) => b.devido - a.devido);
+}
+
+function desenhar() {
+  // avisos
+  const av = [];
+  if (D.fonte_preco === '477') av.push(`<div class="aviso">⚠<div><b>Preço pela data da nota, sem a entrada no tanque.</b> A view <span class="mono">vw_cais_entradas</span> ainda não está no BI: o preço muda na emissão da nota e o ponto sai do fornecedor (São José dos Campos = CAVAP, o resto CALAN).</div></div>`);
+  if (D.pendentes.length) av.push(`<div class="aviso">⏳<div><b>Nota pendente no 477:</b> ${D.pendentes.map(p => `NF ${esc(p.nf)} (${esc(p.ponto)}, entrou ${dBR(p.data)}, ${l0(p.litros)})`).join(' · ')} — até ser lançada, vale o preço anterior.</div></div>`);
+  document.getElementById('avisos').innerHTML = av.join('');
+
+  // KPIs
+  const ab = abastMes(), ok = ab.filter(a => a.doc), sem = ab.filter(a => !a.doc);
+  const lit = ab.reduce((s, a) => s + a.litros, 0), litOk = ok.reduce((s, a) => s + a.litros, 0);
+  const dev = ab.reduce((s, a) => s + (a.devido || 0), 0), devOk = ok.reduce((s, a) => s + (a.devido || 0), 0);
+  const cob = ok.reduce((s, a) => s + (a.cobrado || 0), 0), devSem = sem.reduce((s, a) => s + (a.devido || 0), 0);
+  const cobSem = D.cobrancas.filter(c => noMes(c.mes) && c.status === 'sem abastecimento');
+  const vig = D.vigente, pk = p => vig[p] ? `<div class="kpi"><div class="l">Preço ${p === 'CAVAP' ? 'São José (CAVAP)' : 'Uberlândia (CALAN)'}</div><div class="v">${rl(vig[p].rl)}<small> R$/L</small></div><div class="s">NF ${esc(vig[p].nf)} desde ${dBR(vig[p].desde)} · agregado ${rl(vig[p].agregado)}</div></div>` : '';
+  const dif = cob - devOk;
+  document.getElementById('kpis').innerHTML = pk('CALAN') + pk('CAVAP') + `
+    <div class="kpi destaque"><div class="l">Agregados abasteceram · ${nm(MES)}</div><div class="v">${l0(lit)}</div><div class="s">${ab.length} abastecimentos · devido ${brl0(dev)}</div></div>
+    <div class="kpi"><div class="l">Cobrança encontrada no 455</div><div class="v">${lit ? Math.round(100 * litOk / lit) : 0}%<small> dos litros</small></div><div class="s">cobrado ${brl0(cob)} × devido ${brl0(devOk)} <b class="${dif < -50 ? 'down' : dif > 50 ? 'up' : ''}">(${dif >= 0 ? '+' : ''}${brl0(dif)})</b></div></div>
+    <div class="kpi clica" data-ir="pend"><div class="l">Sem cobrança encontrada</div><div class="v ${sem.length ? 'warn' : ''}">${brl0(devSem)}</div><div class="s">${sem.length} abastecimentos · ${cobSem.length} cobranças sem abastecimento</div></div>`;
+
+  // preços
+  document.getElementById('precos').innerHTML = Object.entries(D.precos).map(([p, lst]) => `
+    <div style="margin-bottom:10px"><div class="dim" style="font-size:0.7rem;font-weight:700;margin-bottom:2px">${p === 'CAVAP' ? 'SÃO JOSÉ DOS CAMPOS · CAVAP' : 'UBERLÂNDIA · CALAN'}</div>
+    ${lst.slice(-6).reverse().map(x => `<div class="preco-linha"><span class="dim">${dBR(x.data)}</span><span>NF ${esc(x.nf)} · ${l0(x.litros)} · ${brl0(x.valor)}<br><span class="dim" style="font-size:0.66rem">${esc(x.forn)} — ${esc(x.mun)}</span></span><b>${rl(x.rl)}</b></div>`).join('')}</div>`).join('');
+
+  // frota
+  const fm = D.frota_mes || {}, fx = MES === 'tudo' ? null : fm[MES];
+  document.getElementById('frotaSub').textContent = fx ? nm(MES) : '';
+  document.getElementById('frota').innerHTML = !Object.keys(fm).length ? '<div class="vazio-msg">Ainda sem abastecimento da frota no período da nota.</div>' :
+    `<table><thead><tr><th>Mês</th><th class="n">Diesel</th><th class="n">R$ diesel</th><th class="n">ARLA</th><th class="n">R$ ARLA</th></tr></thead><tbody>
+    ${Object.entries(fm).map(([m, x]) => `<tr><td>${nm(m)}</td><td class="n mono">${l0(x.litros)}</td><td class="n mono">${brl0(x.diesel)}</td><td class="n mono">${l0(x.litros_arla)}</td><td class="n mono">${brl0(x.arla)}</td></tr>`).join('')}</tbody></table>`;
+
+  painel();
+  document.getElementById('metodo').innerHTML = `
+    <b>Dois CAIS.</b> CALAN (Uberlândia) e CAVAP (São José dos Campos), cada um com o preço da própria nota.<br>
+    <b>Preço.</b> Cada recebimento de diesel no CAIS traz o nº da nota e os litros; a mesma nota está no 477 (evento 5407) com o valor e a quantidade. R$/L = valor ÷ quantidade, a partir do dia da entrada até a entrada seguinte do mesmo ponto. ARLA a R$ ${n2(D.parametros.arla)}/L fixo.<br>
+    <b>Agregado.</b> Deve = litros × (preço da nota + R$ ${n2(D.parametros.acrescimo_agregado)}). A cobrança vem do 455 (observação "COBRANCA REF. ABASTECIMENTO NO CAIS…"). A observação é texto livre; o casamento lê placa e litros e tenta, nesta ordem: mesmo pagador e mesmos litros; a placa do texto; só os litros; 2 a 4 abastecimentos que somam o total; e, sem litros no texto, o valor (±4%). Janela: abastecimento até ${D.parametros.janela_dias} dias antes da cobrança.<br>
+    <b>Quem paga.</b> Muitas vezes não é o dono da placa no 046 (a transportadora paga pelo caminhão). O pagador de cada placa sai das cobranças que citam a placa ("aprendido"); na aba <b>Placa → quem paga</b> dá para confirmar ou trocar.<br>
+    <b>Frota.</b> A partir de ${nm(D.parametros.nf_desde)}, a aba Veículos usa os litros do CAIS × preço da nota e ignora o lote manual da bomba.`;
+  document.getElementById('rodape').textContent = `Gerado em ${D.gerado} · ${D.abastecimentos.length} abastecimentos de agregado e ${D.cobrancas.length} cobranças desde jan/26`;
+}
+
+function painel() {
+  const el = document.getElementById('painel');
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === ABA));
+  if (ABA === 'pagador') {
+    const g = porPagador();
+    el.innerHTML = !g.length ? '<div class="vazio-msg">Nenhum abastecimento de agregado no período.</div>' : `
+      <div class="expl">Clique no pagador para ver cada abastecimento e a cobrança que casou com ele.</div>
+      <div class="caixa"><table><thead><tr><th>Quem paga</th><th>Placas</th><th class="n">Abast.</th><th class="n">Litros</th><th class="n">Devido</th><th class="n">Cobrado</th><th class="n">Dif. (casados)</th><th class="n">Sem cobrança</th></tr></thead><tbody>
+      ${g.map(x => { const df = x.cobrado - x.devido_c; return `<tr class="clica" data-pag="${esc(x.pag)}"><td>${esc(x.nome)}${x.fontes.has('046') ? ' <span class="chip neutro" title="pagador pelo dono no 046 — nenhuma cobrança citou a placa">046</span>' : ''}</td>
+        <td class="placa">${[...x.placas].map(esc).join(' ')}</td><td class="n mono">${x.n}</td><td class="n mono">${l0(x.litros)}</td><td class="n mono">${brl0(x.devido)}</td>
+        <td class="n mono">${brl0(x.cobrado)}</td><td class="n mono ${df < -50 ? 'down' : df > 50 ? 'up' : 'dim'}">${df >= 0 ? '+' : ''}${brl0(df)}</td>
+        <td class="n mono ${x.n_sem ? 'warn' : 'dim'}">${x.n_sem ? brl0(x.sem) + ` (${x.n_sem})` : '—'}</td></tr>`; }).join('')}</tbody></table></div>`;
+  } else if (ABA === 'pend') {
+    const sem = abastMes().filter(a => !a.doc && (casa(a.placa) || casa(a.pag_nome) || casa(a.motorista)));
+    const cs = D.cobrancas.filter(c => noMes(c.mes) && c.status !== 'casada' && (casa(c.pag_nome) || casa(c.obs)));
+    el.innerHTML = `
+      <div class="bloco"><h4>Abastecimentos sem cobrança encontrada <span class="dim">(${sem.length})</span></h4>
+      <div class="expl">Abasteceu no CAIS e nenhuma cobrança do 455 casou. Pode ser cobrança ainda não feita, ou feita com texto que não deu para ler.</div>
+      ${!sem.length ? '<div class="vazio-msg">Nenhum.</div>' : `<div class="caixa" style="max-height:340px"><table><thead><tr><th>Data</th><th>CAIS</th><th>Placa</th><th>Motorista</th><th>Quem paga</th><th class="n">Litros</th><th class="n">R$/L</th><th class="n">Devido</th></tr></thead><tbody>
+      ${sem.map(a => `<tr><td>${dBR(a.data)} <span class="dim">${a.data.slice(11, 16)}</span></td><td>${esc(a.ponto)}</td><td class="placa">${esc(a.placa)}</td><td>${esc(a.motorista)}</td><td>${esc(a.pag_nome || '—')}</td><td class="n mono">${n2(a.litros)}${a.prod === 'ARLA' ? ' <span class="chip neutro">ARLA</span>' : ''}</td><td class="n mono">${rl(a.preco)}</td><td class="n mono">${brl(a.devido)}</td></tr>`).join('')}</tbody></table></div>`}</div>
+      <div class="bloco"><h4>Cobranças sem abastecimento (ou só em parte) <span class="dim">(${cs.length})</span></h4>
+      <div class="expl">Cobrança no 455 cujos litros não casaram com o CAIS — outro posto no mesmo documento, litros digitados diferentes, ou abastecimento fora da janela.</div>
+      ${!cs.length ? '<div class="vazio-msg">Nenhuma.</div>' : `<div class="caixa" style="max-height:340px"><table><thead><tr><th>Emissão</th><th>Documento</th><th>Pagador</th><th class="n">Valor</th><th>Situação</th><th>Observação</th></tr></thead><tbody>
+      ${cs.map(c => `<tr><td>${dBR(c.data)}</td><td class="mono">${esc(c.doc)}</td><td>${esc(c.pag_nome)}</td><td class="n mono">${brl(c.valor)}</td><td><span class="chip ${c.status === 'parcial' ? 'atencao' : 'alerta'}">${esc(c.status)}</span></td><td class="obs">${esc(c.obs)}</td></tr>`).join('')}</tbody></table></div>`}</div>`;
+  } else {
+    const opts = m => {
+      const o = [];
+      if (m.aprendido) o.push([m.aprendido, `${m.aprendido_nome || m.aprendido} — ${m.vezes} cobrança(s)`]);
+      for (const x of m.outros) o.push([x.doc, `${x.nome || x.doc} — ${x.vezes}`]);
+      if (m.dono_046 && !o.some(x => x[0] === m.dono_046)) o.push([m.dono_046, `${m.dono_046_nome || m.dono_046} — dono no 046`]);
+      if (m.confirmado && !o.some(x => x[0] === m.confirmado.doc)) o.unshift([m.confirmado.doc, m.confirmado.nome || m.confirmado.doc]);
+      return o;
+    };
+    const lista = D.mapa.filter(m => casa(m.placa) || casa(m.aprendido_nome) || casa(m.dono_046_nome));
+    el.innerHTML = `<div class="expl">De quem cobrar o diesel de cada placa. "Aprendido" = o pagador que mais aparece nas cobranças que citam a placa. Confirme ou troque — vale para a conferência daqui em diante.</div>
+      <div class="caixa"><table><thead><tr><th>Placa</th><th>045</th><th>Quem paga</th><th>Dono no 046</th><th>Situação</th><th></th></tr></thead><tbody>
+      ${lista.map(m => { const o = opts(m), atual = m.confirmado ? m.confirmado.doc : m.aprendido; return `<tr><td class="placa">${esc(m.placa)}</td><td class="dim">${esc(m.rel || '—')}</td>
+        <td>${o.length ? `<select class="pag" data-placa="${esc(m.placa)}">${o.map(([d, t]) => `<option value="${esc(d)}" data-nome="${esc(t.split(' — ')[0])}" ${d === atual ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>` : '<span class="dim">—</span>'}</td>
+        <td class="dim">${esc(m.dono_046_nome || '—')}</td>
+        <td>${m.confirmado ? `<span class="chip ok" title="${esc(m.confirmado.quem || '')} ${esc(m.confirmado.quando || '')}">confirmado</span>` : m.aprendido ? '<span class="chip atencao">aprendido</span>' : '<span class="chip neutro">pelo 046</span>'}</td>
+        <td>${o.length ? `<button class="acao" data-conf="${esc(m.placa)}">Confirmar</button>` : ''}${m.confirmado ? ` <button class="acao" data-desf="${esc(m.placa)}">Desfazer</button>` : ''}</td></tr>`; }).join('')}</tbody></table></div>`;
+  }
+}
+
+function gaveta(pag) {
+  const ab = abastMes().filter(a => (a.pag || '—') === pag);
+  const docs = new Set(ab.map(a => a.doc).filter(Boolean));
+  const cs = D.cobrancas.filter(c => docs.has(c.doc) || (c.pag === pag && noMes(c.mes)));
+  const nome = (ab[0] && (ab[0].pag_nome || ab[0].pag)) || pag;
+  document.getElementById('dTit').textContent = nome;
+  document.getElementById('dSub').textContent = `${nm(MES)} · ${ab.length} abastecimentos · ${cs.length} cobranças`;
+  document.getElementById('dBody').innerHTML = `
+    <div class="bloco"><h4>Abastecimentos no CAIS</h4>
+    <div class="caixa" style="max-height:none" data-tabela-larga="0"><table><thead><tr><th>Data</th><th>CAIS</th><th>Placa</th><th>Motorista</th><th class="n">Litros</th><th class="n">R$/L</th><th class="n">Devido</th><th>Cobrança</th><th class="n">Cobrado</th><th>Como casou</th></tr></thead><tbody>
+    ${ab.map(a => `<tr><td>${dBR(a.data)} <span class="dim">${a.data.slice(11, 16)}</span></td><td>${esc(a.ponto)}</td><td class="placa">${esc(a.placa)}</td><td>${esc(a.motorista)}</td>
+      <td class="n mono">${n2(a.litros)}${a.prod === 'ARLA' ? ' <span class="chip neutro">ARLA</span>' : ''}</td><td class="n mono" title="${a.nf ? 'NF ' + esc(a.nf) : 'ARLA fixo'}">${rl(a.preco)}</td><td class="n mono">${brl(a.devido)}</td>
+      <td class="mono">${a.doc ? esc(a.doc) : '<span class="chip alerta">não encontrada</span>'}</td><td class="n mono">${a.doc ? brl(a.cobrado) : '—'}</td><td class="dim">${esc(a.como || '')}</td></tr>`).join('')}</tbody></table></div></div>
+    <div class="bloco"><h4>Cobranças no 455</h4>
+    ${!cs.length ? '<div class="vazio-msg">Nenhuma.</div>' : `<div class="caixa" style="max-height:none" data-tabela-larga="0"><table><thead><tr><th>Emissão</th><th>Documento</th><th class="n">Valor</th><th class="n">Devido dos casados</th><th>Situação</th><th>Observação</th></tr></thead><tbody>
+    ${cs.map(c => `<tr><td>${dBR(c.data)}</td><td class="mono">${esc(c.doc)}</td><td class="n mono">${brl(c.valor)}</td><td class="n mono">${c.n_abast ? brl(c.devido) : '—'}</td>
+      <td><span class="chip ${c.status === 'casada' ? 'ok' : c.status === 'parcial' ? 'atencao' : 'alerta'}">${esc(c.status)}</span></td><td class="obs">${esc(c.obs)}</td></tr>`).join('')}</tbody></table></div>`}</div>`;
+  document.getElementById('veu').classList.add('open'); document.getElementById('drawer').classList.add('open');
+}
+function fechar() { document.getElementById('veu').classList.remove('open'); document.getElementById('drawer').classList.remove('open'); }
+
+async function salvarMapa(placa, doc, nome, remover) {
+  const r = await fetch('/api/cais/mapa', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({placa, pagador_doc: doc, pagador_nome: nome, remover: !!remover})});
+  const d = await r.json();
+  if (!d.ok) { alert(d.error || 'não foi possível salvar'); return; }
+  await carregar();
+  ABA = 'mapa'; painel();
+}
+
+document.addEventListener('click', e => {
+  const m = e.target.closest('#meses button'); if (m) { MES = m.dataset.m; document.querySelectorAll('#meses button').forEach(b => b.classList.toggle('on', b === m)); desenhar(); return; }
+  const t = e.target.closest('#tabs button'); if (t) { ABA = t.dataset.t; painel(); return; }
+  const k = e.target.closest('[data-ir]'); if (k) { ABA = k.dataset.ir; painel(); return; }
+  const tr = e.target.closest('tr[data-pag]'); if (tr) { gaveta(tr.dataset.pag); return; }
+  const c = e.target.closest('[data-conf]'); if (c) { const s = document.querySelector(`select.pag[data-placa="${c.dataset.conf}"]`); const o = s.selectedOptions[0]; salvarMapa(c.dataset.conf, s.value, o.dataset.nome); return; }
+  const u = e.target.closest('[data-desf]'); if (u) { salvarMapa(u.dataset.desf, null, null, true); return; }
+  if (e.target.id === 'veu' || e.target.id === 'fechar') fechar();
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') fechar(); });
+document.getElementById('busca').addEventListener('input', e => { BUSCA = e.target.value.trim().toLowerCase(); desenhar(); });
+carregar();
+</script>
+</body>
+</html>

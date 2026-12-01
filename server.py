@@ -180,7 +180,7 @@ PAGINAS_VALIDAS = {'auditoria', 'tarifas', 'embarques', 'reuniao', 'dre',
                    'despesas', 'conhecimentos', 'faturamento', 'contratos', 'veiculos',
                    'pgr', 'contabil', 'verda', 'jornada', 'ciot', 'projecao', 'crm_documentos', 'cte_nestle',
                    'contas_receber', 'comissoes', 'canhotos', 'fechamento_autonomos', 'pagamentos_ctrb',
-                   'rh_admissoes', 'acompanhamento', 'consumo'}
+                   'rh_admissoes', 'acompanhamento', 'consumo', 'cais'}
 # O de-para aba → rota e a ordem de preferência viviam aqui para escolher em qual
 # aba o usuário caía no login. Não existem mais: quem escolhe é ele, na /inicio.
 # As rotas de cada aba são declaradas uma vez só, no `ABAS` do nav-perms.js.
@@ -6918,10 +6918,26 @@ def _custo_frota_por_cavalo(token, meses_set, cadastro, fat_por_placa=None):
         p = _placa_mercosul(r.get('placa_veiculo'))
         ped[p] = ped.get(p, 0.0) + float(r.get('v') or 0)
 
+    # CAIS pela nota (01/12/2026, cais_custo.py): a partir de NF_DESDE o diesel/ARLA da bomba interna sai do
+    # CAIS (litros) × preço da nota do 477, e o lote manual (linhas SEM cartão) deixa de contar. Antes, nada muda.
+    # Se o CAIS não responder, fica o jeito antigo (lote manual) e o total avisa.
+    import cais_custo as _cais
+    meses_l = re.findall(r'"(\d{4}-\d{2})"', meses_set)
+    cais_frota, cais_aviso = {}, None
+    if any(m >= _cais.NF_DESDE for m in meses_l):
+        try:
+            tab_cais, saidas_cais = _cais.tabela_e_saidas(lambda q: _dax_rows(token, q))
+            cais_frota = _cais.custo_frota(saidas_cais, tab_cais, meses_l, set(fat_por_placa))
+        except Exception as e:
+            cais_aviso = f'CAIS pela nota indisponível ({e}); usado o lote manual'
+    periodo_vc_custo = (periodo_vc if cais_aviso or not any(m >= _cais.NF_DESDE for m in meses_l) else
+                        f"{periodo_vc} && (FORMAT({VC}[dch_data], \"YYYY-MM\") < \"{_cais.NF_DESDE}\" "
+                        f"|| LEN({VC}[numero_cartao]) > 0)")
+
     comb = {}
     for cat, filtro in (('diesel', f"SEARCH(\"ARLA\",{VC}[produto],1,0)=0"),
                         ('arla',   f"SEARCH(\"ARLA\",{VC}[produto],1,0)>0")):
-        for r in _dax_rows(token, f"EVALUATE SUMMARIZE(FILTER({VC}, {periodo_vc} && {filtro}), {VC}[placa], "
+        for r in _dax_rows(token, f"EVALUATE SUMMARIZE(FILTER({VC}, {periodo_vc_custo} && {filtro}), {VC}[placa], "
                            f"\"v\", SUM({VC}[mcd_valor_total]), \"lt\", SUM({VC}[ncd_quantidade]))"):
             p = _placa_mercosul(r.get('placa'))
             d = comb.setdefault(p, {'diesel': 0.0, 'litros': 0.0, 'arla': 0.0, 'litros_arla': 0.0})
@@ -6929,6 +6945,10 @@ def _custo_frota_por_cavalo(token, meses_set, cadastro, fat_por_placa=None):
                 d['arla'] += float(r.get('v') or 0); d['litros_arla'] += float(r.get('lt') or 0)
             else:
                 d['diesel'] += float(r.get('v') or 0); d['litros'] += float(r.get('lt') or 0)
+    for p, c in cais_frota.items():
+        d = comb.setdefault(p, {'diesel': 0.0, 'litros': 0.0, 'arla': 0.0, 'litros_arla': 0.0})
+        for k in ('diesel', 'litros', 'arla', 'litros_arla'):
+            d[k] += c[k]
 
     km_hod = {}; _fills = {}
     for r in _dax_rows(token, f"EVALUATE SELECTCOLUMNS(FILTER({VC}, {periodo_vc}), "
@@ -6974,7 +6994,9 @@ def _custo_frota_por_cavalo(token, meses_set, cadastro, fat_por_placa=None):
     totais = {'pessoal': round(pessoal_total, 2), 'manut_cavalo': round(manut_cavalo_total, 2),
               'seguro': round(seguro_total, 2),
               'rastreador': round(sum(custos[p]['rastreador'] for p in custos), 2),
-              'pneu': round(pool_pneu_cav, 2), 'pneu_total': round(pool_pneu, 2)}
+              'pneu': round(pool_pneu_cav, 2), 'pneu_total': round(pool_pneu, 2),
+              'cais_pela_nota': round(sum(c['diesel'] + c['arla'] for c in cais_frota.values()), 2),
+              'cais_aviso': cais_aviso}
     totais.update(rast_diag)
     totais.update(pessoal_diag)
     totais.update(fin_diag)
@@ -7724,13 +7746,28 @@ def api_veiculos_detalhe():
 
         # ── ABASTECIMENTOS (ValeCard) — cavalo e motorista ──
         if dim in ('cavalo', 'motorista'):
+            import cais_custo as _cais
             filtro_vc = (f"{VC}[placa] IN {_set(grafias)}" if dim == 'cavalo'
                          else f"{VC}[motorista] = \"{valor}\"")
+            # CAIS pela nota (01/12/2026): do NF_DESDE em diante o lote manual sai e entram os abastecimentos do
+            # CAIS com o preço da nota (só no recorte cavalo; o do motorista segue o ValeCard).
+            cais_linhas = []
+            if dim == 'cavalo' and any(m >= _cais.NF_DESDE for m in meses_comp):
+                try:
+                    tab_cais, saidas_cais = _cais.tabela_e_saidas(lambda q: _dax_rows(token, q))
+                    alvo = {_placa_mercosul(g) for g in grafias}
+                    for c in _cais.custo_frota(saidas_cais, tab_cais, meses_comp, alvo).values():
+                        cais_linhas += c['linhas']
+                    filtro_vc += (f" && (FORMAT({VC}[dch_data], \"YYYY-MM\") < \"{_cais.NF_DESDE}\" "
+                                  f"|| LEN({VC}[numero_cartao]) > 0)")
+                except Exception:
+                    cais_linhas = []
             ab = _q(
                 f"EVALUATE SELECTCOLUMNS(FILTER({VC}, FORMAT({VC}[dch_data],\"YYYY-MM\") IN {meses_set} && {filtro_vc}), "
                 f"\"data\",{VC}[dch_data],\"posto\",{VC}[estabelecimento],\"cidade\",{VC}[cidade],\"uf\",{VC}[uf],"
                 f"\"produto\",{VC}[produto],\"litros\",{VC}[ncd_quantidade],\"vunit\",{VC}[mcd_valor_unitario],"
                 f"\"valor\",{VC}[mcd_valor_total],\"hodometro\",{VC}[nsd_hodometro],\"motorista\",{VC}[motorista])")
+            ab += cais_linhas
             ab.sort(key=lambda r: (str(r.get('data') or ''), float(r.get('hodometro') or 0)))
             out['abastecimentos'] = ab
             # consumo real pelo km do hodômetro (mesmo método do 1º nível)
@@ -12851,6 +12888,13 @@ def rodar_pos_diario(hoje):
 import consumo as _consumo
 _consumo.registrar(app, page_required, lambda q: _dax_rows(get_token(), q), get_db,
                    lambda nomes: __import__('jornada').agrupar_nomes(nomes, _nome_parecido, _NOME_MATCH_MIN, _nome_tokens))
+
+
+# ── CAIS (aba `cais`, 01/12/2026) — preço do diesel pela nota do 477 e conferência das cobranças dos agregados
+# no 455. Lógica e rotas em cais_custo.py (/cais, /api/cais, /api/cais/mapa); o custo da frota pela nota entra
+# em _custo_frota_por_cavalo e no detalhe do cavalo.
+import cais_custo as _cais_custo
+_cais_custo.registrar(app, page_required, lambda q: _dax_rows(get_token(), q), get_db)
 
 
 if __name__ == '__main__':
