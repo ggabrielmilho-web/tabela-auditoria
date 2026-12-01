@@ -92,6 +92,8 @@
     // cavalo + carreta. Nada de 🛞/🛻 — são do Emoji 13/14 e o Windows 10 não tem o
     // glifo, sai quadradinho vazio. Emoji desta lista: só de blocos antigos.
     { id: 'veiculos',      page: 'veiculos',      href: '/veiculos',          label: '🚛 Veículos' },
+    // km/L da frota pelo hodômetro do CAIS + cartão ValeCard (01/12/26). ⛽ é bloco antigo (glifo no Windows 10).
+    { id: 'consumo',       page: 'consumo',       href: '/consumo',           label: '⛽ Consumo' },
     // 🌱 e não ♻/🌍: é inventário de emissão, não reciclagem nem "planeta".
     // Emoji de bloco antigo, pela mesma razão do 🚛 acima (glifo no Windows 10).
     { id: 'verda',         page: 'verda',         href: '/verda',             label: '🌱 Verda' },
@@ -108,7 +110,7 @@
   // Grupos da barra E dos cards do /inicio — uma lista só, para os dois não divergirem
   // no dia em que alguém mover uma aba de grupo.
   var GRUPOS = [
-    { nome: 'Operação',   abas: ['torre', 'acompanhamento', 'viagem', 'canhotos', 'embarques', 'ordens', 'semordem', 'sm', 'mapa', 'pgr', 'jornada', 'ciot', 'veiculos', 'verda'] },
+    { nome: 'Operação',   abas: ['torre', 'acompanhamento', 'viagem', 'canhotos', 'embarques', 'ordens', 'semordem', 'sm', 'mapa', 'pgr', 'jornada', 'ciot', 'veiculos', 'consumo', 'verda'] },
     { nome: 'RH',         abas: ['rh_admissoes'] },
     { nome: 'Comercial',  abas: ['tarifas', 'faturamento', 'contratos'] },
     { nome: 'Financeiro', abas: ['auditoria', 'dre', 'projecao', 'despesas', 'conhecimentos', 'contabil', 'contas_receber', 'comissoes', 'pagamentos_ctrb', 'fechamento_autonomos', 'crm_documentos', 'cte_nestle'] },

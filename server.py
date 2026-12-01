@@ -180,7 +180,7 @@ PAGINAS_VALIDAS = {'auditoria', 'tarifas', 'embarques', 'reuniao', 'dre',
                    'despesas', 'conhecimentos', 'faturamento', 'contratos', 'veiculos',
                    'pgr', 'contabil', 'verda', 'jornada', 'ciot', 'projecao', 'crm_documentos', 'cte_nestle',
                    'contas_receber', 'comissoes', 'canhotos', 'fechamento_autonomos', 'pagamentos_ctrb',
-                   'rh_admissoes', 'acompanhamento'}
+                   'rh_admissoes', 'acompanhamento', 'consumo'}
 # O de-para aba → rota e a ordem de preferência viviam aqui para escolher em qual
 # aba o usuário caía no login. Não existem mais: quem escolhe é ele, na /inicio.
 # As rotas de cada aba são declaradas uma vez só, no `ABAS` do nav-perms.js.
@@ -12844,6 +12844,13 @@ def rodar_pos_diario(hoje):
     else:
         print('⚠️  Atemporal: motor e janela NAO convergiram em 3 rodadas — '
               'isso e bug, nao "quase convergiu" (§20.6). Rodar _ensaio_pipeline.py.')
+
+
+# ── Consumo (aba `consumo`, 01/12/2026) — km/L pelo hodômetro do CAIS + cartão ValeCard, trecho a trecho.
+# Lógica e rotas em consumo.py (/consumo, /api/consumo, /api/consumo/gps); aqui só a ligação.
+import consumo as _consumo
+_consumo.registrar(app, page_required, lambda q: _dax_rows(get_token(), q), get_db,
+                   lambda nomes: __import__('jornada').agrupar_nomes(nomes, _nome_parecido, _NOME_MATCH_MIN, _nome_tokens))
 
 
 if __name__ == '__main__':

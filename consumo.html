@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Consumo — Rizza Log</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%2338bdf8'/%3E%3Ctext x='50' y='72' font-family='Arial,sans-serif' font-size='68' font-weight='900' text-anchor='middle' fill='%230a0e17'%3ER%3C/text%3E%3C/svg%3E">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/tema.css">
+<script>try{if(localStorage.getItem("rizza:tema")==="claro")document.documentElement.dataset.tema="claro"}catch(e){}</script>
+<script src="/tema.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'DM Sans', sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .mono { font-family: 'JetBrains Mono', monospace; }
+  .loading-screen { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 70vh; gap: 18px; }
+  .spinner { width: 40px; height: 40px; border: 3px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.7s linear infinite; }
+  .loading-screen p { color: var(--text-dim); font-size: 0.85rem; }
+  .error-box { padding: 14px 20px; background: rgba(var(--red-rgb),0.08); border: 1px solid rgba(var(--red-rgb),0.25); border-radius: 10px; color: var(--red-txt); font-size: 0.82rem; max-width: 620px; text-align: center; line-height: 1.5; }
+  .dashboard { padding: 22px; }
+  .topo { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
+  .topo h1 { font-size: 1.45rem; font-weight: 700; background: linear-gradient(135deg, var(--accent), var(--accent2)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .topo .sub { font-size: 0.78rem; color: var(--text-dim); margin-top: 4px; }
+  .controles { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .meses { display: flex; flex-wrap: wrap; background: var(--surface2); border: 1px solid var(--border); border-radius: 9px; overflow: hidden; }
+  .meses button { background: none; border: none; color: var(--text-dim); font: 600 0.74rem 'DM Sans'; padding: 7px 10px; cursor: pointer; }
+  .meses button.on { background: var(--accent); color: var(--sobre-accent); }
+  .meses button:hover:not(.on) { color: var(--text); }
+  .busca { background: var(--surface2); border: 1px solid var(--border); border-radius: 9px; color: var(--text); padding: 7px 12px; font: 0.8rem 'DM Sans'; width: 200px; }
+
+  .alerta-banner { display: none; gap: 12px; align-items: flex-start; background: rgba(var(--red-rgb),0.08); border: 1px solid rgba(var(--red-rgb),0.3); border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; font-size: 0.8rem; line-height: 1.45; }
+  .alerta-banner b { color: var(--red-txt); }
+
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; position: relative; }
+  .kpi .l { font-size: 0.64rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-dim); font-weight: 600; }
+  .kpi .v { font-size: 1.45rem; font-weight: 700; font-family: 'JetBrains Mono', monospace; margin-top: 4px; }
+  .kpi .v small { font-size: 0.72rem; color: var(--text-dim); font-weight: 500; }
+  .kpi .s { font-size: 0.7rem; color: var(--text-dim); margin-top: 4px; line-height: 1.35; }
+  .kpi.destaque { border-color: rgba(var(--accent-rgb),0.5); background: linear-gradient(160deg, rgba(var(--accent-rgb),0.10), var(--surface) 55%); }
+  .up { color: var(--green-txt); } .down { color: var(--red-txt); } .warn { color: var(--yellow-txt); }
+
+  .grade { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 14px; align-items: start; }
+  @media (max-width: 1250px) { .grade { grid-template-columns: minmax(0, 1fr); } }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+  .card + .card { margin-top: 14px; }
+  .card h3 { font-size: 0.85rem; font-weight: 700; margin-bottom: 4px; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .card h3 small { color: var(--text-dim); font-weight: 500; font-size: 0.7rem; }
+  .card .expl { font-size: 0.72rem; color: var(--text-dim); margin-bottom: 10px; line-height: 1.4; }
+  .vazio-msg { font-size: 0.74rem; color: var(--text-dim); padding: 6px 0; line-height: 1.45; }
+
+  .caixa { overflow: auto; max-height: calc(100vh - 260px); border-radius: 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
+  th { position: sticky; top: 0; background: var(--cab-tabela, var(--surface2)); color: var(--text-dim); font-size: 0.64rem; text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600; text-align: left; padding: 8px 10px; white-space: nowrap; z-index: 1; }
+  th[data-o] { cursor: pointer; }
+  th.n, td.n { text-align: right; }
+  td { padding: 8px 10px; border-top: 1px solid var(--border); white-space: nowrap; }
+  #tab tbody tr { cursor: pointer; transition: background 0.12s; }
+  #tab tbody tr:hover { background: rgba(var(--accent-rgb),0.06); }
+  .placa { font-family: 'JetBrains Mono', monospace; font-weight: 600; }
+  .dim { color: var(--text-dim); }
+  .chip { display: inline-flex; align-items: center; gap: 5px; font-size: 0.66rem; font-weight: 700; border-radius: 999px; padding: 2px 9px; }
+  .chip.ok { background: rgba(var(--green-rgb),0.12); color: var(--green-txt); }
+  .chip.atencao { background: rgba(var(--yellow-rgb),0.14); color: var(--yellow-txt); }
+  .chip.alerta { background: rgba(var(--red-rgb),0.13); color: var(--red-txt); }
+  .chip.pouco { background: rgba(var(--text-dim-rgb),0.12); color: var(--text-dim); }
+
+  /* régua: faixa do mês contra o normal do próprio veículo */
+  .regua { position: relative; width: 120px; height: 18px; }
+  .regua .trilho { position: absolute; top: 8px; left: 0; right: 0; height: 2px; background: var(--border); border-radius: 2px; }
+  .regua .faixa { position: absolute; top: 5px; height: 8px; border-radius: 4px; background: rgba(var(--accent-rgb),0.25); }
+  .regua .ponto { position: absolute; top: 3px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; background: var(--accent); border: 2px solid var(--surface); }
+  .regua .normal { position: absolute; top: 0; width: 2px; height: 18px; margin-left: -1px; background: var(--text-dim); }
+  .regua.ruim .ponto { background: var(--red); } .regua.bom .ponto { background: var(--green); }
+
+  .lista { display: flex; flex-direction: column; gap: 6px; }
+  .rotulo { font-size: 0.68rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-dim); margin-top: 8px; }
+  .rotulo:first-child { margin-top: 0; }
+  .barra-linha { display: grid; grid-template-columns: 92px 1fr 52px; align-items: center; gap: 8px; font-size: 0.75rem; }
+  .barra-linha > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .barra-linha .trk { position: relative; height: 10px; background: var(--surface2); border-radius: 5px; }
+  .barra-linha .trk .meio { position: absolute; left: 50%; top: -3px; bottom: -3px; width: 1px; background: var(--text-faint); }
+  .barra-linha .trk .b { position: absolute; top: 0; bottom: 0; border-radius: 5px; }
+  .sub-barra { font-size: 0.66rem; color: var(--text-dim); margin: -2px 0 4px 100px; }
+  .conf { display: flex; gap: 10px; align-items: flex-start; padding: 9px 0; border-top: 1px solid var(--border); font-size: 0.76rem; line-height: 1.4; }
+  .conf:first-child { border-top: none; }
+  .conf .ic { width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; flex-shrink: 0; font-size: 0.8rem; }
+  .conf .ic.r { background: rgba(var(--red-rgb),0.14); color: var(--red-txt); }
+  .conf .ic.y { background: rgba(var(--yellow-rgb),0.16); color: var(--yellow-txt); }
+  .conf .ic.b { background: rgba(var(--accent-rgb),0.14); color: var(--accent-txt); }
+  .conf .ic.g { background: rgba(var(--green-rgb),0.14); color: var(--green-txt); }
+  .conf b.n { font-family: 'JetBrains Mono', monospace; }
+  details.metodo { margin-top: 14px; }
+  details.metodo summary { cursor: pointer; font-size: 0.78rem; color: var(--text-dim); }
+  details.metodo div { font-size: 0.76rem; line-height: 1.55; color: var(--text-dim); margin-top: 8px; max-width: 980px; }
+  details.metodo b { color: var(--text); }
+  .rodape { font-size: 0.68rem; color: var(--text-faint); margin-top: 10px; }
+
+  /* gaveta */
+  .veu { position: fixed; inset: 0; background: rgba(var(--sombra-rgb),0.55); z-index: 200; opacity: 0; pointer-events: none; transition: opacity 0.2s; }
+  .veu.open { opacity: 1; pointer-events: auto; }
+  .drawer { position: fixed; top: 0; right: 0; height: 100vh; width: min(920px, 96vw); z-index: 201; background: var(--gaveta, var(--surface)); border-left: 1px solid var(--border); transform: translateX(100%); transition: transform 0.25s ease; display: flex; flex-direction: column; }
+  .drawer.open { transform: translateX(0); }
+  .drawer-head { display: flex; justify-content: space-between; gap: 12px; padding: 18px 22px; border-bottom: 1px solid var(--border); }
+  .drawer-head h2 { font-size: 1.2rem; font-weight: 700; font-family: 'JetBrains Mono', monospace; }
+  .drawer-head .sub { font-size: 0.76rem; color: var(--text-dim); margin-top: 3px; }
+  .fechar { background: var(--surface2); border: 1px solid var(--border); color: var(--text); width: 32px; height: 32px; border-radius: 8px; cursor: pointer; font-size: 1.1rem; flex-shrink: 0; }
+  .fechar:hover { border-color: var(--accent); color: var(--accent); }
+  .drawer-body { overflow-y: auto; padding: 16px 22px 40px; flex: 1; }
+  .mini-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
+  @media (max-width: 700px) { .mini-kpis { grid-template-columns: repeat(2, 1fr); } }
+  .mini-kpis .kpi .v { font-size: 1.1rem; }
+  .bloco { margin-top: 16px; }
+  .bloco h4 { font-size: 0.8rem; font-weight: 700; margin-bottom: 6px; }
+  .bloco .expl { font-size: 0.7rem; color: var(--text-dim); margin-bottom: 8px; }
+  svg text { font-family: 'JetBrains Mono', monospace; font-size: 10px; fill: var(--text-dim); }
+  .pt { font-size: 0.62rem; font-weight: 700; border-radius: 4px; padding: 1px 5px; }
+  .pt.cais { background: rgba(var(--accent-rgb),0.15); color: var(--accent-txt); }
+  .pt.cartao { background: rgba(var(--violet-rgb),0.15); color: var(--violet-txt); }
+  .emprestimo { color: var(--text-faint); }
+</style>
+</head>
+<body>
+<div id="carregando" class="loading-screen"><div class="spinner"></div><p>Montando os trechos de abastecimento…</p></div>
+
+<div class="dashboard" id="app" style="display:none">
+  <div class="topo">
+    <div>
+      <h1>Consumo</h1>
+      <div class="sub">km/L pelo hodômetro do <b>CAIS</b> (bomba) + <b>cartão ValeCard</b>, trecho a trecho · cavalos e trucks da frota</div>
+    </div>
+    <div class="controles">
+      <div class="meses" id="meses"></div>
+      <input class="busca" id="busca" placeholder="Buscar placa ou motorista…">
+      <span data-nav-menu data-nav-style="btn-anchor" data-nav-active="consumo"></span>
+    </div>
+  </div>
+
+  <div class="alerta-banner" id="banner"></div>
+  <div class="kpis" id="kpis"></div>
+
+  <div class="grade">
+    <div>
+      <div class="card">
+        <h3>Veículos <small id="tabsub"></small></h3>
+        <div class="expl">Cada veículo comparado com ele mesmo: o ponto é o km/L do mês, a faixa é a incerteza (90%), a marca cinza é o normal do veículo no período. Clique na linha para abrir.</div>
+        <div class="caixa"><table id="tab"></table></div>
+      </div>
+      <details class="metodo"><summary>Como esse número é calculado (e por que a aba Veículos mostrava menos)</summary><div id="metodo"></div></details>
+      <div class="rodape" id="rodape"></div>
+    </div>
+    <div>
+      <div class="card">
+        <h3>Onde o diesel vai <small>contra o normal do próprio veículo</small></h3>
+        <div class="expl" id="gpsSub">GPS e cargas do Embarques nos 90 dias até o fim do mês.</div>
+        <div class="lista" id="ondevai"><div class="vazio-msg">Carregando o GPS…</div></div>
+      </div>
+      <div class="card">
+        <h3>Motoristas <small>índice vs. veículo dirigido</small></h3>
+        <div class="expl" id="motSub"></div>
+        <div class="lista" id="motoristas"></div>
+      </div>
+      <div class="card">
+        <h3>Conferências <small id="confSub">para cobrar ou corrigir</small></h3>
+        <div id="conf"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="veu" id="veu"></div>
+<aside class="drawer" id="drawer" aria-hidden="true">
+  <div class="drawer-head"><div><h2 id="dTit"></h2><div class="sub" id="dSub"></div></div><button class="fechar" id="fechar" aria-label="Fechar">×</button></div>
+  <div class="drawer-body" id="dBody"></div>
+</aside>
+
+<script src="/nav-perms.js"></script>
+<script>
+let DADOS = null, GPS = {}, MES = null, ORD = 'desvio', BUSCA = '';
+const NOME_MES = ['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
+const nm = m => NOME_MES[+m.slice(5) - 1] + '/' + m.slice(2, 4);
+const f2 = v => v == null ? '—' : v.toFixed(2).replace('.', ',');
+const f0 = v => v == null ? '—' : Math.round(v).toLocaleString('pt-BR');
+const brl = v => 'R$ ' + Math.round(v).toLocaleString('pt-BR');
+const pct = v => (v > 0 ? '+' : '') + Math.round(v) + '%';
+const dBR = s => s.slice(8, 10) + '/' + s.slice(5, 7);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const preco = () => DADOS.preco[MES] || 0;
+
+function status(c, m) {
+  const x = c.meses[m]; if (!x || x.trechos < 3) return {k: 'pouco', t: 'poucos trechos'};
+  // alerta só se o veículo gastou acima do normal NESTE mês (a janela pode encostar no mês vizinho)
+  const ativo = x.saldo > 0 && c.alertas.find(a => a.ate.slice(0, 7) >= m && a.de.slice(0, 7) <= m);
+  if (ativo) return {k: ativo.nivel, t: ativo.nivel === 'alerta' ? 'alerta' : 'atenção', a: ativo};
+  return {k: 'ok', t: 'no normal'};
+}
+function linhas() {
+  return Object.entries(DADOS.cavalos).map(([p, c]) => {
+    const x = c.meses[MES]; if (!x) return null;
+    const desvio = x.kml && c.normal ? 100 * (x.kml / c.normal - 1) : null;
+    return {p, c, x, desvio, st: status(c, MES)};
+  }).filter(Boolean).filter(r => !BUSCA || r.p.toLowerCase().includes(BUSCA) || (r.x.motorista || '').toLowerCase().includes(BUSCA));
+}
+function regua(r) {
+  const lo = 1.0, hi = 4.0, pos = v => Math.max(0, Math.min(100, 100 * (v - lo) / (hi - lo)));
+  const fx = r.x.faixa || [r.x.kml, r.x.kml];
+  const cls = r.desvio == null ? '' : r.desvio < -8 ? 'ruim' : r.desvio > 8 ? 'bom' : '';
+  return `<div class="regua ${cls}" title="faixa ${f2(fx[0])}–${f2(fx[1])} · normal ${f2(r.c.normal)}"><div class="trilho"></div>
+    <div class="faixa" style="left:${pos(fx[0])}%;width:${Math.max(2, pos(fx[1]) - pos(fx[0]))}%"></div>
+    <div class="normal" style="left:${pos(r.c.normal)}%"></div><div class="ponto" style="left:${pos(r.x.kml)}%"></div></div>`;
+}
+function spark(c) {
+  const ms = DADOS.meses.slice(-12), vs = ms.map(m => c.meses[m]?.kml ?? null), w = 110, h = 26;
+  const ok = vs.filter(v => v != null); if (ok.length < 2) return '';
+  const mn = Math.min(...ok, c.normal) - 0.1, mx = Math.max(...ok, c.normal) + 0.1;
+  const X = i => 3 + i * (w - 6) / (vs.length - 1), Y = v => h - 3 - (v - mn) / (mx - mn) * (h - 6);
+  let d = '', pen = false;
+  vs.forEach((v, i) => { if (v == null) { pen = false; return; } d += (pen ? 'L' : 'M') + X(i).toFixed(1) + ',' + Y(v).toFixed(1); pen = true; });
+  const i = ms.indexOf(MES);
+  return `<svg width="${w}" height="${h}" aria-hidden="true"><line x1="0" x2="${w}" y1="${Y(c.normal)}" y2="${Y(c.normal)}" style="stroke:var(--text-faint);stroke-dasharray:2 3"/>
+    <path d="${d}" fill="none" style="stroke:var(--accent);stroke-width:1.6"/>${i >= 0 && vs[i] != null ? `<circle cx="${X(i)}" cy="${Y(vs[i])}" r="3" style="fill:var(--accent)"/>` : ''}</svg>`;
+}
+function desenhaMeses() {
+  document.getElementById('meses').innerHTML = DADOS.meses.slice(-12).map(m => `<button class="${m === MES ? 'on' : ''}" data-m="${m}">${nm(m)}</button>`).join('');
+  document.querySelectorAll('#meses button').forEach(b => b.onclick = () => { MES = b.dataset.m; tudo(); });
+}
+function desenhaKpis() {
+  const fr = DADOS.frota[MES] || {}, i = DADOS.meses.indexOf(MES), ant = i > 0 ? DADOS.frota[DADOS.meses[i - 1]] : null;
+  const ls = linhas(), acima = ls.filter(r => r.x.saldo > 0).reduce((s, r) => s + r.x.saldo, 0);
+  const nal = ls.filter(r => r.st.k === 'alerta').length, nat = ls.filter(r => r.st.k === 'atencao').length;
+  const desc = (DADOS.conferencias.digitacao[MES] || []).length;
+  const var_ = ant && ant.kml && fr.kml ? 100 * (fr.kml / ant.kml - 1) : null;
+  document.getElementById('kpis').innerHTML = `
+    <div class="kpi destaque"><div class="l">km/L da frota</div><div class="v">${f2(fr.kml)}</div>
+      <div class="s">${var_ != null ? `<span class="${var_ < 0 ? 'down' : 'up'}">${pct(var_)}</span> vs ${nm(DADOS.meses[i - 1])} (${f2(ant.kml)}) · ` : ''}período ${f2(DADOS.kml_ano)}</div></div>
+    <div class="kpi"><div class="l">Diesel acima do normal</div><div class="v ${acima > 0 ? 'down' : ''}">${f0(acima)} <small>L</small></div>
+      <div class="s">≈ ${brl(acima * preco())} · soma dos veículos que gastaram mais que o próprio normal</div></div>
+    <div class="kpi"><div class="l">Diesel por km</div><div class="v">${fr.km ? 'R$ ' + (fr.litros * preco() / fr.km).toFixed(2).replace('.', ',') : '—'}</div>
+      <div class="s">${f0(fr.litros)} L · ${f0(fr.km)} km pelo hodômetro · R$ ${preco().toFixed(2).replace('.', ',')}/L no mês</div></div>
+    <div class="kpi"><div class="l">Veículos fora do normal</div><div class="v"><span class="down">${nal}</span> <small>alerta</small> · <span class="warn">${nat}</span> <small>atenção</small></div>
+      <div class="s">desperdício sustentado ≥ ${DADOS.regra.atencao_pct}% e ≥ ${DADOS.regra.alerta_min_l} L contra ele mesmo</div></div>
+    <div class="kpi"><div class="l">Qualidade da leitura</div><div class="v">${fr.trechos || 0} <small>trechos</small></div>
+      <div class="s">${desc} hodômetro(s) digitado(s) errado no mês · ver Conferências</div></div>`;
+  const dup = DADOS.conferencias.duplicado[MES], b = document.getElementById('banner');
+  b.innerHTML = dup ? `<span>⚠️</span><div><b>ValeCard de ${nm(MES)} com linhas repetidas na base:</b> ${dup.linhas} lançamento(s) do cartão aparecem duas vezes (${brl(dup.valor)}). Afeta o <b>custo</b> na aba Veículos e no BI até a carga ser limpa; o km/L desta tela já ignora as repetidas.</div>` : '';
+  b.style.display = dup ? 'flex' : 'none';
+}
+function desenhaTabela() {
+  const ls = linhas();
+  const pouco = r => r.st.k === 'pouco' ? 1 : 0;
+  const ordem = {desvio: (a, b) => pouco(a) - pouco(b) || (a.desvio ?? 99) - (b.desvio ?? 99), placa: (a, b) => a.p.localeCompare(b.p),
+                 saldo: (a, b) => b.x.saldo - a.x.saldo, km: (a, b) => b.x.km - a.x.km};
+  ls.sort(ordem[ORD] || ordem.desvio);
+  document.getElementById('tabsub').textContent = `${ls.length} veículos · ${nm(MES)} · ordenado por ${ {desvio:'pior desvio', placa:'placa', saldo:'diesel acima do normal', km:'km'}[ORD] }`;
+  document.getElementById('tab').innerHTML = `<thead><tr>
+      <th data-o="placa">Veículo</th><th>Situação</th><th>Motorista no mês</th><th class="n">km/L</th><th>Mês × normal</th><th class="n">Normal</th>
+      <th class="n" data-o="desvio">Desvio</th><th class="n" data-o="saldo">Acima do normal</th><th>12 meses</th><th class="n" data-o="km">km</th><th class="n">Litros</th></tr></thead><tbody>` +
+    (ls.map(r => `<tr data-p="${r.p}" style="${r.st.k === 'pouco' ? 'opacity:.55' : ''}">
+      <td><span class="placa">${r.p}</span><div class="dim" style="font-size:.66rem">${esc(r.c.modelo)}</div></td>
+      <td><span class="chip ${r.st.k}">${r.st.t}</span></td>
+      <td>${esc(r.x.motorista || '—')}</td>
+      <td class="n mono"><b>${f2(r.x.kml)}</b></td><td>${regua(r)}</td><td class="n mono dim">${f2(r.c.normal)}</td>
+      <td class="n mono ${r.desvio < -8 ? 'down' : r.desvio > 8 ? 'up' : ''}">${r.desvio == null ? '—' : pct(r.desvio)}</td>
+      <td class="n mono ${r.x.saldo > 0 ? 'down' : 'dim'}">${r.x.saldo > 0 ? f0(r.x.saldo) + ' L<div class="dim" style="font-size:.66rem">' + brl(r.x.saldo * preco()) + '</div>' : '—'}</td>
+      <td>${spark(r.c)}</td><td class="n mono">${f0(r.x.km)}</td><td class="n mono">${f0(r.x.litros)}</td></tr>`).join('')
+     || '<tr><td colspan="11" class="dim">Nenhum veículo com trecho fechado neste mês.</td></tr>') + '</tbody>';
+  document.querySelectorAll('#tab th[data-o]').forEach(th => th.onclick = () => { ORD = th.dataset.o; desenhaTabela(); });
+  document.querySelectorAll('#tab tbody tr[data-p]').forEach(tr => tr.onclick = () => abre(tr.dataset.p));
+  if (window.TabelaLarga && TabelaLarga.atualizar) TabelaLarga.atualizar();
+}
+// v = % (positivo = gasta mais = ruim). maiorMelhor = true quando v é rendimento (positivo = bom).
+function barra(rotulo, v, extra, maiorMelhor) {
+  const ruim = maiorMelhor ? v < 0 : v > 0;
+  const w = Math.min(50, Math.abs(v) * 1.2), cor = ruim ? 'var(--red)' : 'var(--green)';
+  return `<div class="barra-linha"><span title="${esc(rotulo)}">${esc(rotulo)}</span><div class="trk"><div class="meio"></div>
+    <div class="b" style="${v > 0 ? 'left:50%' : 'right:50%'};width:${w}%;background:${cor}"></div></div><span class="mono ${ruim ? 'down' : 'up'}" style="text-align:right">${pct(v)}</span></div>${extra ? `<div class="sub-barra">${extra}</div>` : ''}`;
+}
+function desenhaGps() {
+  const g = GPS[MES], el = document.getElementById('ondevai');
+  if (!g) { el.innerHTML = '<div class="vazio-msg">Carregando o GPS…</div>'; return; }
+  if (!g.ok) { el.innerHTML = `<div class="vazio-msg">Não foi possível ler o GPS: ${esc(g.error || '')}</div>`; return; }
+  document.getElementById('gpsSub').textContent = `GPS e cargas do Embarques de ${g.de.split('-').reverse().join('/')} a ${g.ate.split('-').reverse().join('/')} · ${g.trechos_gps} trechos em que o GPS confirma o hodômetro. Negativo = rende mais que o normal.`;
+  let h = '<div class="rotulo">Carga</div>';
+  const c = g.carga;
+  if (c && c.suficiente) {
+    h += barra('Carregado', 100 * (c.carregado - 1), `faixa ${pct(100 * (c.faixa_carregado[0] - 1))} a ${pct(100 * (c.faixa_carregado[1] - 1))} · ${f0(c.km_carregado)} km`) +
+         barra('Vazio', 100 * (c.vazio - 1), `faixa ${pct(100 * (c.faixa_vazio[0] - 1))} a ${pct(100 * (c.faixa_vazio[1] - 1))} · ${f0(c.km_vazio)} km`);
+  } else {
+    h += `<div class="vazio-msg">${c ? `Amostra insuficiente: com ${c.trechos} trechos o vazio fica entre ${pct(100 * (c.faixa_vazio[0] - 1))} e ${pct(100 * (c.faixa_vazio[1] - 1))} do normal — largo demais para afirmar.` : 'Poucos trechos com carga do Embarques na janela.'}</div>`;
+  }
+  h += '<div class="rotulo">Região (UF com mais km)</div>' + (g.regiao.map(r => barra(r.nome, r.desvio, `${r.trechos} trechos · ${f0(r.km)} km`)).join('') || '<div class="vazio-msg">Sem trechos suficientes.</div>');
+  h += '<div class="rotulo">Corredor (UFs com mais de 15% do km)</div>' + (g.corredor.map(r => barra(r.nome, r.desvio, `${r.trechos} trechos${r.nome.indexOf('/') < 0 ? ' · viagem curta/local, muita manobra' : ''}`)).join('') || '<div class="vazio-msg">Sem trechos suficientes.</div>');
+  el.innerHTML = h;
+  desenhaConf();
+}
+function desenhaMotoristas() {
+  document.getElementById('motSub').textContent = `1,05 = rende 5% acima do normal do veículo que dirigiu. Motorista do abastecimento que fecha o trecho (CAIS ou cartão); ≥ ${DADOS.regra.min_trechos_motorista} trechos no período.`;
+  document.getElementById('motoristas').innerHTML = DADOS.motoristas.map(m =>
+    barra(m.nome.split(' ')[0] + ' ' + (m.nome.split(' ').slice(-1)[0] || ''), 100 * (m.indice - 1),
+          `${m.trechos} trechos · ${m.cavalos} veículo(s) · ${f0(m.km)} km`, true)).join('') || '<div class="vazio-msg">Nenhum motorista com trechos suficientes.</div>';
+}
+function desenhaConf() {
+  const c = DADOS.conferencias, g = GPS[MES], dig = c.digitacao[MES] || [], mini = c.minimos[MES] || [], dup = c.duplicado[MES];
+  const bomba = g && g.ok ? g.bomba.filter(b => b.quando.slice(0, 7) === MES) : [];
+  let h = '';
+  h += bomba.map(b => `<div class="conf"><div class="ic r">⛽</div><div><b>Abastecimento no CAIS sem o caminhão na bomba</b><br>
+      <span class="placa">${b.placa}</span> · ${dBR(b.quando)} ${b.quando.slice(11)} · ${esc(b.ponto)} · <b class="n">${f2(b.litros)} L</b> — o GPS mostrava o caminhão a <b class="n">${f0(b.km)} km</b> da bomba. Placa digitada errada ou diesel que não foi para esse tanque.</div></div>`).join('');
+  if (dig.length) h += `<div class="conf"><div class="ic y">✎</div><div><b>${dig.length} hodômetro(s) digitado(s) errado</b> em ${nm(MES)} — fora da conta; cobrar a leitura certa na bomba ou no posto.<br>
+      ${dig.slice(0, 6).map(d => `<span class="placa">${d.placa}</span> ${dBR(d.d)} <span class="pt ${d.fonte}">${d.fonte === 'cais' ? 'CAIS' : 'cartão'}</span> <span class="dim">${esc(d.motivo.replace('digitação: ', ''))}</span>`).join('<br>')}${dig.length > 6 ? `<br><span class="dim">+ ${dig.length - 6} (abra o veículo)</span>` : ''}</div></div>`;
+  h += mini.map(m => `<div class="conf"><div class="ic b">ℹ</div><div><b>Abastecimento de ${f2(m.litros)} L</b> — <span class="placa">${m.placa}</span> em ${dBR(m.d)} (${m.fonte === 'cais' ? 'CAIS' : 'cartão'}). Só registrou o hodômetro; a conta soma com o trecho seguinte.</div></div>`).join('');
+  if (dup) h += `<div class="conf"><div class="ic r">⧉</div><div><b>ValeCard com linhas repetidas</b> — ${dup.linhas} lançamento(s) do cartão em dobro (${brl(dup.valor)}). Recarga do mês que não apagou a anterior.</div></div>`;
+  if (!h) h = `<div class="conf"><div class="ic g">✓</div><div>Nada a conferir em ${nm(MES)}${g && g.ok ? ` (${g.bomba_conferidos} abastecimentos do CAIS conferidos com o GPS nos 90 dias)` : ''}.</div></div>`;
+  document.getElementById('conf').innerHTML = h;
+}
+function desenhaMetodo() {
+  const r = DADOS.regra;
+  document.getElementById('metodo').innerHTML = `
+    <b>Regra.</b> Os abastecimentos de diesel do veículo (CAIS + cartão ValeCard) em ordem; o km do trecho é a diferença entre duas leituras de hodômetro, e os litros são tudo o que entrou no trecho, inclusive o abastecimento que fecha. O mês soma os trechos que fecham nele: <b>km/L = Σ km ÷ Σ litros</b> (nunca a média das médias) — o mesmo que "leitura final − leitura inicial do mês ÷ litros sem o 1º abastecimento". O lote manual da bomba (linhas sem cartão) fica fora: é o mesmo diesel do CAIS.<br>
+    <b>Limpeza.</b> Leitura isolada fora da sequência é digitação e é pulada (o trecho liga na leitura seguinte). Leitura igual = mesma parada. Salto acima de ${f0(r.limite_salto_km)} km, ou hodômetro voltando sem voltar depois, = novo patamar (troca de painel): o trecho daquele ponto se perde.<br>
+    <b>Validação.</b> Conferido placa a placa contra o relatório de faturamento analítico (km e litros por carregamento). A conta antiga da aba Veículos saía bem abaixo do real porque o lote manual da bomba quase não tinha hodômetro: o km sumia e os litros ficavam.<br>
+    <b>Faixa.</b> Um trecho sozinho é ruidoso (o abastecimento parcial de estrada "empresta" diesel do trecho seguinte); por isso a régua mostra a faixa de 90% do mês, reamostrando os trechos — mais larga quando o mês tem poucos trechos.<br>
+    <b>Diesel acima do normal.</b> Cada trecho contra a média dos 20 trechos anteriores do próprio veículo; o saldo acumulado cancela o empréstimo entre trechos. Atenção = subiu ≥ ${r.atencao_pct}% e ≥ ${r.alerta_min_l} L em 8 trechos (6 de 9 acima do esperado); alerta = ≥ ${r.alerta_pct}%. R$ pelo preço médio do diesel no ValeCard do mês.<br>
+    <b>GPS.</b> O Embarques grava em UTC; o relógio vai −3 h para casar com o CAIS. Trecho só entra no painel quando o km do GPS bate com o do hodômetro (±25%). A ignição do rastreador não vem, então marcha lenta não é medida.`;
+  document.getElementById('rodape').textContent = `Atualizado ${DADOS.gerado_em.split(' ')[0].split('-').reverse().join('/')} ${DADOS.gerado_em.split(' ')[1]} (cache de 10 min) · CAIS = robô do SGA no SLTBL-10 · ValeCard = BI Operacional.`;
+}
+function graficoMeses(c) {
+  const w = 840, h = 150, ms = DADOS.meses.slice(-12), vs = ms.map(m => c.meses[m]);
+  const TETO = 4.0, mn = 0.8, cl = v => Math.max(mn, Math.min(TETO, v));
+  const X = i => 40 + i * (w - 60) / Math.max(1, ms.length - 1), Y = v => h - 22 - (v - mn) / (TETO - mn) * (h - 34);
+  let s = `<svg width="100%" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="km/L mês a mês">`;
+  [1, 2, 3, 4].forEach(t => s += `<line x1="34" x2="${w - 10}" y1="${Y(t)}" y2="${Y(t)}" style="stroke:var(--border)"/><text x="4" y="${Y(t) + 3}">${t},0</text>`);
+  s += `<line x1="34" x2="${w - 10}" y1="${Y(cl(c.normal))}" y2="${Y(cl(c.normal))}" style="stroke:var(--text-dim);stroke-dasharray:4 4"/><text x="${w - 90}" y="${Y(cl(c.normal)) - 4}">normal ${f2(c.normal)}</text>`;
+  vs.forEach((v, i) => {
+    s += `<text x="${X(i) - 12}" y="${h - 6}">${nm(ms[i]).slice(0, 3)}</text>`;
+    if (!v) return;
+    if (v.faixa) s += `<line x1="${X(i)}" x2="${X(i)}" y1="${Y(cl(v.faixa[0]))}" y2="${Y(cl(v.faixa[1]))}" style="stroke:rgba(var(--accent-rgb),0.45);stroke-width:8;stroke-linecap:round"/>`;
+    const cor = v.kml < c.normal * 0.92 ? 'var(--red)' : v.kml > c.normal * 1.08 ? 'var(--green)' : 'var(--accent)';
+    s += `<circle cx="${X(i)}" cy="${Y(cl(v.kml))}" r="${ms[i] === MES ? 6 : 4.5}" style="fill:${cor};stroke:var(--surface);stroke-width:2"><title>${nm(ms[i])}: ${f2(v.kml)} km/L · ${v.trechos} trechos${v.motorista ? ' · ' + esc(v.motorista) : ''}</title></circle>`;
+  });
+  return s + '</svg>';
+}
+function graficoSaldo(c) {
+  const w = 840, h = 170, se = c.serie; if (se.length < 2) return '<div class="vazio-msg">Poucos trechos para o saldo.</div>';
+  const t = d => new Date(d + 'T12:00:00').getTime(), t0 = t(se[0].d), t1 = Math.max(t(se[se.length - 1].d), t0 + 864e5);
+  const vs = se.map(x => x.s), mn = Math.min(0, ...vs) - 100, mx = Math.max(0, ...vs) + 100;
+  const X = d => 40 + (t(d) - t0) / (t1 - t0) * (w - 55), Y = v => h - 22 - (v - mn) / (mx - mn) * (h - 34);
+  let s = `<svg width="100%" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="saldo de diesel acumulado">`;
+  c.alertas.forEach(a => s += `<rect x="${X(a.de)}" y="8" width="${Math.max(3, X(a.ate) - X(a.de))}" height="${h - 30}" style="fill:rgba(var(--${a.nivel === 'alerta' ? 'red' : 'yellow'}-rgb),0.13)"><title>${a.nivel === 'alerta' ? 'alerta' : 'atenção'}: +${a.litros} L (${a.pct}%) de ${dBR(a.de)} a ${dBR(a.ate)}</title></rect>`);
+  s += `<line x1="34" x2="${w - 10}" y1="${Y(0)}" y2="${Y(0)}" style="stroke:var(--text-dim);stroke-dasharray:4 4"/><text x="2" y="${Y(0) + 3}">0 L</text>`;
+  s += `<text x="2" y="${Y(mx - 100) + 3}">+${f0(mx - 100)}</text><text x="2" y="${Y(mn + 100) + 3}">${f0(mn + 100)}</text>`;
+  s += `<path d="${se.map((x, i) => (i ? 'L' : 'M') + X(x.d).toFixed(1) + ',' + Y(x.s).toFixed(1)).join('')}" fill="none" style="stroke:var(--accent);stroke-width:1.8"/>`;
+  let ult = null;      // troca de motorista
+  c.trechos.forEach(tr => { if (tr.mot && ult && tr.mot !== ult) s += `<line x1="${X(tr.t1.slice(0, 10))}" x2="${X(tr.t1.slice(0, 10))}" y1="8" y2="${h - 22}" style="stroke:var(--violet);stroke-dasharray:2 3"/><text x="${X(tr.t1.slice(0, 10)) + 3}" y="18" style="fill:var(--violet-txt)">${esc(tr.mot.split(' ')[0])}</text>`; if (tr.mot) ult = tr.mot; });
+  DADOS.meses.forEach(m => { const d = m + '-01'; if (t(d) >= t0 && t(d) <= t1) s += `<text x="${X(d) - 10}" y="${h - 6}">${nm(m).slice(0, 3)}</text>`; });
+  return s + '</svg>';
+}
+function abre(p) {
+  const c = DADOS.cavalos[p], x = c.meses[MES] || {}, st = status(c, MES);
+  document.getElementById('dTit').textContent = p;
+  document.getElementById('dSub').innerHTML = `${esc(c.modelo)} · normal do período <b>${f2(c.normal)} km/L</b> · <span class="chip ${st.k}">${st.t}</span>`;
+  const trs = c.trechos.filter(t => t.t1.slice(0, 7) === MES);
+  document.getElementById('dBody').innerHTML = `
+    <div class="mini-kpis">
+      <div class="kpi"><div class="l">km/L em ${nm(MES)}</div><div class="v">${f2(x.kml)}</div><div class="s">faixa ${x.faixa ? f2(x.faixa[0]) + '–' + f2(x.faixa[1]) : '—'}</div></div>
+      <div class="kpi"><div class="l">Acima do normal</div><div class="v ${x.saldo > 0 ? 'down' : 'up'}">${x.saldo > 0 ? '+' : ''}${f0(x.saldo)} L</div><div class="s">≈ ${brl(Math.abs(x.saldo || 0) * preco())}</div></div>
+      <div class="kpi"><div class="l">km · litros</div><div class="v" style="font-size:.95rem">${f0(x.km)} · ${f0(x.litros)}</div><div class="s">${x.trechos || 0} trechos</div></div>
+      <div class="kpi"><div class="l">Motorista</div><div class="v" style="font-size:.85rem;font-family:'DM Sans'">${esc(x.motorista || '—')}</div><div class="s">o que mais fechou trecho no mês</div></div>
+    </div>
+    ${st.a ? `<div class="alerta-banner" style="display:flex"><span>${st.k === 'alerta' ? '🔴' : '🟡'}</span><div><b>${st.k === 'alerta' ? 'Alerta' : 'Atenção'}:</b> de ${st.a.de.split('-').reverse().join('/')} a ${st.a.ate.split('-').reverse().join('/')} o veículo gastou <b>+${f0(st.a.litros)} L</b> (${st.a.pct}%) acima do próprio normal, de forma sustentada (não é um trecho só).</div></div>` : ''}
+    <div class="bloco"><h4>km/L mês a mês</h4><div class="expl">Ponto = mês; barra = faixa de 90%; tracejado = normal do veículo. Passe o mouse para ver o motorista.</div>${graficoMeses(c)}</div>
+    <div class="bloco"><h4>Saldo de diesel acumulado</h4><div class="expl">Litros reais − litros esperados pelo próprio histórico. Subida sustentada = desperdício; faixas = alertas; linha roxa = troca de motorista.</div>${graficoSaldo(c)}</div>
+    <div class="bloco"><h4>Trechos de ${nm(MES)} <span class="dim" style="font-weight:500">(${trs.length})</span></h4>
+      <div class="expl">Trecho = de um abastecimento ao seguinte. O km/L de um trecho isolado oscila (abastecimento parcial empresta diesel do próximo) — leia o mês, não o trecho.</div>
+      <div class="caixa" style="max-height:none" data-tabela-larga="0"><table><thead><tr><th>Fecha em</th><th>Pontas</th><th class="n">km</th><th class="n">Litros</th><th class="n">km/L</th><th class="n">Abast.</th><th>Motorista</th></tr></thead><tbody>
+      ${trs.map(t => { const k = t.km / Math.max(t.litros, 0.01); const fora = k > 6 || k < 0.8;
+        return `<tr><td class="mono">${dBR(t.t1)} ${t.t1.slice(11)}</td><td><span class="pt ${t.p0}">${t.p0 === 'cais' ? 'CAIS' : 'cartão'}</span> → <span class="pt ${t.p1}">${t.p1 === 'cais' ? 'CAIS' : 'cartão'}</span></td>
+        <td class="n mono">${f0(t.km)}</td><td class="n mono">${f0(t.litros)}</td>
+        <td class="n mono ${fora ? 'emprestimo' : ''}" title="${fora ? 'trecho que empresta/devolve diesel do vizinho' : ''}">${k > 50 ? '—' : f2(k)}</td>
+        <td class="n mono dim">${t.n}</td><td>${esc(t.mot || '')}</td></tr>`; }).join('') || '<tr><td colspan="7" class="dim">Nenhum trecho fecha neste mês.</td></tr>'}
+      </tbody></table></div></div>
+    ${c.descartes.length ? `<div class="bloco"><h4>Leituras de hodômetro descartadas <span class="dim" style="font-weight:500">(período: ${c.descartes.length})</span></h4><div class="expl">Para cobrar a leitura certa na bomba ou no posto.</div>
+      ${c.descartes.slice(-8).reverse().map(d => `<div class="conf"><div class="ic y">✎</div><div><span class="mono">${d.d.split('-').reverse().join('/')}</span> · <span class="pt ${d.fonte}">${d.fonte === 'cais' ? 'CAIS' : 'cartão'}</span> · ${esc(d.motivo)}</div></div>`).join('')}</div>` : ''}`;
+  document.getElementById('veu').classList.add('open'); document.getElementById('drawer').classList.add('open');
+  document.getElementById('drawer').setAttribute('aria-hidden', 'false');
+}
+function fecha() {
+  document.getElementById('veu').classList.remove('open'); document.getElementById('drawer').classList.remove('open');
+  document.getElementById('drawer').setAttribute('aria-hidden', 'true');
+}
+function carregaGps(m) {
+  if (GPS[m]) { desenhaGps(); return; }
+  fetch('/api/consumo/gps?mes=' + m, { credentials: 'same-origin' }).then(r => r.json())
+    .catch(e => ({ ok: false, error: String(e) }))
+    .then(g => { GPS[m] = g; if (m === MES) desenhaGps(); });
+}
+function tudo() {
+  desenhaMeses(); desenhaKpis(); desenhaTabela(); desenhaConf(); desenhaGps(); carregaGps(MES);
+}
+document.getElementById('veu').onclick = fecha; document.getElementById('fechar').onclick = fecha;
+document.addEventListener('keydown', e => { if (e.key === 'Escape') fecha(); });
+document.getElementById('busca').oninput = e => { BUSCA = e.target.value.trim().toLowerCase(); desenhaKpis(); desenhaTabela(); };
+
+fetch('/api/consumo', { credentials: 'same-origin' })
+  .then(r => r.json().then(j => ({ status: r.status, j })))
+  .then(({ status, j }) => {
+    if (!j.ok) throw new Error(j.error || ('HTTP ' + status));
+    DADOS = j;
+    // mês aberto = o último com trecho fechado (no dia 1º o mês corrente ainda está vazio)
+    MES = [...DADOS.meses].reverse().find(m => (DADOS.frota[m] || {}).trechos > 0) || DADOS.meses[DADOS.meses.length - 1];
+    document.getElementById('carregando').style.display = 'none';
+    document.getElementById('app').style.display = '';
+    desenhaMotoristas(); desenhaMetodo(); tudo();
+  })
+  .catch(e => {
+    document.getElementById('carregando').innerHTML = `<div class="error-box">Não foi possível montar o consumo.<br><code>${esc(e.message)}</code></div>`;
+  });
+</script>
+</body>
+</html>
