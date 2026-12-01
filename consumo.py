@@ -202,7 +202,7 @@ def _abastecimentos(vc_rows, cais_rows, frota):
         lt, rs = _f(r.get('lt')), _f(r.get('rs'))
         chave = (pl.limpar(r.get('placa')), d.date(), _f(r.get('hod')), round(lt, 2), _txt(r.get('prod')), cartao)
         if cartao:
-            if chave in vistos:                          # a mesma linha do cartão duas vezes = carga duplicada
+            if chave in vistos:                          # a mesma linha do cartão duas vezes: ignora em silêncio
                 m = dup.setdefault(_mes(d), {'linhas': 0, 'valor': 0.0})
                 m['linhas'] += 1; m['valor'] += rs
                 continue

@@ -137,7 +137,6 @@
     </div>
   </div>
 
-  <div class="alerta-banner" id="banner"></div>
   <div class="kpis" id="kpis"></div>
 
   <div class="grade">
@@ -242,9 +241,6 @@ function desenhaKpis() {
       <div class="s">desperdício sustentado ≥ ${DADOS.regra.atencao_pct}% e ≥ ${DADOS.regra.alerta_min_l} L contra ele mesmo</div></div>
     <div class="kpi"><div class="l">Qualidade da leitura</div><div class="v">${fr.trechos || 0} <small>trechos</small></div>
       <div class="s">${desc} hodômetro(s) digitado(s) errado no mês · ver Conferências</div></div>`;
-  const dup = DADOS.conferencias.duplicado[MES], b = document.getElementById('banner');
-  b.innerHTML = dup ? `<span>⚠️</span><div><b>ValeCard de ${nm(MES)} com linhas repetidas na base:</b> ${dup.linhas} lançamento(s) do cartão aparecem duas vezes (${brl(dup.valor)}). Afeta o <b>custo</b> na aba Veículos e no BI até a carga ser limpa; o km/L desta tela já ignora as repetidas.</div>` : '';
-  b.style.display = dup ? 'flex' : 'none';
 }
 function desenhaTabela() {
   const ls = linhas();
@@ -301,7 +297,7 @@ function desenhaMotoristas() {
           `${m.trechos} trechos · ${m.cavalos} veículo(s) · ${f0(m.km)} km`, true)).join('') || '<div class="vazio-msg">Nenhum motorista com trechos suficientes.</div>';
 }
 function desenhaConf() {
-  const c = DADOS.conferencias, g = GPS[MES], dig = c.digitacao[MES] || [], mini = c.minimos[MES] || [], dup = c.duplicado[MES];
+  const c = DADOS.conferencias, g = GPS[MES], dig = c.digitacao[MES] || [], mini = c.minimos[MES] || [];
   const bomba = g && g.ok ? g.bomba.filter(b => b.quando.slice(0, 7) === MES) : [];
   let h = '';
   h += bomba.map(b => `<div class="conf"><div class="ic r">⛽</div><div><b>Abastecimento no CAIS sem o caminhão na bomba</b><br>
@@ -309,7 +305,6 @@ function desenhaConf() {
   if (dig.length) h += `<div class="conf"><div class="ic y">✎</div><div><b>${dig.length} hodômetro(s) digitado(s) errado</b> em ${nm(MES)} — fora da conta; cobrar a leitura certa na bomba ou no posto.<br>
       ${dig.slice(0, 6).map(d => `<span class="placa">${d.placa}</span> ${dBR(d.d)} <span class="pt ${d.fonte}">${d.fonte === 'cais' ? 'CAIS' : 'cartão'}</span> <span class="dim">${esc(d.motivo.replace('digitação: ', ''))}</span>`).join('<br>')}${dig.length > 6 ? `<br><span class="dim">+ ${dig.length - 6} (abra o veículo)</span>` : ''}</div></div>`;
   h += mini.map(m => `<div class="conf"><div class="ic b">ℹ</div><div><b>Abastecimento de ${f2(m.litros)} L</b> — <span class="placa">${m.placa}</span> em ${dBR(m.d)} (${m.fonte === 'cais' ? 'CAIS' : 'cartão'}). Só registrou o hodômetro; a conta soma com o trecho seguinte.</div></div>`).join('');
-  if (dup) h += `<div class="conf"><div class="ic r">⧉</div><div><b>ValeCard com linhas repetidas</b> — ${dup.linhas} lançamento(s) do cartão em dobro (${brl(dup.valor)}). Recarga do mês que não apagou a anterior.</div></div>`;
   if (!h) h = `<div class="conf"><div class="ic g">✓</div><div>Nada a conferir em ${nm(MES)}${g && g.ok ? ` (${g.bomba_conferidos} abastecimentos do CAIS conferidos com o GPS nos 90 dias)` : ''}.</div></div>`;
   document.getElementById('conf').innerHTML = h;
 }
