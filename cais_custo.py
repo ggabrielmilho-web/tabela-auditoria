@@ -4,13 +4,13 @@
 DOIS CAIS. A bomba interna tem dois pontos no SGA: `CALAN` (Uberlândia, desde jan/26) e `CAVAP` (São José dos
 Campos, desde abr/26). Cada um usa o preço da PRÓPRIA nota (decisão do Gabriel, 01/12/2026).
 
-PREÇO PELA NOTA. Cada recebimento de diesel no CAIS traz o nº da NF e os litros (`vw_cais_entradas`). A mesma
-NF está no 477 (evento 5407 — PETROBRAS DISTRIBUIDORA em Uberlândia, VIBRA ENERGIA em São José) com o valor da
-nota, e o `historico_despesa` traz "001 - QUANTIDADE - produto". R$/L = vlr_nota ÷ quantidade. O preço vale a
-partir do dia da entrada até a entrada seguinte do mesmo ponto. NF que entrou no CAIS e ainda não foi lançada no
-477 = "nota pendente": segue o preço anterior até ela chegar. Conferido em 01/12: 93 de 98 entradas casam com o
-477, litros idênticos em todas. Sem a `vw_cais_entradas` no BI, cai no reserva: nota do 477 pela data de emissão,
-CAVAP = fornecedor de São José dos Campos, o resto CALAN (a tela avisa).
+PREÇO PELA NOTA. Calculado NO SERVIDOR (SLTBL-10), pelo `cais_postgres.py` a cada carga do CAIS: tabela
+`cais_precos`, uma linha por entrada no tanque = valor da mesma NF no 477 (evento 5407 — PETROBRAS DISTRIBUIDORA
+em Uberlândia, VIBRA ENERGIA em São José) ÷ litros da entrada no CAIS. O painel só lê a tabela pronta (pedido do
+Gabriel, 01/12: não pesar o BI com a conta). O preço vale a partir do dia da entrada até a entrada seguinte do
+mesmo ponto. NF que entrou no CAIS e ainda não foi lançada no 477 = "nota pendente": segue o preço anterior até
+ela chegar. Sem a `cais_precos` no BI, cai no reserva: nota do 477 pela data de emissão (quantidade lida do
+histórico "001 - QUANTIDADE - produto"), CAVAP = fornecedor de São José dos Campos, o resto CALAN (a tela avisa).
 
 ARLA = R$ 3,47/L fixo (informado pelo Gabriel). AGREGADO = preço da nota + R$ 0,20/L no diesel.
 
@@ -53,7 +53,7 @@ MUNICIPIOS_CAVAP = {'SAO JOSE DOS CAMPOS'}
 
 T477 = "'public consulta_despesas_477'"
 CA = "'public vw_cais_abastecimentos'"
-CE = "'public vw_cais_entradas'"
+CP = "'public cais_precos'"
 C455 = "'public conhecimentos_emitidos'"
 V45 = "'public veiculos_045'"
 PV = "'public proprietarios_046_veiculos'"
@@ -115,8 +115,9 @@ def consultas(desde=INICIO):
         'notas': (f"EVALUATE SELECTCOLUMNS(FILTER({T477}, {T477}[evento]=\"5407\"), \"nf\",{T477}[nfiscal],"
                   f"\"forn\",{T477}[nome_fornecedor],\"mun\",{T477}[municipio_fornecedor],\"hist\",{T477}[historico_despesa],"
                   f"\"nota\",{T477}[vlr_nota],\"emissao\",{T477}[emissao])"),
-        'entradas': (f"EVALUATE SELECTCOLUMNS({CE}, \"ponto\",{CE}[ponto],\"dt\",{CE}[data_ocorrencia],"
-                     f"\"nf\",{CE}[nota_fiscal],\"litros\",{CE}[litros],\"prod\",{CE}[produto])"),
+        'precos': (f"EVALUATE SELECTCOLUMNS({CP}, \"ponto\",{CP}[ponto],\"dt\",{CP}[data_entrada],"
+                   f"\"nf\",{CP}[nota_fiscal],\"litros\",{CP}[litros],\"prod\",{CP}[produto],\"valor\",{CP}[valor_nota],"
+                   f"\"rl\",{CP}[preco_litro],\"forn\",{CP}[fornecedor],\"mun\",{CP}[municipio],\"sit\",{CP}[situacao])"),
         'saidas': (f"EVALUATE SELECTCOLUMNS(FILTER({CA}, {CA}[data] >= {d}), \"ponto\",{CA}[ponto],"
                    f"\"dt\",{CA}[data_ocorrencia],\"placa\",{CA}[placa],\"litros\",{CA}[litros],\"prod\",{CA}[produto],"
                    f"\"mot\",{CA}[motorista],\"num\",{CA}[num_abastecimento])"),
@@ -147,25 +148,26 @@ def ler_notas(rows):
     return out
 
 
-def tabela_precos(notas, entradas):
-    """{ponto: [linha ordenada por data]} + pendentes + fonte. `entradas` = None quando a view não está no BI."""
+def tabela_precos(notas, precos):
+    """{ponto: [linha ordenada por data]} + pendentes + fonte.
+
+    `precos` = linhas da `cais_precos` (calculada no servidor). None quando a tabela não está no BI: aí usa o
+    reserva pelas notas do 477 (`notas`)."""
     tab, pend = defaultdict(list), []
-    if entradas is not None:
-        fonte = 'entrada'
-        for e in sorted(entradas, key=lambda e: str(e.get('dt'))):
+    if precos is not None:
+        fonte = 'servidor'
+        for e in sorted(precos, key=lambda e: str(e.get('dt'))):
             if _arla(e.get('prod')):
                 continue
-            nf = str(e.get('nf') or '').strip().lstrip('0')
-            d = _dt(e.get('dt'))
+            nf, d = str(e.get('nf') or '').strip(), _dt(e.get('dt'))
             if not nf or not d:
                 continue
-            n = notas.get(nf)
-            if not n:
+            if str(e.get('sit') or '') != 'ok' or not _f(e.get('rl')):
                 pend.append({'ponto': e.get('ponto'), 'data': f'{d:%Y-%m-%d}', 'nf': nf, 'litros': _f(e.get('litros'))})
                 continue
-            tab[e.get('ponto')].append({'data': d.date(), 'rl': n['rl'], 'nf': nf, 'litros': _f(e.get('litros')),
-                                        'valor': n['valor'], 'forn': n['forn'], 'mun': n['mun'],
-                                        'qtd_477': n['qtd'], 'fonte': 'entrada'})
+            tab[e.get('ponto')].append({'data': d.date(), 'rl': _f(e.get('rl')), 'nf': nf, 'litros': _f(e.get('litros')),
+                                        'valor': round(_f(e.get('valor')), 2), 'forn': e.get('forn'),
+                                        'mun': _nome(e.get('mun')), 'fonte': 'servidor'})
     else:
         fonte = '477'
         for n in sorted(notas.values(), key=lambda n: n['emissao'] or datetime.min):
@@ -414,9 +416,9 @@ def conciliar(saidas, cobr_rows, v45_rows, dono_rows, nome_rows, tab, confirmado
 
 # ───────────────────────────── montagem ─────────────────────────────
 def montar(r, confirmados=None):
-    """`r` = linhas das `consultas()` (entradas = None se a view não está no BI)."""
+    """`r` = linhas das `consultas()` (precos = None se a cais_precos não está no BI)."""
     notas = ler_notas(r['notas'])
-    tab, pend, fonte = tabela_precos(notas, r.get('entradas'))
+    tab, pend, fonte = tabela_precos(notas, r.get('precos'))
     saidas = ler_saidas(r['saidas'])
     ag = conciliar(saidas, r['cobrancas'], r['v45'], r['dono'], r['nomes'], tab, confirmados)
     hoje = date.today()
@@ -505,14 +507,15 @@ def _cache(chave, gerar, ttl=_TTL):
 
 
 def linhas_bi(dax_rows):
-    """Busca as linhas no BI (10 min de cache). A `vw_cais_entradas` é opcional: sem ela, entradas = None."""
+    """Busca as linhas no BI (10 min de cache). O preço vem pronto da `cais_precos` (calculada no servidor);
+    só se ela ainda não estiver no BI é que as notas do 477 são consultadas (reserva)."""
     def gerar():
         q = consultas()
-        r = {k: dax_rows(v) for k, v in q.items() if k != 'entradas'}
+        r = {k: dax_rows(v) for k, v in q.items() if k not in ('precos', 'notas')}
         try:
-            r['entradas'] = dax_rows(q['entradas'])
+            r['precos'], r['notas'] = dax_rows(q['precos']), []
         except Exception:
-            r['entradas'] = None
+            r['precos'], r['notas'] = None, dax_rows(q['notas'])
         return r
     return _cache('bi', gerar)
 
@@ -521,7 +524,7 @@ def tabela_e_saidas(dax_rows):
     """Para o server.py (aba Veículos): (tabela de preços, saídas do CAIS)."""
     def gerar():
         r = linhas_bi(dax_rows)
-        tab, _, _ = tabela_precos(ler_notas(r['notas']), r.get('entradas'))
+        tab, _, _ = tabela_precos(ler_notas(r['notas']), r.get('precos'))
         return tab, ler_saidas(r['saidas'])
     return _cache('tab', gerar)
 
