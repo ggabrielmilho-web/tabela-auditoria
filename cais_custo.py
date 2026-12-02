@@ -4,13 +4,12 @@
 DOIS CAIS. A bomba interna tem dois pontos no SGA: `CALAN` (Uberlândia, desde jan/26) e `CAVAP` (São José dos
 Campos, desde abr/26). Cada um usa o preço da PRÓPRIA nota (decisão do Gabriel, 01/12/2026).
 
-PREÇO PELA NOTA. Calculado NO SERVIDOR (SLTBL-10), pelo `cais_postgres.py` a cada carga do CAIS: tabela
-`cais_precos`, uma linha por entrada no tanque = valor da mesma NF no 477 (evento 5407 — PETROBRAS DISTRIBUIDORA
-em Uberlândia, VIBRA ENERGIA em São José) ÷ litros da entrada no CAIS. O painel só lê a tabela pronta (pedido do
-Gabriel, 01/12: não pesar o BI com a conta). O preço vale a partir do dia da entrada até a entrada seguinte do
-mesmo ponto. NF que entrou no CAIS e ainda não foi lançada no 477 = "nota pendente": segue o preço anterior até
-ela chegar. Sem a `cais_precos` no BI, cai no reserva: nota do 477 pela data de emissão (quantidade lida do
-histórico "001 - QUANTIDADE - produto"), CAVAP = fornecedor de São José dos Campos, o resto CALAN (a tela avisa).
+PREÇO PELA NOTA. Calculado aqui no painel (servidor da Tabela Auditoria), só com o que o BI já tem: as notas
+de combustível do 477 (evento 5407 — PETROBRAS DISTRIBUIDORA em Uberlândia, VIBRA ENERGIA em São José). R$/L =
+vlr_nota ÷ quantidade (o histórico traz "001 - QUANTIDADE - produto"). O preço vale da emissão da nota até a
+nota seguinte do mesmo ponto; CAVAP = fornecedor de São José dos Campos, o resto CALAN. Nada novo vai para o
+BI (pedido do Gabriel, 01/12/2026: o BI já está pesado). Conferido contra a entrada no tanque do CAIS (nº da NF
++ litros, só no banco do SLTBL-10): mesmo preço vigente e 0,3% de diferença no devido de ago–out/26.
 
 ARLA = R$ 3,47/L fixo (informado pelo Gabriel). AGREGADO = preço da nota + R$ 0,20/L no diesel.
 
@@ -507,15 +506,11 @@ def _cache(chave, gerar, ttl=_TTL):
 
 
 def linhas_bi(dax_rows):
-    """Busca as linhas no BI (10 min de cache). O preço vem pronto da `cais_precos` (calculada no servidor);
-    só se ela ainda não estiver no BI é que as notas do 477 são consultadas (reserva)."""
+    """Busca as linhas no BI (10 min de cache). O preço sai das notas do 477 que o BI já tem — nada novo no BI."""
     def gerar():
         q = consultas()
-        r = {k: dax_rows(v) for k, v in q.items() if k not in ('precos', 'notas')}
-        try:
-            r['precos'], r['notas'] = dax_rows(q['precos']), []
-        except Exception:
-            r['precos'], r['notas'] = None, dax_rows(q['notas'])
+        r = {k: dax_rows(v) for k, v in q.items() if k != 'precos'}
+        r['precos'] = None
         return r
     return _cache('bi', gerar)
 

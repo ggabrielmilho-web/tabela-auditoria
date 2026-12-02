@@ -128,7 +128,7 @@
     </div>
     <div>
       <div class="card">
-        <h3>Preço pela nota <small>R$/L · vale da entrada no tanque até a próxima</small></h3>
+        <h3>Preço pela nota <small>R$/L · vale da emissão da nota até a próxima</small></h3>
         <div class="expl">Valor da nota no 477 ÷ litros da nota. Agregado = nota + R$ <span id="acr"></span>/L no diesel; ARLA R$ <span id="arla"></span>/L fixo.</div>
         <div id="precos"></div>
       </div>
@@ -196,7 +196,7 @@ function porPagador() {
 function desenhar() {
   // avisos
   const av = [];
-  if (D.fonte_preco === '477') av.push(`<div class="aviso">⚠<div><b>Preço pela data da nota, sem a entrada no tanque.</b> A tabela <span class="mono">cais_precos</span> (calculada no servidor) ainda não está no BI: o preço muda na emissão da nota e o ponto sai do fornecedor (São José dos Campos = CAVAP, o resto CALAN).</div></div>`);
+  // preço pelas notas do 477 que o BI já tem (01/12/2026) — sem aviso: é o jeito normal
   if (D.pendentes.length) av.push(`<div class="aviso">⏳<div><b>Nota pendente no 477:</b> ${D.pendentes.map(p => `NF ${esc(p.nf)} (${esc(p.ponto)}, entrou ${dBR(p.data)}, ${l0(p.litros)})`).join(' · ')} — até ser lançada, vale o preço anterior.</div></div>`);
   document.getElementById('avisos').innerHTML = av.join('');
 
@@ -228,7 +228,7 @@ function desenhar() {
   painel();
   document.getElementById('metodo').innerHTML = `
     <b>Dois CAIS.</b> CALAN (Uberlândia) e CAVAP (São José dos Campos), cada um com o preço da própria nota.<br>
-    <b>Preço.</b> Calculado no servidor a cada carga do CAIS: cada recebimento de diesel traz o nº da nota e os litros; a mesma nota está no 477 (evento 5407) com o valor. R$/L = valor da nota ÷ litros, a partir do dia da entrada até a entrada seguinte do mesmo ponto. ARLA a R$ ${n2(D.parametros.arla)}/L fixo.<br>
+    <b>Preço.</b> Sai das notas de combustível do 477 (evento 5407: Petrobras em Uberlândia, Vibra em São José). R$/L = valor da nota ÷ litros da nota, da emissão até a nota seguinte do mesmo CAIS. ARLA a R$ ${n2(D.parametros.arla)}/L fixo.<br>
     <b>Agregado.</b> Deve = litros × (preço da nota + R$ ${n2(D.parametros.acrescimo_agregado)}). A cobrança vem do 455 (observação "COBRANCA REF. ABASTECIMENTO NO CAIS…"). A observação é texto livre; o casamento lê placa e litros e tenta, nesta ordem: mesmo pagador e mesmos litros; a placa do texto; só os litros; 2 a 4 abastecimentos que somam o total; e, sem litros no texto, o valor (±4%). Janela: abastecimento até ${D.parametros.janela_dias} dias antes da cobrança.<br>
     <b>Quem paga.</b> Muitas vezes não é o dono da placa no 046 (a transportadora paga pelo caminhão). O pagador de cada placa sai das cobranças que citam a placa ("aprendido"); na aba <b>Placa → quem paga</b> dá para confirmar ou trocar.<br>
     <b>Frota.</b> A partir de ${nm(D.parametros.nf_desde)}, a aba Veículos usa os litros do CAIS × preço da nota e ignora o lote manual da bomba.`;
