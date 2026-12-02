@@ -135,7 +135,7 @@
     <button class="btn" id="btnAtualizar" onclick="carregar(true)">↻ Atualizar dados</button>
   </div>
 
-  <div id="conteudo"><div class="status-box">Calculando a projeção…</div></div>
+  <div id="conteudo"><div class="rz-bloco"><div class="spinner"></div><div>Calculando a projeção…</div></div></div>
 </div>
 
 <script>
@@ -170,7 +170,7 @@ async function carregar(forcar) {
   const btn = document.getElementById('btnAtualizar');
   btn.disabled = true;
   if (forcar) document.getElementById('conteudo').innerHTML =
-    '<div class="status-box">Buscando os dados no Power BI e recalculando…</div>';
+    Carregando.html('Buscando os dados no Power BI e recalculando…');
   try {
     const r = await fetch('/api/projecao' + (forcar ? '?refresh=1' : ''), { credentials: 'same-origin' });
     const j = await r.json();

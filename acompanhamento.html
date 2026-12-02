@@ -46,7 +46,7 @@
 
   .erro { padding: 12px 14px; border-radius: 10px; font-size: 0.82rem; margin-bottom: 14px; background: rgba(var(--red-rgb),0.08); border: 1px solid rgba(var(--red-rgb),0.28); color: var(--red-txt2); }
   .carregando { display: flex; gap: 12px; align-items: center; padding: 40px; justify-content: center; color: var(--text-dim); }
-  .spinner { width: 26px; height: 26px; border: 3px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.7s linear infinite; }
+  .spinner { --t: 40px; }   /* o mapa girando: tema.css */
 
   /* 8 indicadores: 4 da operação + 4 da descarga — numa linha na tela larga, duas de 4 na menor */
   .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
@@ -245,6 +245,7 @@
   </div>
 
   <div id="erro" class="erro" hidden></div>
+  <div id="corpo">
   <div class="kpis" id="kpis"></div>
   <div class="cards" id="cards"></div>
 
@@ -279,6 +280,7 @@
     <table class="dados" id="tabela"><thead></thead><tbody><tr><td><div class="carregando"><div class="spinner"></div>Lendo o SSW…</div></td></tr></tbody></table>
     <div class="mais" id="mais" hidden></div>
   </div>
+  </div><!-- #corpo: o que fica apagado com o mapa girando enquanto o período novo chega -->
 </div>
 
 <aside class="gaveta" id="gaveta" hidden>
@@ -839,10 +841,13 @@
     $('mesRot').title = 'Escolher um ou mais meses' + (S.meses.length > 1 ? '\n' + S.meses.map(rotMes).join(', ') : '');
     $('mesProx').disabled = S.meses[S.meses.length - 1] >= mesAtual();
     var pedido = S.mes;
+    // sem isso o rótulo já mostrava o mês novo e a tabela seguia com o antigo até o SSW responder
+    var fim = S.dados ? Carregando.sobre('corpo', forcar ? 'Lendo o SSW de novo…' : 'Carregando ' + rotPeriodo(S.meses) + '…') : function () {};
     fetch('/api/acompanhamento?mes=' + S.mes + (forcar ? '&forcar=1' : ''))
       .then(function (r) { return r.json(); })
       .then(function (j) {
         if (pedido !== S.mes) return;   // trocou o período no meio: vale a resposta do pedido novo
+        fim();
         $('btnAtualizar').disabled = false;
         if (!j.ok) throw new Error(j.error || 'erro');
         S.dados = j; S.st = {}; j.status.forEach(function (s) { S.st[s.cod] = s; });
@@ -855,6 +860,7 @@
       })
       .catch(function (e) {
         if (pedido !== S.mes) return;
+        fim();
         $('btnAtualizar').disabled = false;
         $('erro').textContent = 'Não consegui ler o SSW: ' + e.message; $('erro').hidden = false;
         $('tabela').querySelector('tbody').innerHTML = '';

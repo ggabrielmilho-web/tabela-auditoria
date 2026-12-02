@@ -261,8 +261,11 @@ async function carregar() {
   try {
     for (let i = 0; i < meses.length; i++) {
       const m = meses[i];
-      document.getElementById('conteudo').innerHTML =
-        `<div class="status-box">Carregando mês ${i + 1} de ${meses.length} (${m.nome})...</div>`;
+      // mapa girando com o progresso; só o texto muda a cada mês (a animação não recomeça)
+      const txtCarr = `Carregando mês ${i + 1} de ${meses.length} (${m.nome})…`;
+      const elCarr = document.querySelector('#conteudo .rz-bloco > div:not(.spinner)');
+      if (elCarr) elCarr.textContent = txtCarr;
+      else document.getElementById('conteudo').innerHTML = Carregando.html(txtCarr);
       const resp = await fetch(`/api/dre/conhecimentos?start=${m.start}&end=${m.end}`,
                                { credentials: 'same-origin' });
       const json = await resp.json();

@@ -16,7 +16,7 @@
   @keyframes spin { to { transform: rotate(360deg); } }
 
   .loading-screen { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; gap: 20px; }
-  .spinner { width: 44px; height: 44px; border: 3px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.7s linear infinite; }
+  .spinner { --t: 64px; }   /* o mapa girando: tema.css */
   .loading-screen h2 { font-size: 1.1rem; font-weight: 600; background: linear-gradient(135deg, var(--accent), var(--accent2)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
   .loading-screen p { color: var(--text-dim); font-size: 0.85rem; }
   .error-box { margin-top: 16px; padding: 14px 20px; background: rgba(var(--red-rgb),0.08); border: 1px solid rgba(var(--red-rgb),0.25); border-radius: 10px; color: var(--red); font-size: 0.82rem; max-width: 560px; text-align: center; line-height: 1.5; }
@@ -41,7 +41,7 @@
   .search:focus { outline: none; border-color: var(--accent); }
   .sel-ano { padding: 8px 12px; background: var(--surface2); border: 1px solid var(--accent); border-radius: 8px; color: var(--accent); font-family: 'JetBrains Mono', monospace; font-weight: 700; font-size: 0.86rem; cursor: pointer; }
   .sel-ano:disabled { opacity: .5; cursor: wait; }
-  .dashboard.carregando .table-wrapper, .dashboard.carregando .kpis { opacity: .35; transition: opacity .2s; }
+  .dashboard.carregando .kpis { opacity: .35; transition: opacity .2s; }   /* a tabela ganha o mapa girando (Carregando.sobre) */
 
   .rota-bar { margin-top: -6px; gap: 8px; }
   .rota-lbl { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-dim); font-weight: 700; }
@@ -133,7 +133,7 @@
     <span class="meta" id="infoRota"></span>
   </div>
 
-  <div class="table-wrapper">
+  <div class="table-wrapper" id="tabelaBox">
     <div class="table-scroll">
       <table id="tabela">
         <thead id="thead"></thead>
@@ -192,9 +192,11 @@ async function trocarAno(v) {
   const sel = document.getElementById('selAno'), dash = document.getElementById('dashboard');
   sel.disabled = true; dash.classList.add('carregando');
   document.getElementById('contador').textContent = `carregando ${ANO}…`;
+  const fim = Carregando.sobre('tabelaBox', `Carregando ${ANO}…`);
   try {
     await loadData();
   } finally {
+    fim();
     sel.disabled = false; dash.classList.remove('carregando');
   }
 }

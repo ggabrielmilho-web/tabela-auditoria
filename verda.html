@@ -17,7 +17,7 @@
   @keyframes spin { to { transform: rotate(360deg); } }
 
   .loading-screen { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; gap: 20px; }
-  .spinner { width: 44px; height: 44px; border: 3px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.7s linear infinite; }
+  .spinner { --t: 64px; }   /* o mapa girando: tema.css */
   .loading-screen h2 { font-size: 1.1rem; font-weight: 600; background: linear-gradient(135deg, var(--accent), var(--accent2)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
   .loading-screen p { color: var(--text-dim); font-size: 0.85rem; }
   .error-box { margin-top: 16px; padding: 14px 20px; background: rgba(var(--red-rgb),0.08); border: 1px solid rgba(var(--red-rgb),0.25); border-radius: 10px; color: var(--red); font-size: 0.82rem; max-width: 620px; text-align: center; line-height: 1.5; }
@@ -127,6 +127,7 @@
     <button class="btn-sm" id="btnCsv">Baixar CSV</button>
   </div>
 
+  <div id="corpo"><!-- o que fica apagado com o mapa girando enquanto o período novo chega -->
   <div id="alertas"></div>
 
   <div class="kpis">
@@ -226,6 +227,7 @@
       </table>
     </div>
   </div>
+  </div><!-- #corpo -->
 
 </div>
 
@@ -250,11 +252,12 @@ function janelaPreset(p) {
   return [iso(new Date(hoje.getFullYear(), 0, 1)), iso(hoje)];
 }
 
-async function carregar(desde, ate) {
+async function carregar(desde, ate, fim) {
   const r = await fetch(`/api/verda?desde=${desde}&ate=${ate}`);
   if (!r.ok) throw new Error('HTTP ' + r.status);
   const d = await r.json();
   if (!d.ok) throw new Error(d.error || 'resposta inválida');
+  if (fim) fim();   // tira o véu antes de redesenhar
   DADOS = d;
   document.getElementById('loadingScreen').style.display = 'none';
   document.getElementById('dash').style.display = 'block';
@@ -493,8 +496,9 @@ function baixarCsv() {
 function aplicar(desde, ate) {
   document.getElementById('dDesde').value = desde;
   document.getElementById('dAte').value = ate;
-  document.getElementById('dash').style.opacity = '0.5';
-  carregar(desde, ate).finally(() => document.getElementById('dash').style.opacity = '1');
+  const br = x => (x || '').split('-').reverse().join('/');
+  const fim = Carregando.sobre('corpo', `Carregando de ${br(desde)} a ${br(ate)}…`);
+  carregar(desde, ate, fim).finally(fim);
 }
 
 document.getElementById('presets').onclick = e => {

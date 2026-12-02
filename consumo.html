@@ -15,7 +15,7 @@
   @keyframes spin { to { transform: rotate(360deg); } }
   .mono { font-family: 'JetBrains Mono', monospace; }
   .loading-screen { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 70vh; gap: 18px; }
-  .spinner { width: 40px; height: 40px; border: 3px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.7s linear infinite; }
+  .spinner { --t: 64px; }   /* o mapa girando: tema.css */
   .loading-screen p { color: var(--text-dim); font-size: 0.85rem; }
   .error-box { padding: 14px 20px; background: rgba(var(--red-rgb),0.08); border: 1px solid rgba(var(--red-rgb),0.25); border-radius: 10px; color: var(--red-txt); font-size: 0.82rem; max-width: 620px; text-align: center; line-height: 1.5; }
   .dashboard { padding: 22px; }
@@ -48,6 +48,8 @@
   .card h3 { font-size: 0.85rem; font-weight: 700; margin-bottom: 4px; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
   .card h3 small { color: var(--text-dim); font-weight: 500; font-size: 0.7rem; }
   .card .expl { font-size: 0.72rem; color: var(--text-dim); margin-bottom: 10px; line-height: 1.4; }
+  #ondevai .rz-bloco { padding: 26px 10px; gap: 10px; font-size: .78rem; }
+  #ondevai .spinner { --t: 40px; }
   .vazio-msg { font-size: 0.74rem; color: var(--text-dim); padding: 6px 0; line-height: 1.45; }
 
   .caixa { overflow: auto; max-height: calc(100vh - 260px); border-radius: 8px; }
@@ -153,7 +155,7 @@
       <div class="card">
         <h3>Onde o diesel vai <small>contra o normal do próprio veículo</small></h3>
         <div class="expl" id="gpsSub">GPS e cargas do Embarques nos 90 dias até o fim do mês.</div>
-        <div class="lista" id="ondevai"><div class="vazio-msg">Carregando o GPS…</div></div>
+        <div class="lista" id="ondevai"><div class="rz-bloco"><div class="spinner"></div><div>Carregando o GPS…</div></div></div>
       </div>
       <div class="card">
         <h3>Motoristas <small>índice vs. veículo dirigido</small></h3>
@@ -274,7 +276,7 @@ function barra(rotulo, v, extra, maiorMelhor) {
 }
 function desenhaGps() {
   const g = GPS[MES], el = document.getElementById('ondevai');
-  if (!g) { el.innerHTML = '<div class="vazio-msg">Carregando o GPS…</div>'; return; }
+  if (!g) { el.innerHTML = Carregando.html('Carregando o GPS do mês…'); return; }
   if (!g.ok) { el.innerHTML = `<div class="vazio-msg">Não foi possível ler o GPS: ${esc(g.error || '')}</div>`; return; }
   document.getElementById('gpsSub').textContent = `GPS e cargas do Embarques de ${g.de.split('-').reverse().join('/')} a ${g.ate.split('-').reverse().join('/')} · ${g.trechos_gps} trechos em que o GPS confirma o hodômetro. Negativo = rende mais que o normal.`;
   let h = '<div class="rotulo">Carga</div>';

@@ -71,6 +71,51 @@
     try { window.dispatchEvent(new Event('tema')); } catch (e) { /* navegador muito antigo */ }
   }
 
+  // ── Carregando (o desenho está no tema.css: .spinner, .rz-veu, .rz-bloco) ──
+  // Carregando.sobre(alvo, texto): na troca de mês/período, o conteúdo antigo fica apagado e o
+  // mapa da Rizza gira por cima com o período escrito — sem isso o seletor já mostra o mês novo
+  // e a tela segue com o antigo. Devolve fim(); fim.texto('...') troca o texto no meio.
+  //  - só aparece depois de 300 ms: resposta rápida não pisca;
+  //  - um véu por alvo: chamar de novo (trocou o mês no meio) substitui o anterior, e o fim()
+  //    do pedido velho não tira o véu do novo;
+  //  - chamar fim() ANTES de redesenhar o alvo (o véu fica dentro dele).
+  function sobre(alvo, texto) {
+    if (typeof alvo === 'string') alvo = document.getElementById(alvo) || document.querySelector(alvo);
+    var nada = function () {}; nada.texto = nada;
+    if (!alvo) return nada;
+    if (alvo._rzFim) alvo._rzFim();
+    var veu = null, txt = texto || '', pos = false;
+    var t = setTimeout(function () {
+      if (getComputedStyle(alvo).position === 'static') { alvo.classList.add('rz-alvo'); pos = true; }
+      alvo.classList.add('rz-ocupado');
+      veu = document.createElement('div');
+      veu.className = 'rz-veu';
+      veu.setAttribute('role', 'status');
+      veu.innerHTML = '<div class="rz-veu-in"><div class="spinner"></div><div class="rz-texto"></div></div>';
+      veu.querySelector('.rz-texto').textContent = txt;
+      alvo.appendChild(veu);
+    }, 300);
+    function fim() {
+      clearTimeout(t);
+      if (alvo._rzFim !== fim) return;
+      alvo._rzFim = null;
+      alvo.classList.remove('rz-ocupado');
+      if (pos) alvo.classList.remove('rz-alvo');
+      if (veu && veu.parentNode) veu.parentNode.removeChild(veu);
+    }
+    fim.texto = function (s) { txt = s || ''; if (veu) veu.querySelector('.rz-texto').textContent = txt; };
+    alvo._rzFim = fim;
+    return fim;
+  }
+  // Carregando.html(texto): o bloco para pôr NO LUGAR do conteúdo (primeira abertura, tabela vazia)
+  function html(texto) {
+    var e = String(texto == null ? '' : texto).replace(/[&<>"]/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+    });
+    return '<div class="rz-bloco"><div class="spinner"></div>' + (e ? '<div>' + e + '</div>' : '') + '</div>';
+  }
+  window.Carregando = { sobre: sobre, html: html };
+
   window.corTema = corTema;
   window.corTemaA = corTemaA;
   window.Tema = {

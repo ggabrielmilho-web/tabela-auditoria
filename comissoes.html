@@ -35,7 +35,7 @@
 
   .erro { padding: 12px 14px; border-radius: 10px; font-size: 0.82rem; margin-bottom: 14px; background: rgba(var(--red-rgb),0.08); border: 1px solid rgba(var(--red-rgb),0.28); color: var(--red-txt2); white-space: pre-wrap; }
   .carregando { display: flex; flex-direction: column; gap: 14px; align-items: center; padding: 70px 20px; justify-content: center; color: var(--text-dim); text-align: center; line-height: 1.6; }
-  .spinner { width: 30px; height: 30px; border: 3px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.7s linear infinite; }
+  .spinner { --t: 48px; }   /* o mapa girando: tema.css */
 
   /* entrada */
   .soltar-grande { border: 2px dashed var(--border3); border-radius: 16px; padding: 46px 24px; text-align: center; cursor: pointer; transition: all .15s; background: linear-gradient(180deg, rgba(var(--accent-rgb),.04), transparent); margin-bottom: 22px; }

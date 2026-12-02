@@ -173,7 +173,7 @@
           <th class="num" title="SM pedida − saída real; positivo = o caminhão rodou descoberto">Atraso SM</th>
           <th>Validação</th><th>Ação</th>
         </tr></thead>
-        <tbody id="tbody"><tr><td colspan="17" class="info-vazio">carregando…</td></tr></tbody>
+        <tbody id="tbody"><tr><td colspan="17"><div class="rz-bloco"><div class="spinner"></div><div>Carregando os manifestos…</div></div></td></tr></tbody>
       </table>
     </div>
   </div>
@@ -233,7 +233,7 @@ function params(){
 }
 
 async function carregar(){
-  document.getElementById('tbody').innerHTML = '<tr><td colspan="17" class="info-vazio">carregando…</td></tr>';
+  document.getElementById('tbody').innerHTML = '<tr><td colspan="17">' + Carregando.html('Carregando os manifestos…') + '</td></tr>';
   try {
     const r = await fetch('/api/embarques/sm?' + params(), {credentials:'same-origin'});
     const j = await r.json();

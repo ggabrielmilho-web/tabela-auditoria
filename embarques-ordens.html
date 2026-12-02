@@ -88,7 +88,7 @@
     <div class="nota">O estado é <b>derivado do documento</b> (CTe / manifesto / carga), não da situação do SSW — a situação "COMANDADA" não fecha sozinha. "Vencida" = limite de coleta passou e nenhum documento apareceu.</div>
   </div>
 
-  <div class="table-wrapper">
+  <div class="table-wrapper" id="tabelaBox">
     <div class="table-scroll">
       <table>
         <thead><tr>
@@ -135,10 +135,18 @@ function agenda(o){
   return `<span class="mono" title="${tit}">${txt}</span>`;
 }
 function limpar(){ document.getElementById('f-dia').value=''; document.getElementById('f-estado').value=''; carregar(); }
+let SEQ=0;
 async function carregar(){
   const dia=document.getElementById('f-dia').value, emb=document.getElementById('f-emb').value, est=document.getElementById('f-estado').value;
   const q=new URLSearchParams(); if(dia)q.set('dia',dia); if(emb)q.set('embarcador',emb); if(est)q.set('estado',est);
-  const r=await fetch('/api/embarques/ordens?'+q); const d=await r.json();
+  // mapa girando sobre a tabela e cartões apagados até a resposta (antes nada mudava na tela)
+  const seq=++SEQ, cardsEl=document.getElementById('cards');
+  const fim=Carregando.sobre('tabelaBox', 'Carregando as ordens'+(dia?' de '+dia.split('-').reverse().join('/'):'')+'…');
+  cardsEl.style.opacity='.35';
+  let d;
+  try { const r=await fetch('/api/embarques/ordens?'+q); d=await r.json(); }
+  finally { if(seq===SEQ){ fim(); cardsEl.style.opacity=''; } }
+  if(seq!==SEQ) return;   // mudou o filtro no meio: vale o pedido novo
   const sel=document.getElementById('f-emb');
   if(sel.options.length<=1) d.embarcadores.forEach(e=>{const o=document.createElement('option');o.value=e;o.textContent=e;sel.appendChild(o);});
   document.getElementById('meta').textContent = `${d.ordens.length} ordem(ns) · fita atualizada ${fmt(d.atualizado_em)}`;

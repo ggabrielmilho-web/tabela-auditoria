@@ -258,7 +258,7 @@
           </tr>
         </thead>
         <tbody id="tbody">
-          <tr><td colspan="12" class="info-vazio">Carregando...</td></tr>
+          <tr><td colspan="12"><div class="rz-bloco"><div class="spinner"></div><div>Carregando as cargas…</div></div></td></tr>
         </tbody>
       </table>
     </div>
@@ -598,7 +598,7 @@
   }
 
   async function aplicarFiltros() {
-    document.getElementById('tbody').innerHTML = '<tr><td colspan="12" class="info-vazio">Carregando...</td></tr>';
+    document.getElementById('tbody').innerHTML = '<tr><td colspan="12">' + Carregando.html('Carregando as cargas…') + '</td></tr>';
     const params = montaQuery();
     try {
       const r = await fetch('/api/embarques/cargas?' + params.toString(), { credentials: 'same-origin' });

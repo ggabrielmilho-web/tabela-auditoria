@@ -320,7 +320,6 @@
   .datas input[type=date]:focus { outline: 0; border-color: var(--accent); }
   .mais { display: block; margin: 12px auto 0; }
   .lista-v { transition: opacity .15s; }
-  .lista-v.atualizando { opacity: .45; pointer-events: none; }
   .lista-v { display: grid; gap: 6px; }
   .lv { display: grid; grid-template-columns: 150px minmax(0, 1.2fr) minmax(0, 1.4fr) 110px 120px; gap: 14px; align-items: center; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 10px 14px; color: var(--text); transition: border-color .15s, transform .15s; }
   .lv:hover { border-color: var(--accent); transform: translateX(2px); text-decoration: none; }
@@ -530,11 +529,12 @@ async function atualizarLista() {
   if (F.ate) u.set('ate', F.ate);
   if (F.tipos.size) u.set('tipo', [...F.tipos].join(','));
   const seq = ++SEQ;
-  $('rec').classList.add('atualizando');
+  // mapa girando sobre a lista antiga (antes ela só ficava meio apagada)
+  const fim = $('rec').querySelector('.lv') ? Carregando.sobre('rec', 'Buscando as viagens…') : () => {};
   try {
     const j = await api('/api/viagem/busca?' + u);
     if (seq !== SEQ) return;   // resposta de um filtro que já mudou
-    $('rec').classList.remove('atualizando');
+    fim();
     ULTIMA = j.viagens;
     TIPOS.forEach(t => { $('q-' + t).textContent = n0((j.por_tipo || {})[t] || 0); });
     $('rec-h').textContent = F.q ? `Viagens com “${F.q}”` : 'Viagens';
@@ -552,7 +552,7 @@ async function atualizarLista() {
     $('b-mais').textContent = `Mostrar mais ${n0(Math.min(50, resta))}`;
     const l = $('limpa');
     if (l) l.onclick = e => { e.preventDefault(); F = { q: '', p: 'tudo', de: null, ate: null, tipos: new Set(), limite: 50 }; $('qg').value = ''; atualizarLista(); };
-  } catch (e) { if (seq === SEQ) { $('rec').classList.remove('atualizando'); $('rec').innerHTML = `<div class="erro">${esc(e.message)}</div>`; } }
+  } catch (e) { if (seq === SEQ) { fim(); $('rec').innerHTML = `<div class="erro">${esc(e.message)}</div>`; } }
 }
 
 // ── a ficha ───────────────────────────────────────────────────────────────

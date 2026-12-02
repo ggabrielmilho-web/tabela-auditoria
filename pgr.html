@@ -206,7 +206,7 @@
     </div>
   </header>
 
-  <div id="conteudo"></div>
+  <div id="conteudo"><div class="rz-bloco"><div class="spinner"></div><div>Montando o relatório…</div></div></div>
 </div>
 
 <script>
@@ -422,7 +422,7 @@ function aplicarMeses() {
 
   if (meses.length) p.set('meses', meses.sort().join(','));
   for (const [k, v] of filtros) p.set(k, v);
-  location.search = p.toString();
+  navegar(p.toString());
 }
 document.addEventListener('click', () => $('mesPop') && $('mesPop').classList.remove('open'));
 
@@ -478,14 +478,20 @@ async function montarControles(d) {
   }
   if (FILTRO_ATIVO || mesesSel.size) {
     $('limpaFiltro').hidden = false;
-    $('limpaFiltro').onclick = () => { location.search = ''; };
+    $('limpaFiltro').onclick = () => navegar('');
   }
 }
 
+// Filtro, mês e dia trocam a URL e a página recarrega: até a nova pintar, o mapa gira sobre o
+// relatório atual (antes ficava tudo parado e depois em branco com um "carregando…" miúdo).
+function navegar(busca) {
+  Carregando.sobre('conteudo', 'Montando o relatório…');
+  location.search = busca;
+}
 function irPara(dia) {
   const p = new URLSearchParams({data: dia});
   if (TOKEN) p.set('t', TOKEN);
-  location.search = p.toString();
+  navegar(p.toString());
 }
 
 async function carregar() {

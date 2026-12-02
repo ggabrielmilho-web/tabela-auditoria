@@ -161,7 +161,7 @@ function params() {
 async function carregar() {
   const q = params();
   if (!q.get('start') || !q.get('end')) return;
-  document.getElementById('conteudo').innerHTML = '<div class="status-box">Carregando…</div>';
+  document.getElementById('conteudo').innerHTML = Carregando.html('Lendo o 456 no Power BI…');
   try {
     const j = await (await fetch('/api/contabil/extrato?' + q, { credentials: 'same-origin' })).json();
     if (!j.ok) throw new Error(j.error);

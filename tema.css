@@ -322,3 +322,43 @@
 /* Mapas: no escuro o rótulo dos basemaps CARTO é clareado para ler sobre o fundo preto; no claro
    os tiles já vêm claros (Tema.ligarLeaflet troca dark_ por light_) e o filtro só atrapalharia. */
 :root[data-tema="claro"] .leaflet-labels-bright { filter: none; }
+
+/* ── Carregando: o mapa da Rizza no centro e o anel girando em volta (aprovado em 02/12/2026) ──
+   Um componente só para todas as telas: <div class="spinner"></div> (a tela só escolhe o
+   tamanho com --t). O mapa é o /marca/rizza-mapa.svg como máscara, pintado com o gradiente do
+   tema — segue o claro/escuro sem segundo arquivo. Indicador pequeno dentro de botão continua
+   anel simples: abaixo de ~30 px o mapa vira borrão.
+   Troca de mês/período: Carregando.sobre(alvo, 'Carregando outubro/2026…') apaga o conteúdo
+   antigo e põe o mapa por cima (tema.js). */
+.spinner { --t: 56px; position: relative; width: var(--t); height: var(--t); flex-shrink: 0; box-sizing: border-box; }
+.spinner::before {
+  content: ""; position: absolute; inset: 0; border-radius: 50%; box-sizing: border-box;
+  border: max(2px, calc(var(--t) * .055)) solid var(--border); border-top-color: var(--accent);
+  animation: rzGira .9s linear infinite;
+}
+.spinner::after {
+  content: ""; position: absolute; inset: 21%;
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  -webkit-mask: url(/marca/rizza-mapa.svg) center / contain no-repeat;
+          mask: url(/marca/rizza-mapa.svg) center / contain no-repeat;
+  animation: rzRespira 1.8s ease-in-out infinite;
+}
+@keyframes rzGira { to { transform: rotate(360deg); } }
+@keyframes rzRespira { 50% { opacity: .55; transform: scale(.94); } }
+
+/* Bloco "carregando" no lugar do conteúdo (Carregando.html('texto')) */
+.rz-bloco { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 56px 20px;
+  color: var(--text-dim); font-size: .85rem; text-align: center; }
+
+/* Véu sobre o conteúdo antigo enquanto o período novo chega (Carregando.sobre) */
+.rz-alvo { position: relative; }
+.rz-ocupado { min-height: 240px; }
+.rz-ocupado > :not(.rz-veu) { opacity: .3; filter: saturate(.4); pointer-events: none; transition: opacity .2s; }
+.rz-veu { position: absolute; inset: 0; z-index: 60; display: flex; flex-direction: column; align-items: center;
+  padding-top: 40px; background: rgba(var(--bg-rgb), .35); border-radius: inherit; animation: rzEntra .2s ease; }
+.rz-veu .spinner { --t: 60px; }   /* o véu tem tamanho próprio, maior que o das linhas de tabela */
+.rz-veu-in { position: sticky; top: 32vh; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.rz-veu .rz-texto { color: var(--text-dim); font-size: .85rem; font-weight: 500; text-align: center; max-width: 440px; }
+@keyframes rzEntra { from { opacity: 0; } }
+/* Bloco dentro de célula de tabela larga: fica na parte visível, não no meio da tabela inteira */
+td > .rz-bloco { position: sticky; left: 0; max-width: calc(100vw - 300px); }

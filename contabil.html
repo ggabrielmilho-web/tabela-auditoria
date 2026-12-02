@@ -138,7 +138,7 @@
         <th class="num">Débitos</th><th class="num">Saldo final</th>
         <th class="num">Movs</th><th>Confere</th>
       </tr></thead>
-      <tbody id="tbody"><tr><td colspan="9" class="loading">Carregando…</td></tr></tbody>
+      <tbody id="tbody"><tr><td colspan="9"><div class="rz-bloco"><div class="spinner"></div><div>Carregando…</div></div></td></tr></tbody>
     </table></div>
   </div>
 
@@ -174,7 +174,7 @@ const rotuloMes = m => { const [y, mm] = m.split('-'); return `${NOME_MES[+mm - 
 async function carregar() {
   const mes = document.getElementById('selMes').value;
   document.getElementById('tbody').innerHTML =
-    '<tr><td colspan="9" class="loading">Carregando…</td></tr>';
+    '<tr><td colspan="9">' + Carregando.html(mes ? 'Carregando ' + mes.split('-').reverse().join('/') + '…' : 'Carregando o acumulado do ano…') + '</td></tr>';
   const resp = await fetch('/api/contabil/quadro' + (mes ? '?mes=' + mes : ''),
     { credentials: 'same-origin' });
   const j = await resp.json();

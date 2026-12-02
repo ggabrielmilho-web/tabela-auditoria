@@ -95,7 +95,7 @@
 
   <div class="datainfo" id="dataInfo"></div>
 
-  <div id="conteudo"><div class="status-box">Carregando…</div></div>
+  <div id="conteudo"><div class="rz-bloco"><div class="spinner"></div><div>Carregando…</div></div></div>
 </div>
 
 <script src="/report-filter.js"></script>
@@ -139,7 +139,7 @@ function params() {
 }
 
 async function carregar() {
-  document.getElementById('conteudo').innerHTML = '<div class="status-box">Carregando…</div>';
+  document.getElementById('conteudo').innerHTML = Carregando.html('Lendo o 571 no Power BI…');
   try {
     const j = await (await fetch('/api/contabil/acni?' + params(), { credentials: 'same-origin' })).json();
     if (!j.ok) throw new Error(j.error);

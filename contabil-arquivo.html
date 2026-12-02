@@ -200,7 +200,7 @@ async function gerar(refazer) {
   const baixar = document.getElementById('btnBaixar');
   baixar.classList.add('disabled');
   document.getElementById('meta').textContent = '';
-  document.getElementById('saida').innerHTML = '<div class="status-box">Gerando… lendo o 477 e o 456 no Power BI.</div>';
+  document.getElementById('saida').innerHTML = Carregando.html('Gerando… lendo o 477 e o 456 no Power BI.');
   try {
     const [j, rg] = await Promise.all([
       fetch(`/api/contabil/arquivo?mes=${mes}${refazer?'&refazer=1':''}`, {credentials:'same-origin'}).then(r=>r.json()),

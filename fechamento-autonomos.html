@@ -36,7 +36,7 @@
 
   .erro { padding: 12px 14px; border-radius: 10px; font-size: 0.82rem; margin-bottom: 14px; background: rgba(var(--red-rgb),0.08); border: 1px solid rgba(var(--red-rgb),0.28); color: var(--red-txt2); white-space: pre-wrap; }
   .carregando { display: flex; flex-direction: column; gap: 14px; align-items: center; padding: 80px 20px; justify-content: center; color: var(--text-dim); text-align: center; line-height: 1.6; font-size: 0.86rem; }
-  .spinner { width: 30px; height: 30px; border: 3px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.7s linear infinite; }
+  .spinner { --t: 48px; }   /* o mapa girando: tema.css */
   .faixa { display: flex; gap: 10px; align-items: center; padding: 10px 14px; border-radius: 10px; font-size: 0.82rem; margin-bottom: 14px; line-height: 1.5; }
   .faixa.ok { background: rgba(var(--green-rgb),.08); border: 1px solid rgba(var(--green-rgb),.3); color: var(--green-txt); }
   .faixa.info { background: rgba(var(--accent-rgb),.07); border: 1px solid rgba(var(--accent-rgb),.25); color: var(--accent-txt2); }

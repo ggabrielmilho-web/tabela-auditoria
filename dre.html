@@ -691,7 +691,12 @@ async function carregarDRE() {
 
   const btn = document.getElementById('btnAplicar');
   btn.disabled = true;
-  document.getElementById('conteudo').innerHTML = '<div class="status-box">Carregando...</div>';
+  // mapa girando: sobre a DRE anterior (apagada) ou, na primeira vez, no lugar dela
+  const conteudo = document.getElementById('conteudo');
+  const txtCarr = lista.length === 1 ? 'Montando a DRE do mês…' : `Montando a DRE de ${lista.length} meses…`;
+  let fim = () => {};
+  if (conteudo.querySelector('table')) fim = Carregando.sobre(conteudo, txtCarr);
+  else conteudo.innerHTML = Carregando.html(txtCarr);
   // o chat não pode ler o detalhamento do período anterior se o novo falhar
   window.detalhamentoData = null;
 
@@ -702,6 +707,7 @@ async function carregarDRE() {
     const resp = await fetch(`/api/dre?meses=${encodeURIComponent(mesesStr)}${qsDias}`,
                              { credentials: 'same-origin' });
     const json = await resp.json();
+    fim();
     if (!json.ok) throw new Error(json.error || 'Erro');
 
     // Disponibilizar pro chat o quanto antes
@@ -721,6 +727,7 @@ async function carregarDRE() {
     await renderGraficos(json);
 
   } catch (e) {
+    fim();
     document.getElementById('conteudo').innerHTML =
       `<div class="status-box erro">Erro: ${e.message}</div>`;
   } finally {
@@ -849,7 +856,7 @@ async function carregarDetalhamento(listaMeses) {
   const cont = document.getElementById('detalhamentoContainer');
   const body = document.getElementById('detalhamentoBody');
   cont.style.display = 'block';
-  body.innerHTML = '<div class="status-box">Carregando detalhamento...</div>';
+  body.innerHTML = Carregando.html('Carregando o detalhamento…');
 
   try {
     const mesesStr = listaMeses.join(',');

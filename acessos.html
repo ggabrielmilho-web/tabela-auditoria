@@ -16,7 +16,7 @@
   @keyframes spin { to { transform: rotate(360deg); } }
 
   .loading-screen { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; gap: 20px; }
-  .spinner { width: 44px; height: 44px; border: 3px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.7s linear infinite; }
+  .spinner { --t: 64px; }   /* o mapa girando: tema.css */
   .loading-screen h2 { font-size: 1.1rem; font-weight: 600; color: var(--accent); }
   .error-box { margin-top: 16px; padding: 14px 20px; background: rgba(var(--red-rgb),0.08); border: 1px solid rgba(var(--red-rgb),0.25); border-radius: 10px; color: var(--red); font-size: 0.82rem; max-width: 620px; text-align: center; line-height: 1.5; }
 
@@ -99,16 +99,26 @@ let DADOS = null, DIAS = 30;
 const fmtInt = v => Number(v || 0).toLocaleString('pt-BR');
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
+let SEQ = 0;
 async function carregar() {
+  // troca de período: mapa girando sobre a tabela (antes os números velhos ficavam como se fossem os novos)
+  const seq = ++SEQ, kpis = document.getElementById('kpis');
+  const fim = DADOS ? Carregando.sobre('conteudo', DIAS === 365 ? 'Carregando o último ano…' : `Carregando os últimos ${DIAS} dias…`) : () => {};
+  if (DADOS) kpis.style.opacity = '.35';
+  const solta = () => { if (seq === SEQ) { fim(); kpis.style.opacity = ''; } };
   try {
     const r = await fetch(`/api/admin/acessos?dias=${DIAS}`, { credentials: 'same-origin' });
     const j = await r.json();
+    if (seq !== SEQ) return;   // trocou o período no meio: vale o pedido novo
+    solta();
     if (!j.ok) throw new Error(j.error || 'falha');
     DADOS = j;
     document.getElementById('loadingScreen').style.display = 'none';
     document.getElementById('dashboard').classList.add('active');
     render();
   } catch (err) {
+    if (seq !== SEQ) return;
+    solta();
     document.querySelector('.spinner').style.display = 'none';
     const box = document.getElementById('errorBox');
     box.textContent = 'Erro ao carregar: ' + err.message;

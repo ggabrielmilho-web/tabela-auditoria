@@ -96,7 +96,7 @@
     💡 Clique no cabeçalho de qualquer coluna (▾) para filtrar e ordenar como no Excel.
   </div>
 
-  <div id="conteudo"><div class="status-box">Carregando…</div></div>
+  <div id="conteudo"><div class="rz-bloco"><div class="spinner"></div><div>Carregando…</div></div></div>
 </div>
 
 <script src="/report-filter.js"></script>
@@ -146,7 +146,7 @@ function params() {
 async function carregar() {
   const grao = document.getElementById('selGrao').value;
   document.getElementById('avisoCtrc').style.display = grao === 'ctrc' ? 'block' : 'none';
-  document.getElementById('conteudo').innerHTML = '<div class="status-box">Carregando…</div>';
+  document.getElementById('conteudo').innerHTML = Carregando.html('Lendo o 441 no Power BI…');
   try {
     const j = await (await fetch('/api/contabil/faturas?' + params(), { credentials: 'same-origin' })).json();
     if (!j.ok) throw new Error(j.error);

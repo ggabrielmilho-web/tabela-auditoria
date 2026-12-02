@@ -175,6 +175,7 @@
     </div>
   </div>
 
+  <div id="corpo"><!-- o que fica apagado com o mapa girando enquanto o dia escolhido chega -->
   <div class="retrato" id="retrato"></div>
 
   <!-- AGORA -->
@@ -231,6 +232,7 @@
     <div class="bloco-h"><h2 id="h-prod">Produtividade do dia</h2></div>
     <div class="prod" id="prod"></div>
   </div>
+  </div><!-- #corpo -->
 </div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -534,20 +536,34 @@ function render() {
   relogios(d); caixas(d); frota(d); excecoes(d); mapa(d); proximas(d); linhaDoTempo(d); produtividade(d);
 }
 
-async function carregar() {
-  const dia = $('f-dia').value;
-  const r = await fetch('/api/embarques/torre' + (dia ? '?dia=' + dia : ''), { credentials: 'include' });
-  const d = await r.json();
+// mostrar = quem pediu foi a pessoa (abrir a tela, Hoje, trocar o dia): mapa girando por cima.
+// A atualização de 60 s do ao vivo segue quieta. SEQ: trocou o dia no meio, vale o pedido novo.
+let SEQ = 0;
+async function carregar(mostrar) {
+  const dia = $('f-dia').value, seq = ++SEQ;
+  const fim = mostrar === true
+    ? Carregando.sobre('corpo', dia ? 'Montando o retrato de ' + new Date(dia + 'T12:00').toLocaleDateString('pt-BR') + '…' : 'Carregando o agora da operação…')
+    : () => {};
+  let r, d;
+  try {
+    r = await fetch('/api/embarques/torre' + (dia ? '?dia=' + dia : ''), { credentials: 'include' });
+    d = await r.json();
+  } catch (e) {
+    if (seq === SEQ) { fim(); $('sub').textContent = 'erro: ' + e.message; }
+    return;
+  }
+  if (seq !== SEQ) return;
+  fim();
   if (!d.ok) { $('sub').textContent = 'erro: ' + (d.error || r.status); return; }
   DADOS = d; render();
   clearTimeout(TIMER);
   if (d.modo === 'ao_vivo') TIMER = setTimeout(carregar, 60000);
 }
 
-$('b-hoje').onclick = () => { $('f-dia').value = ''; FILTRO = null; carregar(); };
-$('f-dia').onchange = () => { FILTRO = null; MAPA._ajustado = false; carregar(); };
+$('b-hoje').onclick = () => { $('f-dia').value = ''; FILTRO = null; carregar(true); };
+$('f-dia').onchange = () => { FILTRO = null; MAPA._ajustado = false; carregar(true); };
 iniciarMapa();
-carregar();
+carregar(true);
 </script>
 <script src="/nav-perms.js"></script>
 </body>
