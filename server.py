@@ -2693,6 +2693,25 @@ def api_pagamentos_ctrb_comprovantes_regra():
     return jsonify({'ok': True, 'mudou': mudou, 'historico': _comprov_db(lambda cur: cp.historico(cur, raiz))})
 
 
+# Quem pode lançar comprovante no SSW (25/11/2026): baixa pelo app do motorista ou lançamento de usuário fora
+# desta lista não libera o saldo. A lista é da empresa e fica no banco (comprov_usuarios), não no código.
+@app.route('/api/pagamentos-ctrb/comprovantes/usuarios', methods=['GET', 'POST'])
+@page_required('pagamentos_ctrb')
+def api_pagamentos_ctrb_comprovantes_usuarios():
+    import comprovantes as cp
+    if request.method == 'POST':
+        d = request.get_json(silent=True) or {}
+        quem = session.get('nome') or 'usuário'
+        try:
+            if d.get('remover'):
+                _comprov_db(lambda cur: cp.remover_usuario(cur, d['remover'], quem))
+            else:
+                _comprov_db(lambda cur: cp.incluir_usuarios(cur, d.get('logins'), quem))
+        except ValueError as e:
+            return jsonify({'ok': False, 'error': str(e)}), 400
+    return jsonify({'ok': True, 'usuarios': _comprov_db(lambda cur: cp.usuarios(cur, todos=True))})
+
+
 @app.route('/api/pagamentos-ctrb/comprovantes/imagem/<sha>')
 @page_required('pagamentos_ctrb')
 def api_pagamentos_ctrb_comprovante_imagem(sha):
@@ -2714,6 +2733,52 @@ def _comprov_robo_autorizado():
     if not cp.chave_robo_ok(request.headers.get('X-Robo-Chave')):
         return jsonify({'ok': False, 'error': 'Chave do robô inválida.'}), 401
     return None
+
+
+# Etapa 3: a IA confere cada imagem (comprovantes_ia.py). Só com credencial da Anthropic no serviço
+# (ANTHROPIC_API_KEY); COMPROV_IA_AUTO=true liga o laço que lê as imagens novas a cada 30 min.
+_COMPROV_IA = {'rodando': False, 'ultimo': None, 'erro': None}
+_COMPROV_IA_TRAVA = threading.Lock()
+
+
+def _comprov_ia_rodar(limite=200):
+    import comprovantes as cp
+    import comprovantes_ia as ia
+    if not _COMPROV_IA_TRAVA.acquire(blocking=False):
+        return False
+    _COMPROV_IA.update(rodando=True, erro=None)
+    try:
+        _, pacote = _pag_ctrb_pacote()
+        if not pacote:
+            raise RuntimeError('a conferência do Pagamentos CTRB ainda não rodou')
+        regs = _comprov_db(cp.regras)
+        _COMPROV_IA['ultimo'] = ia.rodar(get_db, pacote, regs, GRUPOS_ECONOMICOS, limite=limite)
+        print(f"✅ Comprovantes (IA): {_COMPROV_IA['ultimo']}")
+    except Exception as e:
+        _COMPROV_IA['erro'] = str(e)[:300]
+        print(f'⚠️  Comprovantes (IA): {e}')
+    finally:
+        _COMPROV_IA['rodando'] = False
+        _COMPROV_IA_TRAVA.release()
+    return True
+
+
+def _comprov_ia_laco():
+    time.sleep(120)              # a 1ª rodada logo depois de subir (o acumulado do robô espera a conferência)
+    while True:
+        _comprov_ia_rodar()
+        time.sleep(1800)
+
+
+@app.route('/api/pagamentos-ctrb/comprovantes/conferir', methods=['POST'])
+@page_required('pagamentos_ctrb')
+def api_pagamentos_ctrb_comprovantes_conferir():
+    if not (os.getenv('ANTHROPIC_API_KEY') or os.getenv('ANTHROPIC_AUTH_TOKEN')):
+        return jsonify({'ok': False, 'error': 'A conferência pela IA ainda não está ligada (falta a chave da Anthropic).'}), 503
+    if _COMPROV_IA['rodando']:
+        return jsonify({'ok': True, 'iniciado': False, 'estado': _COMPROV_IA})
+    threading.Thread(target=_comprov_ia_rodar, daemon=True, name='ComprovantesIA').start()
+    return jsonify({'ok': True, 'iniciado': True, 'estado': _COMPROV_IA})
 
 
 @app.route('/api/comprovantes/robo/pendentes')
@@ -13112,6 +13177,11 @@ if __name__ == '__main__':
         print(f"✅ Pagamentos de CTRB: conferência após cada refresh do BI (desde {_pag_ctrb.DESDE})")
     else:
         print("ℹ️  Pagamentos de CTRB: conferência só pela tela (PAGAMENTOS_CTRB_AUTO desligada)")
+    if os.getenv('COMPROV_IA_AUTO', 'false').lower() == 'true' and (os.getenv('ANTHROPIC_API_KEY') or os.getenv('ANTHROPIC_AUTH_TOKEN')):
+        threading.Thread(target=_comprov_ia_laco, daemon=True, name='ComprovantesIALaco').start()
+        print("✅ Comprovantes: a IA confere as imagens novas a cada 30 min")
+    else:
+        print("ℹ️  Comprovantes: conferência das imagens pela IA desligada (COMPROV_IA_AUTO / ANTHROPIC_API_KEY)")
 
     # Relatório semanal do evento 5100 (carga e descarga c/ terceiros) por e-mail,
     # segunda-feira de manhã, com a semana que fechou. Mora aqui pelo mesmo motivo

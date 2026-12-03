@@ -371,6 +371,19 @@
   .rg-form { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: .78rem; }
   .rg-form input { flex: 1 1 260px; background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; color: var(--text); font: .78rem 'DM Sans'; padding: 7px 10px; outline: 0; }
   .rg-form input:focus { border-color: var(--accent); }
+  .us-box { border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; margin-bottom: 16px; background: var(--surface2); }
+  .us-box h3 { font-size: .86rem; margin: 0 0 4px; }
+  .us-box p { font-size: .74rem; color: var(--text-dim); line-height: 1.45; margin: 0 0 10px; }
+  .us-lista { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .us-chip { display: inline-flex; align-items: center; gap: 6px; font: 600 .74rem 'JetBrains Mono', monospace; border: 1px solid rgba(var(--accent-rgb),.35); color: var(--accent-txt); border-radius: 8px; padding: 3px 4px 3px 9px; }
+  .us-chip button { background: none; border: 0; color: var(--text-faint); cursor: pointer; font-size: .8rem; line-height: 1; padding: 2px 5px; border-radius: 5px; }
+  .us-chip button:hover { color: var(--red); background: rgba(var(--red-rgb),.1); }
+  .us-vazia { font-size: .76rem; color: var(--red-txt); }
+  .us-quem { font-size: .7rem; line-height: 1.5; }
+  .us-quem .ok { color: var(--green-txt); }
+  .us-quem .nao { color: var(--red-txt); font-weight: 600; }
+  .us-quem .app { color: var(--yellow-txt); font-weight: 600; }
+  .cp-cedo { color: var(--yellow-txt); font-weight: 600; }
   a[data-ir] { cursor: pointer; }
   table.t tr.sem-clique td { cursor: default; }
   table.t tr.sem-clique:hover td { background: none; }
@@ -484,7 +497,7 @@ const S = { painel: null, estado: null, decisoes: {}, usuario: '', v: 'fila',
             fila: { sinal: 'todos', quando: '7d', tipo: 'todos', pag: 'todos', limite: 200 },
             casos: { st: new Set(['pendente', 'pago_2x', 'conferir']), dec: 'todas', tipo: 'todos' },
             est: { tipo: 'todos', limite: 120 },
-            comp: { dados: null, lote: 'quinta', sit: 'todas', exige: 'todas', q: '', lim: 40, edit: null }, pilha: [] };
+            comp: { dados: null, lote: 'quinta', sit: 'todas', exige: 'todas', q: '', lim: 40, edit: null, us: null }, pilha: [] };
 
 // ── formatação ───────────────────────────────────────────────────────────
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -841,18 +854,18 @@ async function renderComprov() {
       <td>${s.clientes.length ? s.clientes.map(esc).join('<br>') : '<span class="faint">—</span>'}${s.n_clientes > 3 ? `<small>+${s.n_clientes - 3} cliente(s)</small>` : ''}</td>
       <td>${s.regras.length ? s.regras.map(x => `<span class="rg-chip ${x}">${RG_CURTO[x]}</span>`).join(' ') : '<span class="faint">—</span>'}</td>
       <td class="n">${s.exigidos}<small>${s.n !== s.exigidos ? `de ${s.n} CT-e` : 'CT-e'}</small></td>
-      <td class="n">${brlT(s.valor)}<small>${s.lote ? diaSem(s.lote) : `parado · venc ${dia(s.venc)}`}</small></td></tr>`;
+      <td class="n">${brlT(s.valor)}<small>${s.lote ? diaSem(s.lote) : `parado · venc ${dia(s.venc)}`}</small>${s.cedo ? `<small class="cp-cedo" title="Regra dos 7 dias: o saldo só sai na 1ª quinta a 7 dias ou mais da emissão do CTRB (${dia(s.emissao)})">antes dos 7 dias · pode sair ${diaSem(s.pode_sair)}</small>` : ''}</td></tr>`;
   const SITS = ['falta', 'divergente', 'aguardando', 'completo', 'nao_exige', 'sem_cte', 'fora_bi'];
   box.innerHTML = `
     <div class="bloco"><div class="bloco-h"><h2>O saldo e o comprovante de entrega</h2><span class="nota">O saldo só sai com o comprovante de todos os CT-e do CTRB, conforme a <a data-ir="regras">regra de cada cliente</a>. Um CTRB com CT-e de vários clientes segue a regra de cada um; complemento de frete não tem entrega e não conta.</span></div>
-      ${d.robo_ligado ? `<p class="resumo-linha" style="margin:0 2px 10px">O robô leu o SSW pela última vez em <b>${quandoUtc(d.ultima_leitura)}</b> (${ha(d.ultima_leitura)}) · ${d.leituras} CT-e lidos. A conferência de cada imagem (canhoto da NF e DACTE) é a próxima etapa: até lá, quem tem foto aparece como "falta conferir a imagem".</p>`
+      ${d.robo_ligado ? `<p class="resumo-linha" style="margin:0 2px 10px">O robô leu o SSW pela última vez em <b>${quandoUtc(d.ultima_leitura)}</b> (${ha(d.ultima_leitura)}) · ${d.leituras} CT-e lidos · ${d.com_imagem} com foto, ${d.conferidos_ia} já conferidos pela IA (DACTE e canhoto da NF, comparados com o CT-e e a NF${d.com_imagem > d.conferidos_ia ? '; o resto aparece como "falta conferir a imagem"' : ''}).</p>`
         : `<div class="aviso-etapa"><span>ⓘ</span><span>O robô que lê o comprovante no SSW ainda não está ligado. Por enquanto a tela mostra <b>o que cada saldo vai exigir</b>, pela regra de cada cliente; quando ele rodar, cada CT-e passa a mostrar se o comprovante está lá e se bate com o CT-e e a NF.</span></div>`}
       <div class="cp-res">
-        ${card('', `Saldo da quinta · ${diaSem(qui)}`, brlT(r.lote.valor, 0), `${r.lote.n} saldos`, 'todas')}
+        ${card('', `Saldo da quinta · ${diaSem(qui)}`, brlT(r.lote.valor, 0), `${r.lote.n} saldos${r.cedo && r.cedo.n ? ` · <span class="cp-cedo">${r.cedo.n} antes dos 7 dias</span>` : ''}`, 'todas')}
         ${card('', 'Exigem comprovante', exigem, `CTRBs · ${r.lote.ctes_exigidos} CT-e a conferir`, 'exigem')}
         ${card(r.falta.n ? 'alerta' : '', 'Falta comprovante', r.falta.n, r.falta.n ? `${brlT(r.falta.valor, 0)} a segurar` : 'nenhum, até agora', 'falta')}
         ${card('', 'Completos', r.completo.n, r.completo.n ? brlT(r.completo.valor, 0) : 'aparece quando o robô ler', 'completo')}
-        ${card('', 'Não exigem', r.nao_exige.n, r.nao_exige.n ? `${brlT(r.nao_exige.valor, 0)} · cliente sem exigência` : 'nenhum', 'nao_exige')}
+        ${card('', 'Não exigem', r.nao_exige.n, r.nao_exige.n ? `${brlT(r.nao_exige.valor, 0)} · ${r.primeira_perna && r.primeira_perna.n ? `${r.primeira_perna.n} 1ª perna até Uberlândia` : 'cliente sem exigência'}` : 'nenhum', 'nao_exige')}
       </div>
       <div class="filtros">
         <div class="filtro-g"><b>Saldo</b>${chip('cpl', 'lote', 'quinta', `Esta quinta (${dia(qui)})`)}${chip('cpl', 'lote', 'prox', 'Próximas quintas')}${chip('cpl', 'lote', 'parados', 'Parados')}${chip('cpl', 'lote', 'todos', 'Todos programados')}</div>
@@ -876,9 +889,36 @@ async function renderRegras() {
     <div class="bloco"><div class="bloco-h"><h2>Regra de cada cliente · ${d.clientes.length}</h2><span class="nota">O que cada cliente exige para o saldo sair. A lista do Faturamento (raiz do CNPJ, grupos econômicos juntos) — os clientes que aparecem nos CTRBs de agregado e terceiro desde ${diaAno(S.painel.desde)}. Cliente novo entra sozinho exigindo <b>${esc(d.exige[d.padrao])}</b>; mude aqui se precisar — fica registrado quem mudou e quando.</span></div>
       <div class="cp-busca"><input id="cpQ" placeholder="Buscar cliente ou CNPJ" value="${esc(F.q)}" autocomplete="off">
         <div class="filtro-g"><b>Regra</b>${chip('todas', 'Todas', d.clientes.length)}${Object.keys(d.exige).map(k => chip(k, d.exige[k], d.clientes.filter(c => c.exige === k).length)).join('')}</div></div>
+      <div id="cpUs"></div>
       <div id="cpCli"></div>
     </div>`;
   renderClientes();
+  renderUsuarios();
+}
+// quem pode lançar comprovante no SSW (25/11/2026)
+async function renderUsuarios(recarregar) {
+  const box = $('#cpUs'); if (!box) return;
+  if (!S.comp.us || recarregar) {
+    try { S.comp.us = (await api('/api/pagamentos-ctrb/comprovantes/usuarios')).usuarios; }
+    catch (e) { box.innerHTML = `<div class="us-box"><p>Não consegui abrir a lista de usuários: ${esc(e.message)}</p></div>`; return; }
+  }
+  const at = S.comp.us.filter(u => u.ativo);
+  box.innerHTML = `<div class="us-box"><h3>Quem pode lançar comprovante no SSW · ${at.length}</h3>
+      <p>Baixa feita pelo motorista no app do SSW (SSW Mobile) não libera o saldo: falta o físico. Só libera quando alguém desta lista lança a baixa ou o comprovante (ou registra o físico depois do app). Lançamento de usuário fora da lista também segura o saldo para conferir. Use o login do SSW, como aparece na tela de Ocorrências.</p>
+      <div class="us-lista">${at.length ? at.map(u => `<span class="us-chip" title="Incluído por ${esc(u.incluido_por || '—')} em ${quandoUtc(u.incluido_em)}">${esc(u.login)}<button type="button" data-us-rem="${esc(u.login)}" title="Tirar ${esc(u.login)} da lista" aria-label="Tirar ${esc(u.login)} da lista">✕</button></span>`).join('')
+        : '<span class="us-vazia">Lista vazia: nenhum comprovante libera o saldo até alguém ser incluído.</span>'}</div>
+      <div class="rg-form"><input id="usNovo" maxlength="300" placeholder="Login do SSW (vários separados por vírgula)" autocomplete="off">
+        <button class="btn-pri" data-us-add>Incluir</button><span class="erro-f" id="usErro"></span></div></div>`;
+}
+async function salvarUsuarios(corpo) {
+  const err = $('#usErro'); if (err) err.textContent = '';
+  try {
+    S.comp.us = (await api('/api/pagamentos-ctrb/comprovantes/usuarios', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(corpo) })).usuarios;
+    toast(corpo.remover ? `${corpo.remover} saiu da lista` : 'Lista atualizada');
+    renderUsuarios();
+    S.comp.dados = null; carregarComprov(true).catch(() => {});      // a situação dos saldos muda com a lista
+  } catch (e) { if (err) err.textContent = e.message; }
 }
 function renderClientes() {
   const d = S.comp.dados, F = S.comp, ed = F.edit;
@@ -928,16 +968,20 @@ function comprovDossie(cp) {
     const entregue = (l.situacao_atual || '').startsWith('1-') || !!l.baixa_tipo || !!l.entrega_em;
     if (l.situacao_atual && !entregue) det.push(esc(l.situacao_atual.replace(/^\d+-/, '').toLowerCase()) + (l.situacao_em ? ` em ${diaAno(l.situacao_em)}` : ''));
     if (l.entrega_em) det.push(`entregue ${diaAno(l.entrega_em)}`);
-    if (l.baixa_tipo) det.push(l.baixa_tipo === 'manual' ? `baixa manual${l.recebido_por ? ` · recebido por ${esc(l.recebido_por)}` : ''}` : 'baixa pelo scan');
+    if (l.baixa_tipo) det.push(l.baixa_tipo === 'manual' ? `baixa manual${l.recebido_por ? ` · recebido por ${esc(l.recebido_por)}` : ''}` : (l.baixa_tipo === 'app' ? 'baixa pelo app do motorista' : 'baixa pelo scan'));
     if (entregue && l.situacao_em && l.situacao_em !== l.entrega_em) det.push(`baixa lançada ${diaAno(l.situacao_em)}`);
     if (l.erro) det.push(esc(l.erro));
+    if (i.status === 'primeira_perna' && i.entrega) det.push(`a entrega em ${esc(i.entrega)} é de outro CTRB`);
+    const TIPO = { baixa: 'baixa', comprovante: 'comprovante', fisico: 'físico recebido', app: 'app do motorista' };
+    const quem = ((l.autoria || {}).linhas || []).map(x => `<span class="${x.tipo === 'app' ? 'app' : (x.na_lista ? 'ok' : 'nao')}" title="${esc(x.em || '')} · ${esc(x.texto || '')}">${esc(x.usuario || '?')} · ${TIPO[x.tipo] || x.tipo}${x.tipo === 'app' ? '' : (x.na_lista ? ' ✓' : ' ✗ fora da lista')}</span>`).join(' · ');
     const fotos = (l.imagens || []).map((s, n) => `<a href="/api/pagamentos-ctrb/comprovantes/imagem/${esc(s)}" target="_blank" rel="noopener">ver foto${l.imagens.length > 1 ? ' ' + (n + 1) : ''}</a>`).join(' · ');
     return `<tr class="sem-clique"><td class="mono">${esc(i.ctrc)}<small>${i.num ? `DACTE ${esc(i.serie)}/${esc(i.num)}` : ''}${i.n_ctrbs > 1 ? ` · em ${i.n_ctrbs} CTRBs` : ''}</small></td>
       <td class="mono">${esc(i.nf || '—')}</td><td>${esc(i.cliente || '—')}<small>${esc(i.exige_texto)}</small></td>
-      <td>${cpsHtml(i.nivel, i.status_texto)}${det.length ? `<small>${det.join(' · ')}</small>` : ''}${fotos ? `<small>${fotos}</small>` : ''}${l.lido_em ? `<small class="faint">lido no SSW ${quandoUtc(l.lido_em)}</small>` : ''}${l.motivo ? `<small>${esc(l.motivo)}</small>` : ''}</td></tr>`;
+      <td>${cpsHtml(i.nivel, i.status_texto)}${det.length ? `<small>${det.join(' · ')}</small>` : ''}${fotos ? `<small>${fotos}</small>` : ''}${quem ? `<small class="us-quem">quem lançou: ${quem}</small>` : ''}${l.lido_em ? `<small class="faint">lido no SSW ${quandoUtc(l.lido_em)}</small>` : ''}${l.motivo ? `<small>${esc(l.motivo)}</small>` : ''}</td></tr>`;
   };
   return `<div class="sec"><h4>Entrega e comprovante <span class="fonte">regra do cliente · SSW</span></h4>
     <div class="motivo ${CLS(cp.nivel)}" style="margin-bottom:${cp.ctes.length ? 10 : 0}px">${esc(cp.texto)}</div>
+    ${cp.pode_sair ? `<p class="faint" style="font-size:.74rem;margin:-4px 2px 10px">Regra dos 7 dias: CTRB emitido ${dia(cp.emissao)} → o saldo pode sair a partir de <b>${diaSem(cp.pode_sair)}</b>.</p>` : ''}
     ${cp.ctes.length ? `<div class="tabela-wrap"><table class="t"><thead><tr><th>CT-e</th><th>NF</th><th>Cliente · exige</th><th>Comprovante</th></tr></thead><tbody>${cp.ctes.slice(0, 40).map(linha).join('')}</tbody></table></div>${cp.ctes.length > 40 ? `<p class="faint" style="font-size:.72rem;margin-top:6px">+${cp.ctes.length - 40} CT-e</p>` : ''}` : ''}</div>`;
 }
 
@@ -1191,6 +1235,9 @@ document.addEventListener('click', ev => {
   }
   if (t.closest('[data-rg-cancelar]')) { S.comp.edit = null; renderClientes(); return; }
   if (t.closest('[data-rg-salvar]')) { salvarRegra(); return; }
+  if (t.closest('[data-us-add]')) { salvarUsuarios({ logins: $('#usNovo').value }); return; }
+  const usr = t.closest('[data-us-rem]');
+  if (usr) { if (confirm(`Tirar ${usr.dataset.usRem} da lista? Os comprovantes lançados por esse login deixam de liberar o saldo.`)) salvarUsuarios({ remover: usr.dataset.usRem }); return; }
   const mais = t.closest('[data-mais]'); if (mais) { if (mais.dataset.mais === 'fila') { S.fila.limite += 200; renderFila(); } else { S.est.limite += 200; renderEstornos(); } return; }
   const op = t.closest('.form-dec .ops button'); if (op) { op.parentNode.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === op)); return; }
   const sv = t.closest('[data-salvar]'); if (sv) { salvarDecisao(sv.closest('.form-dec')); return; }
@@ -1207,7 +1254,10 @@ document.addEventListener('click', ev => {
 });
 $('#q').addEventListener('input', e => { clearTimeout(_bt); _bt = setTimeout(() => buscar(e.target.value), 250); });
 document.addEventListener('input', e => { if (e.target.id === 'cpQ') { S.comp.q = e.target.value; S.comp.lim = 40; renderClientes(); } });
-document.addEventListener('keydown', e => { if (e.target.id === 'rgObs' && e.key === 'Enter') { e.preventDefault(); salvarRegra(); } });
+document.addEventListener('keydown', e => {
+  if (e.target.id === 'rgObs' && e.key === 'Enter') { e.preventDefault(); salvarRegra(); }
+  if (e.target.id === 'usNovo' && e.key === 'Enter') { e.preventDefault(); salvarUsuarios({ logins: e.target.value }); }
+});
 $('#q').addEventListener('keydown', e => {
   const itens = [...document.querySelectorAll('#buscaRes button')];
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (!itens.length) return; _bIdx = (_bIdx + (e.key === 'ArrowDown' ? 1 : -1) + itens.length) % itens.length; itens.forEach((b, i) => b.classList.toggle('foco', i === _bIdx)); itens[_bIdx].scrollIntoView({ block: 'nearest' }); }

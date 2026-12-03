@@ -18,10 +18,12 @@ vez que aparece num CTRB, e o financeiro muda se precisar (com histórico de que
 Puro onde dá: `painel`/`situacao` recebem o que foi lido e devolvem o que a tela mostra.
 """
 import base64
+import json
 import hashlib
 import hmac
 import os
 import re
+import unicodedata
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 
@@ -35,19 +37,39 @@ PADRAO = 'nf_cte'
 SEMENTE = {'18485037': ('nenhum', 'Não precisa de comprovante (definido na implantação).')}
 SEM_ENTREGA = {'COMPLEMENTAR FRETE'}          # complemento de frete não tem entrega própria
 
+# Viagem quebrada no hub (decisão do usuário, 03/12/2026): o CTRB de AGREGADO que termina em Uberlândia, com o CT-e
+# entregando em OUTRA cidade, é a 1ª perna — não entrega nada, então não precisa de comprovante e o saldo pode sair.
+# Não espera o CTRB da perna seguinte: a carga às vezes fica no armazém e o motorista não pode ser prejudicado.
+# Quem entrega (o destino do CTRB é a cidade de entrega do CT-e, inclusive Uberlândia) continua exigindo. Só
+# Uberlândia "por enquanto"; só agregado (terceiro/carreteiro segue a regra do cliente). As outras travas (casos
+# abertos no Pagamentos CTRB) continuam valendo — "precisa realizar a tratativa independente da situação".
+HUBS_1A_PERNA = ('UBERLANDIA/MG',)
+TIPOS_1A_PERNA = ('AGREGADO',)
+# Regra dos 7 dias (decisão do usuário, 03/12/2026, vale para TODO saldo): o saldo só pode sair na 1ª quinta que
+# esteja a pelo menos 7 dias da emissão do CTRB. Emitido qui 03/12 → qui 10/12; emitido sex 04/12 → qui 17/12.
+DIAS_MIN_SALDO = 7
+QUINTA = 3                                     # date.weekday() da quinta
+
 # situação de cada CT-e: (nível do sinal, texto)
 STATUS = {
     'sem_comprovante': ('vermelho', 'Entregue no SSW, sem comprovante'),
     'nao_entregue': ('vermelho', 'Não entregue no SSW'),
     'erro_leitura': ('cinza', 'O robô não conseguiu ler no SSW'),
     'divergente': ('amarelo', 'O comprovante não bate com o CT-e'),
+    'canhoto_pendente': ('amarelo', 'Canhoto da NF pendente'),
     'ilegivel': ('amarelo', 'Imagem ilegível — conferir à mão'),
     'sem_leitura': ('cinza', 'Ainda não lido no SSW'),
     'aguardando_ia': ('cinza', 'Comprovante no SSW — falta conferir a imagem'),
+    'baixa_app': ('vermelho', 'Baixado pelo app do motorista — falta o físico'),
+    'autor_fora': ('amarelo', 'Comprovante lançado por usuário fora da lista'),
+    'sem_autor': ('amarelo', 'Não achei nas ocorrências quem lançou o comprovante'),
+    'sem_ocorrencias': ('cinza', 'Falta ler as ocorrências (quem lançou o comprovante)'),
     'ok': ('verde', 'Comprovante conferido'),
     'nao_exige': ('verde', 'Cliente não exige'),
     'sem_entrega': ('verde', 'Complemento de frete — sem entrega'),
+    'primeira_perna': ('verde', '1ª perna até Uberlândia — não exige comprovante'),
 }
+NAO_COBRA = ('nao_exige', 'sem_entrega', 'primeira_perna')     # CT-e que não pedem comprovante a este CTRB
 # situação do CTRB (a pior dos CT-e que exigem comprovante)
 GERAL = {
     'falta': ('vermelho', 'Falta comprovante'),
@@ -63,6 +85,39 @@ ORDEM_GERAL = ['falta', 'divergente', 'aguardando', 'sem_cte', 'fora_bi', 'compl
 
 def _doc(s):
     return re.sub(r'[^A-Z0-9]', '', str(s or '').upper())
+
+
+def _cte_robo(e, ce):
+    """O CT-e como o robô abre na 101 (AAA000000-0). CT-e que ainda não está no BI vem só pela chave sem o traço
+    (AAA0000000) e o robô recusava ("fora do formato") — põe o traço antes do dígito."""
+    if e.get('cte'):
+        return e['cte']
+    d = _doc(ce)
+    return f'{d[:9]}-{d[9]}' if re.fullmatch(r'[A-Z]{3}\d{7}', d) else ce
+
+
+def _cidade(s):
+    """'Uberlândia / mg' → 'UBERLANDIA/MG' (o 073 e o 455 escrevem 'CIDADE/UF' em maiúsculas, mas sem garantia)."""
+    t = unicodedata.normalize('NFD', str(s or '')).encode('ascii', 'ignore').decode().upper()
+    return re.sub(r'\s*/\s*', '/', re.sub(r'\s+', ' ', t)).strip()
+
+
+def primeira_perna(c, e):
+    """O CTRB `c` é a 1ª perna do CT-e `e` numa viagem quebrada no hub: agregado, termina em Uberlândia, e o CT-e
+    entrega noutra cidade. Sem a cidade de entrega do CT-e não dá para dizer → False (segue a regra do cliente)."""
+    if (c.get('tipo') or '').upper() not in TIPOS_1A_PERNA:
+        return False
+    d_ctrb, d_cte = _cidade(c.get('d')), _cidade(e.get('d'))
+    return d_ctrb in HUBS_1A_PERNA and bool(d_cte) and d_cte not in HUBS_1A_PERNA
+
+
+def pode_sair(emissao):
+    """A 1ª quinta a pelo menos DIAS_MIN_SALDO dias da emissão do CTRB (ISO). None sem a emissão."""
+    try:
+        d = date.fromisoformat(str(emissao)[:10]) + timedelta(days=DIAS_MIN_SALDO)
+    except ValueError:
+        return None
+    return (d + timedelta(days=(QUINTA - d.weekday()) % 7)).isoformat()
 
 
 def chave_cliente(cnpj, nome, grupos=None):
@@ -142,7 +197,138 @@ CREATE TABLE IF NOT EXISTS comprov_imagem (
     modelo      TEXT,
     lida_em     TIMESTAMPTZ
 );
+-- 25/11/2026: quem lançou a baixa/o comprovante. O motorista que baixa pelo app do SSW ("SSW Mobile") não libera
+-- o saldo — falta o físico; só a equipe da lista abaixo pode lançar comprovante. As linhas da tela Ocorrências
+-- da 101 (login, ocorrência, texto) ficam aqui; NULL = ainda não lidas.
+ALTER TABLE comprov_cte ADD COLUMN IF NOT EXISTS ocorrencias JSONB;
+ALTER TABLE comprov_cte ADD COLUMN IF NOT EXISTS mobile BOOLEAN;          -- o link "Mobile" das Ocorrências está ativo
+-- os logins do SSW que podem lançar comprovante (a lista é da empresa: fica no banco, não no código)
+CREATE TABLE IF NOT EXISTS comprov_usuarios (
+    login         TEXT PRIMARY KEY,             -- login do SSW, minúsculo
+    nome          TEXT,
+    ativo         BOOLEAN NOT NULL DEFAULT TRUE,
+    incluido_em   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    incluido_por  TEXT,
+    removido_em   TIMESTAMPTZ,
+    removido_por  TEXT
+);
 """
+
+
+# ── quem lançou o comprovante (25/11/2026) ───────────────────────────────────────────────────────────
+MAX_OCORR = 80
+
+
+def _quando(s):
+    """'19/11/26 08:36' → (2026, 11, 19, 8, 36), para ordenar; None se não der."""
+    m = re.match(r'(\d{2})/(\d{2})/(\d{2,4})\s+(\d{2}):(\d{2})', str(s or '').strip())
+    if not m:
+        return None
+    a = int(m.group(3))
+    return (a + 2000 if a < 100 else a, int(m.group(2)), int(m.group(1)), int(m.group(4)), int(m.group(5)))
+
+
+def tipo_ocorrencia(o):
+    """O que uma linha da tela Ocorrências diz da entrega: 'app' (baixa/comprovante pelo SSW Mobile do motorista),
+    'fisico' ("DOCUMENTOS RECEBIDOS", "COMPROVANTE RECEBIDO", canhotos), 'baixa' (01 - MERCADORIA ENTREGUE,
+    opção 038), 'comprovante' (SSWScan, opção 398, anexado) — ou None (saída de unidade, fatura…)."""
+    t = str(o.get('texto') or '').upper()
+    oc = str(o.get('ocorrencia') or '').strip()
+    if 'SSWMOBILE' in t or 'SSW MOBILE' in t:
+        return 'app'
+    if 'REMOVIDO' in t:
+        return None                      # "COMPROVANTE DE ENTREGA REMOVIDO": o link da 101 diz se ainda há
+    if re.search(r'\bDOCUMENTOS?\s+REC', t) or 'COMPROVANTE RECEBIDO' in t or 'CANHOTO' in t:
+        return 'fisico'
+    if oc.startswith('01'):
+        return 'baixa'
+    if oc.startswith('19') or 'SSWSCAN' in t or 'OPC 398' in t or 'COMPROVANTE' in t:
+        return 'comprovante'
+    if 'OPC 038' in t or 'ENTREGA REALIZADA' in t or 'MERCADORIA ENTREGUE' in t:
+        return 'baixa'
+    return None
+
+
+def autoria(ocorrencias, usuarios):
+    """Quem lançou a entrega do CT-e, contra a lista da empresa (`usuarios`: logins).
+    → {'estado': 'ok' | 'app' | 'fora' | 'sem_autor' | None, 'linhas': [...], 'fora': [...], 'por': [...]}
+
+    - 'fora': alguém fora da lista lançou baixa ou comprovante (não vale nem com outra pessoa da lista junto);
+    - 'app': o motorista baixou pelo app e ninguém da lista registrou nada DEPOIS (o físico não chegou);
+    - 'sem_autor': nenhuma linha de baixa/comprovante (a tela mudou? o texto é outro?) — conferir à mão;
+    - None: as ocorrências ainda não foram lidas."""
+    if ocorrencias is None:
+        return {'estado': None, 'linhas': [], 'fora': [], 'por': []}
+    us = {str(u).strip().lower() for u in usuarios or () if str(u).strip()}
+    linhas = []
+    for o in ocorrencias:
+        tp = tipo_ocorrencia(o)
+        if not tp:
+            continue
+        login = str(o.get('usuario') or '').strip().lower()
+        linhas.append({'tipo': tp, 'usuario': login, 'em': o.get('em'), 'ocorrencia': o.get('ocorrencia'),
+                       'texto': (o.get('texto') or '')[:160], 'na_lista': tp != 'app' and login in us})
+    fora = sorted({l['usuario'] or '(sem login)' for l in linhas if l['tipo'] != 'app' and not l['na_lista']})
+    boas = [l for l in linhas if l['na_lista']]
+    app = [l for l in linhas if l['tipo'] == 'app']
+    if fora:
+        estado = 'fora'
+    elif app:
+        ult_app = max(_quando(l['em']) or (0,) for l in app)
+        estado = 'ok' if any((_quando(l['em']) or (0,)) >= ult_app for l in boas) else 'app'
+    elif not boas:
+        estado = 'sem_autor'
+    else:
+        estado = 'ok'
+    return {'estado': estado, 'linhas': linhas, 'fora': fora, 'por': sorted({l['usuario'] for l in boas})}
+
+
+def _ocorrencias_validas(lista):
+    """As linhas que o robô mandou, limpas e cortadas (vêm de fora: só texto curto). None = não lidas."""
+    if lista is None:
+        return None
+    if not isinstance(lista, list):
+        raise ValueError('Ocorrências em formato inválido.')
+    out = []
+    for o in lista[:MAX_OCORR]:
+        if not isinstance(o, dict):
+            raise ValueError('Ocorrência em formato inválido.')
+        out.append({'em': str(o.get('em') or '')[:20], 'local': str(o.get('local') or '')[:20],
+                    'usuario': str(o.get('usuario') or '').strip().lower()[:30],
+                    'ocorrencia': str(o.get('ocorrencia') or '')[:80], 'texto': str(o.get('texto') or '')[:300],
+                    'imagem': bool(o.get('imagem'))})
+    return out
+
+
+def usuarios(cur, todos=False):
+    """Os logins que podem lançar comprovante. `todos`: com os removidos, para a tela."""
+    cur.execute("""SELECT login, nome, ativo, incluido_em, incluido_por, removido_em, removido_por
+                     FROM comprov_usuarios""" + ("" if todos else " WHERE ativo") + " ORDER BY ativo DESC, login")
+    return [{'login': r[0], 'nome': r[1], 'ativo': r[2], 'incluido_em': r[3].isoformat() if r[3] else None,
+             'incluido_por': r[4], 'removido_em': r[5].isoformat() if r[5] else None, 'removido_por': r[6]}
+            for r in cur.fetchall()]
+
+
+def incluir_usuarios(cur, texto, usuario):
+    """Inclui um ou vários logins do SSW (separados por vírgula, espaço ou linha). Devolve os logins."""
+    logins = list(dict.fromkeys(x.lower() for x in re.split(r'[\s,;]+', str(texto or '')) if x))
+    if not logins:
+        raise ValueError('Digite o login do SSW, como aparece na tela de Ocorrências.')
+    ruins = [x for x in logins if not re.fullmatch(r'[a-z0-9._-]{2,30}', x)]
+    if ruins:
+        raise ValueError(f"Login inválido: {', '.join(ruins)} (só letras, números, ponto e hífen).")
+    for lg in logins:
+        cur.execute("""INSERT INTO comprov_usuarios (login, incluido_por) VALUES (%s, %s)
+                       ON CONFLICT (login) DO UPDATE SET ativo = TRUE, incluido_em = NOW(),
+                           incluido_por = EXCLUDED.incluido_por, removido_em = NULL, removido_por = NULL
+                       WHERE NOT comprov_usuarios.ativo""", (lg, usuario))
+    return logins
+
+
+def remover_usuario(cur, login, usuario):
+    cur.execute("""UPDATE comprov_usuarios SET ativo = FALSE, removido_em = NOW(), removido_por = %s
+                    WHERE login = %s AND ativo""", (usuario, str(login or '').strip().lower()))
+    return cur.rowcount > 0
 
 
 # ── o robô (etapa 2) ─────────────────────────────────────────────────────────────────────────────────
@@ -179,7 +365,8 @@ def _data_br(s):
 def pendentes(pacote, regs, leit, grupos=None, quinta=None, agora=None):
     """O que o robô tem de ler: os CTRBs com saldo programado e os CT-e deles que exigem comprovante e ainda não
     têm imagem. Primeiro os da quinta (e os parados), depois os das próximas. CT-e sem comprovante é relido a cada
-    RELER_HORAS; com imagem guardada, nunca mais."""
+    RELER_HORAS; com imagem guardada, só se falta ler quem lançou (na hora) ou se a baixa foi pelo app / sem autor
+    (a cada RELER_HORAS: o físico pode chegar)."""
     agora = agora or datetime.now(timezone.utc)
     lista, vistos = [], set()
     for f in sorted((f for f in pacote['fila'] if f['tipo_pag'] == 'saldo'),
@@ -195,13 +382,22 @@ def pendentes(pacote, regs, leit, grupos=None, quinta=None, agora=None):
             e = pacote['ctes'].get(ce) or {}
             if status_cte(e, _exige_de(chave_cliente(e.get('cnpj'), e.get('pag'), grupos), regs), None) != 'sem_leitura':
                 continue                        # não exige ou não tem entrega
+            if primeira_perna(c, e):
+                continue                        # 1ª perna até o hub: este saldo não depende do comprovante
+                                                # (o CTRB que entrega pede o mesmo CT-e, se tiver saldo)
             lt = leit.get(_doc(e.get('cte') or ce))
             if lt and lt.get('tem_comprovante') and lt.get('n_imagens'):
-                continue
+                aut = (lt.get('autoria') or {}).get('estado')
+                if aut is None:
+                    ler.append(_cte_robo(e, ce))      # lido antes de 25/11: falta ler quem lançou — já
+                    continue
+                if aut in ('ok', 'fora'):
+                    continue                            # fechado, ou é com o financeiro: reler não muda
+                # 'app' / 'sem_autor': o físico pode chegar — relê a cada RELER_HORAS
             if lt and lt.get('lido_em') and not lt.get('erro'):   # o que o robô não conseguiu ler volta na hora
                 if agora - datetime.fromisoformat(lt['lido_em']) < timedelta(hours=RELER_HORAS):
                     continue
-            ler.append(e.get('cte') or ce)
+            ler.append(_cte_robo(e, ce))
         if ler:
             lista.append({'ctrb': k, 'ctrcs': ler, 'n_ctes': len(c.get('ctes') or []), 'lote': f.get('lote')})
     return lista
@@ -243,23 +439,26 @@ def gravar_leitura(cur, d, pasta=None):
     erro = (d.get('erro') or '').strip()[:300] or None
     if tem and not shas and not erro:
         erro = 'o link do comprovante está ativo, mas a imagem não veio'
-    baixa = d.get('baixa_tipo') if d.get('baixa_tipo') in ('scan', 'manual') else None
+    baixa = d.get('baixa_tipo') if d.get('baixa_tipo') in ('scan', 'manual', 'app') else None
+    ocorr = _ocorrencias_validas(d.get('ocorrencias'))
+    mobile = d.get('mobile') if isinstance(d.get('mobile'), bool) else None
     cur.execute("""
         INSERT INTO comprov_cte (ctrc, ctrb, tem_comprovante, entrega_em, baixa_texto, imagens, lido_em,
-                                 situacao_atual, situacao_em, baixa_tipo, recebido_por, erro)
-        VALUES (%s, %s, %s, %s, %s, %s, NOW(), %s, %s, %s, %s, %s)
+                                 situacao_atual, situacao_em, baixa_tipo, recebido_por, erro, ocorrencias, mobile)
+        VALUES (%s, %s, %s, %s, %s, %s, NOW(), %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (ctrc) DO UPDATE SET
             ctrb = EXCLUDED.ctrb, tem_comprovante = EXCLUDED.tem_comprovante, entrega_em = EXCLUDED.entrega_em,
             baixa_texto = EXCLUDED.baixa_texto, lido_em = NOW(), situacao_atual = EXCLUDED.situacao_atual,
             situacao_em = EXCLUDED.situacao_em, baixa_tipo = EXCLUDED.baixa_tipo, recebido_por = EXCLUDED.recebido_por,
-            erro = EXCLUDED.erro,
+            erro = EXCLUDED.erro, ocorrencias = EXCLUDED.ocorrencias, mobile = EXCLUDED.mobile,
             veredito = CASE WHEN comprov_cte.imagens = EXCLUDED.imagens THEN comprov_cte.veredito END,
             motivo = CASE WHEN comprov_cte.imagens = EXCLUDED.imagens THEN comprov_cte.motivo END,
             conferido_em = CASE WHEN comprov_cte.imagens = EXCLUDED.imagens THEN comprov_cte.conferido_em END,
             imagens = EXCLUDED.imagens""",
                 (ctrc, ctrb, tem, _data_br(d.get('entrega_em')), (d.get('baixa_texto') or '')[:400] or None, shas,
                  (d.get('situacao_atual') or '').strip()[:60] or None, _data_br(d.get('situacao_em')), baixa,
-                 (d.get('recebido_por') or '').strip()[:80] or None, erro))
+                 (d.get('recebido_por') or '').strip()[:80] or None, erro,
+                 json.dumps(ocorr, ensure_ascii=False) if ocorr is not None else None, mobile))
     return {'ctrc': ctrc, 'imagens': len(shas), 'tem_comprovante': tem}
 
 
@@ -341,15 +540,17 @@ def definir(cur, raiz, exige, obs, usuario, nome=None):
 
 
 def leituras(cur, ctrcs):
-    """O que o robô leu no SSW para esses CT-e (chave = CT-e sem pontuação)."""
+    """O que o robô leu no SSW para esses CT-e (chave = CT-e sem pontuação), com quem lançou (`autoria`) contra
+    a lista de usuários do banco."""
     ks = sorted({_doc(c) for c in ctrcs if c})
     if not ks:
         return {}
+    us = {u['login'] for u in usuarios(cur)}
     cur.execute("""SELECT ctrc, ctrb, tem_comprovante, entrega_em, baixa_texto, cardinality(imagens), lido_em,
                           veredito, motivo, conferido_em, situacao_atual, situacao_em, baixa_tipo, recebido_por,
-                          erro, imagens
+                          erro, imagens, ocorrencias, mobile
                      FROM comprov_cte WHERE ctrc = ANY(%s)""", (ks,))
-    return {r[0]: {'ctrb': r[1], 'tem_comprovante': r[2], 'entrega_em': r[3].isoformat() if r[3] else None,
+    return {r[0]: {'autoria': autoria(r[16], us), 'mobile': r[17],'ctrb': r[1], 'tem_comprovante': r[2], 'entrega_em': r[3].isoformat() if r[3] else None,
                    'baixa_texto': r[4], 'n_imagens': r[5], 'lido_em': r[6].isoformat() if r[6] else None,
                    'veredito': r[7], 'motivo': r[8], 'conferido_em': r[9].isoformat() if r[9] else None,
                    'situacao_atual': r[10], 'situacao_em': r[11].isoformat() if r[11] else None,
@@ -384,8 +585,12 @@ def status_cte(info, exige, leitura):
         return 'sem_comprovante' if entregue(leitura) else 'nao_entregue'
     if leitura.get('erro') and not leitura.get('n_imagens'):
         return 'erro_leitura'
+    # quem lançou (25/11/2026), antes da imagem: baixa pelo app sem o físico ou usuário fora da lista não libera
+    a = (leitura.get('autoria') or {}).get('estado')
+    if a != 'ok':
+        return {'app': 'baixa_app', 'fora': 'autor_fora', 'sem_autor': 'sem_autor'}.get(a, 'sem_ocorrencias')
     v = leitura.get('veredito')
-    if v in ('ok', 'divergente', 'ilegivel'):
+    if v in ('ok', 'divergente', 'ilegivel', 'canhoto_pendente'):
         return v
     return 'aguardando_ia'
 
@@ -404,27 +609,41 @@ def situacao(ctrb, pacote, regs, leit, grupos=None):
         ex = _exige_de(ch, regs)
         lt = leit.get(_doc(e.get('cte') or ce))
         st = status_cte(e, ex, lt)
+        if st not in ('sem_entrega', 'nao_exige') and primeira_perna(c, e):
+            st = 'primeira_perna'
         itens.append({'ctrc': e.get('cte') or ce, 'serie': e.get('serie'), 'num': e.get('num'), 'nf': e.get('nf'),
                       'tipo': e.get('tipo'), 'cliente': e.get('pag'), 'raiz': ch, 'exige': ex, 'exige_texto': EXIGE[ex],
                       'status': st, 'nivel': STATUS[st][0], 'status_texto': STATUS[st][1], 'leitura': lt,
-                      'n_ctrbs': e.get('n_ctrbs') or 1})
-    exig = [i for i in itens if i['status'] not in ('nao_exige', 'sem_entrega')]
+                      'n_ctrbs': e.get('n_ctrbs') or 1, 'entrega': e.get('d')})
+    exig = [i for i in itens if i['status'] not in NAO_COBRA]
     cnt = Counter(i['status'] for i in exig)
-    falta = cnt['sem_comprovante'] + cnt['nao_entregue']
+    falta = cnt['sem_comprovante'] + cnt['nao_entregue'] + cnt['canhoto_pendente'] + cnt['baixa_app']
     ok = cnt['ok']
     if not itens:
         g, txt = 'sem_cte', 'Sem CT-e no manifesto (diária ou sem manifesto) — não há comprovante a cobrar'
+    elif not exig and any(i['status'] == 'primeira_perna' for i in itens):
+        ents = sorted({i['entrega'] for i in itens if i['status'] == 'primeira_perna' and i['entrega']})
+        g, txt = 'nao_exige', ('1ª perna até Uberlândia (agregado): a entrega '
+                               + (f"em {', '.join(ents[:3])}{'…' if len(ents) > 3 else ''} " if ents else '')
+                               + 'é de outro CTRB — não exige comprovante')
     elif not exig:
         g, txt = 'nao_exige', ('O cliente não exige comprovante' if len({i['raiz'] for i in itens}) == 1
                                else 'Nenhum cliente deste CTRB exige comprovante')
     elif falta:
-        ne = cnt['nao_entregue']
+        ne, cpd, ap = cnt['nao_entregue'], cnt['canhoto_pendente'], cnt['baixa_app']
+        extras = ([f"{ne} nem {'entregues' if ne > 1 else 'entregue'} no SSW"] if ne else []) + \
+                 ([f"{cpd} com o canhoto da NF pendente"] if cpd else []) + \
+                 ([f"{ap} {'baixados' if ap > 1 else 'baixado'} pelo app do motorista, sem o físico"] if ap else [])
         g, txt = 'falta', (f'Falta comprovante em {falta} de {len(exig)} CT-e'
-                           + (f" ({ne} nem {'entregues' if ne > 1 else 'entregue'} no SSW)" if ne else ''))
+                           + (f" ({'; '.join(extras)})" if extras else ''))
+    elif cnt['autor_fora'] or cnt['sem_autor']:
+        na = cnt['autor_fora'] + cnt['sem_autor']
+        g, txt = 'divergente', (f"{na} de {len(exig)} comprovantes sem lançamento da equipe autorizada "
+                                "(usuário fora da lista ou não achado nas ocorrências) — conferir")
     elif cnt['divergente'] or cnt['ilegivel']:
         nd = cnt['divergente'] + cnt['ilegivel']
         g, txt = 'divergente', f"{nd} de {len(exig)} comprovantes não {'batem' if nd > 1 else 'bate'} com o CT-e — conferir"
-    elif cnt['sem_leitura'] or cnt['aguardando_ia'] or cnt['erro_leitura']:
+    elif cnt['sem_leitura'] or cnt['aguardando_ia'] or cnt['erro_leitura'] or cnt['sem_ocorrencias']:
         g = 'aguardando'
         if cnt['sem_leitura'] == len(exig):
             txt = f"{len(exig)} CT-e {'exigem' if len(exig) > 1 else 'exige'} comprovante — o SSW ainda não foi lido"
@@ -436,11 +655,15 @@ def situacao(ctrb, pacote, regs, leit, grupos=None):
                 partes.append(f"{cnt['sem_leitura']} ainda não lido{'s' if cnt['sem_leitura'] > 1 else ''}")
             if cnt['erro_leitura']:
                 partes.append(f"{cnt['erro_leitura']} o robô não conseguiu ler")
+            if cnt['sem_ocorrencias']:
+                partes.append(f"{cnt['sem_ocorrencias']} falta ler quem lançou")
             txt = ' · '.join(partes)
     else:
         g, txt = 'completo', f'{ok} de {len(exig)} CT-e com comprovante conferido'
     return {'geral': g, 'nivel': GERAL[g][0], 'texto': txt, 'ctes': itens, 'n': len(itens), 'exigidos': len(exig),
-            'ok': ok, 'faltam': falta, 'regras': sorted({i['exige'] for i in exig})}
+            'ok': ok, 'faltam': falta, 'regras': sorted({i['exige'] for i in exig}),
+            'primeira_perna': sum(1 for i in itens if i['status'] == 'primeira_perna'),
+            'emissao': c.get('emissao'), 'pode_sair': pode_sair(c.get('emissao')) if c.get('emissao') else None}
 
 
 def clientes(pacote, grupos=None):
@@ -491,7 +714,10 @@ def painel(pacote, regs, leit, hist, grupos=None, hoje=None, quinta=None, cl=Non
                        'lanc': f.get('lanc'), 'geral': s['geral'], 'nivel': s['nivel'], 'texto': s['texto'],
                        'n': s['n'], 'exigidos': s['exigidos'], 'ok': s['ok'], 'faltam': s['faltam'],
                        'regras': s.get('regras') or [], 'clientes': [n for n, _ in cli.most_common(3)],
-                       'n_clientes': len(cli)})
+                       'n_clientes': len(cli), 'primeira_perna': s.get('primeira_perna', 0),
+                       'emissao': s.get('emissao'), 'pode_sair': s.get('pode_sair'),
+                       # regra dos 7 dias: programado para uma quinta antes da permitida
+                       'cedo': bool(f.get('lote') and s.get('pode_sair') and f['lote'] < s['pode_sair'])})
     ordem = {g: i for i, g in enumerate(ORDEM_GERAL)}
     saldos.sort(key=lambda x: (x['lote'] or '0000', ordem[x['geral']], -x['valor']))
     cl = cl if cl is not None else clientes(pacote, grupos)
@@ -525,8 +751,14 @@ def painel(pacote, regs, leit, hist, grupos=None, hoje=None, quinta=None, cl=Non
               for g in GERAL}
     resumo['lote'] = {'n': len(lote), 'valor': round(sum(s['valor'] for s in lote), 2),
                       'ctes_exigidos': sum(s['exigidos'] for s in lote)}
+    resumo['cedo'] = {'n': sum(1 for s in lote if s['cedo']), 'valor': round(sum(s['valor'] for s in lote if s['cedo']), 2)}
+    resumo['primeira_perna'] = {'n': sum(1 for s in lote if s['primeira_perna'] and s['geral'] == 'nao_exige'),
+                                'valor': round(sum(s['valor'] for s in lote
+                                                   if s['primeira_perna'] and s['geral'] == 'nao_exige'), 2)}
     return {'saldos': saldos, 'clientes': lista, 'resumo': resumo, 'exige': EXIGE, 'padrao': PADRAO,
             'status': {k: {'nivel': v[0], 'texto': v[1]} for k, v in STATUS.items()},
             'geral': {k: {'nivel': v[0], 'texto': v[1]} for k, v in GERAL.items()},
             'leituras': len(leit), 'robo_ligado': bool(leit),
-            'ultima_leitura': max((l['lido_em'] for l in leit.values() if l.get('lido_em')), default=None)}
+            'ultima_leitura': max((l['lido_em'] for l in leit.values() if l.get('lido_em')), default=None),
+            'conferidos_ia': sum(1 for l in leit.values() if l.get('veredito')),
+            'com_imagem': sum(1 for l in leit.values() if l.get('n_imagens'))}
