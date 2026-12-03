@@ -73,6 +73,12 @@
   .tag-obs { font-size: 0.58rem; font-weight: 700; color: var(--text-dim); border: 1px solid var(--border); border-radius: 3px; padding: 0 3px; margin-left: 5px; vertical-align: 1px; }
   td.farol { cursor: pointer; font-size: 0.78rem; }
   td.farol .luz { display: inline-block; width: 11px; height: 11px; border-radius: 50%; vertical-align: -1px; margin-right: 6px; }
+  td.farol.nt { color: var(--text-dim); }
+  /* "Não tratar" (03/12/2026): o ⊘ aparece na linha a validar, ao passar o mouse */
+  td.farol .btn-nt { margin-left: 8px; padding: 0 5px; font-size: 0.8rem; line-height: 1.3; border: 1px solid var(--border); border-radius: 4px;
+    background: transparent; color: var(--text-dim); cursor: pointer; visibility: hidden; }
+  tr:hover td.farol .btn-nt { visibility: visible; }
+  td.farol .btn-nt:hover { color: var(--text); border-color: var(--text-dim); }
   .modal .caixa.largo { width: min(980px, 100%); max-height: 84vh; overflow: auto; }
   .custo { border: 1px solid var(--border); border-left: 3px solid var(--cor, var(--c-cinza)); border-radius: 9px; padding: 10px 12px; margin: 10px 0; }
   .custo .cab { display: flex; justify-content: space-between; align-items: center; font-size: 0.78rem; font-weight: 700; margin-bottom: 8px; }
@@ -294,8 +300,9 @@
   var CARDS_DC = [
     { id: 'dc:com', t: 'Custo extra', cor: 'laranja', d: 'descargas com custo extra lançado', f: function (l) { return custosDe(l).length > 0; } },
     { id: 'dc:valsem', t: 'Validado sem custo extra', cor: 'amarelo', d: 'farol verde e nenhum custo extra lançado para esta descarga',
-      f: function (l) { return !!l.campos.validado && !custosDe(l).length; } },
-    { id: 'dc:sem', t: 'Sem custo extra', cor: 'cinza', d: 'nenhum custo extra lançado para esta descarga', f: function (l) { return !custosDe(l).length; } }
+      f: function (l) { return l.campos.validado === 'VALIDADO' && !custosDe(l).length; } },
+    { id: 'dc:sem', t: 'Sem custo extra', cor: 'cinza', d: 'nenhum custo extra lançado para esta descarga (fora as marcadas "Não tratar")',
+      f: function (l) { return !custosDe(l).length && l.campos.validado !== 'NAO_TRATAR'; } }
   ];
   // comprovante de descarga anexado na aba Acompanhamento (03/12/2026): pelo CT-e da linha
   function anexosDe(l) { return (l && Array.isArray(l.anexos)) ? l.anexos : []; }
@@ -304,6 +311,8 @@
       d: 'descargas cujo CT-e tem comprovante anexado na aba Acompanhamento (no CT-e ou na viagem toda)',
       f: function (l) { return anexosDe(l).length > 0; } }
   ];
+  // farol da aba Descargas: vazio = A validar, VALIDADO, NAO_TRATAR ("não é dela, não vai tratar", 03/12/2026)
+  function rotFarol(v) { return v === 'VALIDADO' ? 'Validado' : v === 'NAO_TRATAR' ? 'Não tratar' : 'A validar'; }
   function cardDC(id) { return CARDS_DC.concat(CARDS_ANX).find(function (c) { return c.id === id; }); }
   function resumoCustos(v) {
     if (typeof v === 'string') { try { v = JSON.parse(v); } catch (e) { return v; } }
@@ -409,7 +418,7 @@
   // o texto da coluna (é o que o filtro estilo Excel e a ordenação usam)
   function valorDaColuna(l, f) {
     if (f.tipo === 'custos') return resumoCustos(custosDe(l));
-    if (f.tipo === 'farol') return l.campos[f.id] ? 'Validado' : 'A validar';
+    if (f.tipo === 'farol') return rotFarol(l.campos[f.id]);
     // Tipo frete vazio: o que a observação do CT-e diz (sugestão — entra no filtro e no Excel como valor)
     if (f.id === 'tipo' && !l.campos.tipo && l.tipo_sug) return l.tipo_sug.tipo;
     return l.campos[f.id] || '';
@@ -734,10 +743,13 @@
       if (c === 'Obs. do CT-e') return '<td class="obs" title="' + esc(l.obs) + '">' + esc(l.obs) + '</td>';
       var f = S.cfg.campos.find(function (x) { return x.rotulo === c; });
       if (f && f.tipo === 'farol') {
-        var ok = !!l.campos[f.id];
-        return '<td class="farol" data-farol="' + esc(l.chave) + '" title="' + esc((ok ? 'validado — clique para voltar a pendente' : 'clique quando validar')
+        var fv = l.campos[f.id], nt = fv === 'NAO_TRATAR';
+        return '<td class="farol' + (nt ? ' nt' : '') + '" data-farol="' + esc(l.chave) + '" title="' + esc((fv === 'VALIDADO' ? 'validado — clique para voltar a pendente'
+            : nt ? 'não é dela, não vai tratar — clique para voltar a pendente' : 'clique quando validar')
           + (l.atualizado ? ' · última mudança ' + l.atualizado + (l.por ? ' por ' + l.por : '') : '')) + '"><span class="luz" style="background:'
-          + corVar(ok ? 'verde' : 'vermelho') + '"></span>' + (ok ? 'Validado' : 'A validar') + '</td>';
+          + corVar(fv === 'VALIDADO' ? 'verde' : nt ? 'chumbo' : 'vermelho') + '"></span>' + rotFarol(fv)
+          + (fv ? '' : '<button class="btn-nt" data-naotratar="' + esc(l.chave) + '" title="não é meu, não vou tratar — sai do &quot;a validar&quot;">⊘</button>')
+          + '</td>';
       }
       if (f && f.tipo === 'custos') {
         // na aba Descargas: só com o CT-e da Nestlé (o custo mora nele); os outros custos do CT-e só aparecem
@@ -1067,7 +1079,8 @@
         + '<option value="__sem__">— sem etapa (apagar) —</option></select>';
       $('loteAplicar').disabled = true;
     } else if ((campoDef(campo) || {}).tipo === 'farol') {
-      box.innerHTML = '<select id="loteValor"><option value="VALIDADO">Validado (verde)</option><option value="PENDENTE">A validar (vermelho)</option></select>';
+      box.innerHTML = '<select id="loteValor"><option value="VALIDADO">Validado (verde)</option><option value="PENDENTE">A validar (vermelho)</option>'
+        + '<option value="NAO_TRATAR">Não tratar (não é meu)</option></select>';
       $('loteAplicar').disabled = false;
     } else {
       $('loteAplicar').disabled = false;
@@ -1155,7 +1168,7 @@
   function historicoHTML(j) {
     if (!j.historico || !j.historico.length) return '';
     return '<div class="bloco"><h3>Histórico</h3><ul class="hist">' + j.historico.map(function (x) {
-      var fmt = x.campo === 'etapa' ? rotEtapa : txtCampo;
+      var fmt = x.campo === 'etapa' ? rotEtapa : (campoDef(x.campo) || {}).tipo === 'farol' ? rotFarol : txtCampo;
       var o = x.campo === '*importacao*' ? 'Importada da planilha' :
         x.campo === '*fusao*' ? 'Juntada com a linha repetida da planilha' + (x.depois ? '. Na repetida estava: ' + x.depois : '') :
         x.campo === 'fatura' ? 'Fatura nova: ' + (x.antes || '—') + ' → ' + (x.depois || '—') :
@@ -1186,7 +1199,7 @@
     if (l.ctrc) h += comprovanteHTML(l);
     var marcados = S.cfg.campos.filter(function (f) { return l.campos[f.id]; });
     h += '<div class="bloco"><h3>Marcação (edite na tabela)</h3>'
-      + (marcados.length ? kv(marcados.map(function (f) { return [f.rotulo, f.tipo === 'farol' ? 'Validado' : txtCampo(l.campos[f.id])]; }))
+      + (marcados.length ? kv(marcados.map(function (f) { return [f.rotulo, f.tipo === 'farol' ? rotFarol(l.campos[f.id]) : txtCampo(l.campos[f.id])]; }))
                          : '<div class="nota">Nada marcado ainda: o farol e o CT-e à mão se mudam na tabela.</div>')
       + (l.atualizado ? '<div class="nota" style="margin-top:6px">Última mudança ' + esc(l.atualizado) + (l.por ? ' por ' + esc(l.por) : '') + '</div>' : '') + '</div>';
     return h + historicoHTML(j);
@@ -1308,10 +1321,13 @@
     if (a) { ev.preventDefault(); abrirGaveta(a.getAttribute('data-abre')); return; }
     var cu = ev.target.closest('td[data-custos]');
     if (cu) { if (ED) salvarEditor(); abrirCustos(cu.getAttribute('data-custos')); return; }
+    var nt = ev.target.closest('[data-naotratar]');
+    if (nt) { if (ED) salvarEditor(); marcar([nt.getAttribute('data-naotratar')], 'validado', 'NAO_TRATAR'); return; }
     var fa = ev.target.closest('td[data-farol]');
     if (fa) {
       if (ED) salvarEditor();
       var kf = fa.getAttribute('data-farol'), lf = S.porChave[kf];
+      // verde ou "Não tratar" → volta a pendente; vermelho → verde
       marcar([kf], 'validado', lf && lf.campos.validado ? 'PENDENTE' : 'VALIDADO');
       return;
     }
@@ -1330,7 +1346,7 @@
     }
     var rot = campo === 'etapa' ? 'Etapa' : campoDef(campo).rotulo;
     var nomeValor = campo === 'etapa' ? (rotEtapa(valor) || '(sem etapa)')
-      : (campoDef(campo) || {}).tipo === 'farol' ? (valor === 'VALIDADO' ? 'Validado' : 'A validar') : (valor || '(vazio)');
+      : (campoDef(campo) || {}).tipo === 'farol' ? rotFarol(valor) : (valor || '(vazio)');
     if (!confirm('Mudar "' + rot + '" para "' + nomeValor + '" em ' + n + ' linha(s)?')) return;
     $('loteAplicar').disabled = true;
     marcar(Array.from(S.sel), campo, valor).then(function (ok) {

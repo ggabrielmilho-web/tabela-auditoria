@@ -126,7 +126,9 @@ def cte_nestle(historico, emissao, idx):
 
 
 def situacao_linha(campos, tem_cte):
-    """Farol verde (validado por ela) vence; senão "sem CT-e" ou "a validar". Função pura."""
+    """"Não tratar" e farol verde (marcados por ela) vencem; senão "sem CT-e" ou "a validar". Função pura."""
+    if campos.get('validado') == 'NAO_TRATAR':
+        return 'nao_tratar'
     if campos.get('validado'):
         return 'validado'
     return 'pendente' if tem_cte else 'sem_cte'

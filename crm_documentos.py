@@ -271,6 +271,9 @@ DESCARGAS = {
          'desc': 'o histórico cita a Nestlé mas não traz NF nem B10 que leve ao CT-e — preencha o CT-e à mão'},
         {'id': 'validado', 'rotulo': 'Validado', 'cor': 'verde', 'aberto': False,
          'desc': 'farol verde: validado por ela'},
+        # 03/12/2026: o lançamento não é dela e ela não vai tratar — sai da fila sem virar validado
+        {'id': 'nao_tratar', 'rotulo': 'Não tratar', 'cor': 'chumbo', 'aberto': False,
+         'desc': 'ela marcou que este lançamento não é dela e não vai tratar — fora do "a validar"'},
     ],
     'prazo_dias': None, 'fora_do_aberto': [],
 }
@@ -581,7 +584,10 @@ def normalizar_entrada(carteira, campo, valor, hoje=None):
             return 'VALIDADO'
         if u in ('PENDENTE', 'VERMELHO', 'NAO'):
             return None
-        raise ValueError(f'"{v}": use VALIDADO (verde) ou PENDENTE (vermelho).')
+        # não é dela, não vai tratar (03/12/2026): sai da fila do "a validar" sem virar validado
+        if u in ('NAOTRATAR', 'NAOEDELA', 'DESCARTADO', 'IGNORAR'):
+            return 'NAO_TRATAR'
+        raise ValueError(f'"{v}": use VALIDADO (verde), PENDENTE (vermelho) ou NAO_TRATAR.')
     return v
 
 
