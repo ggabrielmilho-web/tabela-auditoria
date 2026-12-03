@@ -2770,6 +2770,19 @@ def _comprov_ia_laco():
         time.sleep(1800)
 
 
+def _comprov_conferir_lidos():
+    """Com a IA desligada: dá o veredito das imagens que ela já leu (só código, sem custo) — 03/12/2026."""
+    import comprovantes as cp
+    import comprovantes_ia as ia
+    time.sleep(120)
+    try:
+        _, pacote = _pag_ctrb_pacote()
+        if pacote:
+            print(f"✅ Comprovantes: veredito do que a IA já leu: {ia.conferir_lidos(get_db, pacote, _comprov_db(cp.regras), GRUPOS_ECONOMICOS)}")
+    except Exception as e:
+        print(f'⚠️  Comprovantes (veredito do que já foi lido): {e}')
+
+
 @app.route('/api/pagamentos-ctrb/comprovantes/conferir', methods=['POST'])
 @page_required('pagamentos_ctrb')
 def api_pagamentos_ctrb_comprovantes_conferir():
@@ -13181,6 +13194,7 @@ if __name__ == '__main__':
         threading.Thread(target=_comprov_ia_laco, daemon=True, name='ComprovantesIALaco').start()
         print("✅ Comprovantes: a IA confere as imagens novas a cada 30 min")
     else:
+        threading.Thread(target=_comprov_conferir_lidos, daemon=True, name='ComprovantesVeredito').start()
         print("ℹ️  Comprovantes: conferência das imagens pela IA desligada (COMPROV_IA_AUTO / ANTHROPIC_API_KEY)")
 
     # Relatório semanal do evento 5100 (carga e descarga c/ terceiros) por e-mail,

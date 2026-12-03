@@ -158,10 +158,34 @@ def conferir(leituras, cte, exige):
 
 
 # ── banco ────────────────────────────────────────────────────────────────────────────────────────────
-def imagens_a_ler(cur, limite):
-    cur.execute("""SELECT sha256, arquivo FROM comprov_imagem WHERE leitura IS NULL
-                    ORDER BY recebida_em LIMIT %s""", (limite,))
+def imagens_a_ler(cur, limite, ctrcs):
+    """As imagens ainda não lidas dos CT-e em `ctrcs` (os dos saldos programados). Foto de saldo que já foi pago
+    não é lida: não serve para nada (03/12/2026 — a 1ª rodada leu o acumulado desde 17/11)."""
+    if not ctrcs:
+        return []
+    cur.execute("""SELECT i.sha256, i.arquivo FROM comprov_imagem i
+                    WHERE i.leitura IS NULL
+                      AND i.sha256 IN (SELECT unnest(imagens) FROM comprov_cte WHERE ctrc = ANY(%s))
+                    ORDER BY i.recebida_em LIMIT %s""", (sorted(ctrcs), limite))
     return cur.fetchall()
+
+
+def ctes_da_fila(pacote, regs, grupos):
+    """Os CT-e (sem pontuação) que pedem comprovante a algum saldo programado — o que vale a pena a IA ler."""
+    import comprovantes as cp
+    out = set()
+    for f in pacote['fila']:
+        if f['tipo_pag'] != 'saldo':
+            continue
+        c = pacote['ctrbs'].get(f['ctrb']) or {}
+        for ce in c.get('ctes') or []:
+            e = pacote['ctes'].get(ce) or {}
+            if (e.get('tipo') or '').upper() in cp.SEM_ENTREGA or cp.primeira_perna(c, e):
+                continue
+            if cp._exige_de(cp.chave_cliente(e.get('cnpj'), e.get('pag'), grupos), regs) == 'nenhum':
+                continue
+            out.add(cp._doc(e.get('cte') or ce))
+    return out
 
 
 def gravar_leitura_ia(cur, sha, leitura):
@@ -184,18 +208,43 @@ def gravar_veredito(cur, ctrc, veredito, motivo):
                 (veredito, (motivo or '')[:300], ctrc))
 
 
-def rodar(get_db, pacote, regs, grupos, limite=40, client=None, log=print):
-    """Lê até `limite` imagens novas e dá o veredito dos CT-e que ficaram com todas as imagens lidas.
-    Precisa de ANTHROPIC_API_KEY (ou outra credencial do SDK). → resumo."""
+def conferir_lidos(get_db, pacote, regs, grupos):
+    """O veredito dos CT-e que já têm todas as imagens lidas e ainda estão sem veredito. Só código, sem chamar a
+    IA (sem custo): roda no fim de cada rodada e ao subir o servidor (03/12/2026: a 1ª rodada foi parada no meio e
+    as imagens lidas ficaram sem veredito). → {veredito: n}"""
     import comprovantes as cp
-    if client is None:
-        import anthropic
-        client = anthropic.Anthropic()
+    out = {}
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            for ctrc, leituras in ctes_a_conferir(cur):
+                e = pacote['ctes'].get(ctrc)
+                if not e:                                # sem o CT-e no BI não há NF nem DACTE para comparar
+                    continue
+                exige = cp._exige_de(cp.chave_cliente(e.get('cnpj'), e.get('pag'), grupos), regs)
+                if exige == 'nenhum':
+                    continue
+                v, mot = conferir(leituras, e, exige)
+                gravar_veredito(cur, ctrc, v, mot)
+                out[v] = out.get(v, 0) + 1
+        conn.commit()
+    finally:
+        conn.close()
+    return out
+
+
+def rodar(get_db, pacote, regs, grupos, limite=40, client=None, log=print):
+    """Lê até `limite` imagens novas dos saldos programados e dá o veredito dos CT-e que ficaram com todas as
+    imagens lidas. Precisa de ANTHROPIC_API_KEY (ou outra credencial do SDK) só se houver imagem a ler. → resumo."""
+    import comprovantes as cp
     conn = get_db()
     tot = {'imagens': 0, 'recusas': 0, 'erros': 0, 'entrada': 0, 'saida': 0, 'vereditos': {}}
     try:
         with conn.cursor() as cur:
-            pendentes = imagens_a_ler(cur, limite)
+            pendentes = imagens_a_ler(cur, limite, ctes_da_fila(pacote, regs, grupos))
+        if pendentes and client is None:
+            import anthropic
+            client = anthropic.Anthropic()
         for sha, arq in pendentes:
             try:
                 with open(os.path.join(cp.pasta_imagens(), arq), 'rb') as fh:
@@ -211,19 +260,8 @@ def rodar(get_db, pacote, regs, grupos, limite=40, client=None, log=print):
             with conn.cursor() as cur:
                 gravar_leitura_ia(cur, sha, leitura)
             conn.commit()
-        with conn.cursor() as cur:
-            for ctrc, leituras in ctes_a_conferir(cur):
-                e = pacote['ctes'].get(ctrc)
-                if not e:                                # sem o CT-e no BI não há NF nem DACTE para comparar
-                    continue
-                exige = cp._exige_de(cp.chave_cliente(e.get('cnpj'), e.get('pag'), grupos), regs)
-                if exige == 'nenhum':
-                    continue
-                v, mot = conferir(leituras, e, exige)
-                gravar_veredito(cur, ctrc, v, mot)
-                tot['vereditos'][v] = tot['vereditos'].get(v, 0) + 1
-        conn.commit()
     finally:
         conn.close()
+    tot['vereditos'] = conferir_lidos(get_db, pacote, regs, grupos)
     tot['fim'] = datetime.now(timezone.utc).isoformat()
     return tot

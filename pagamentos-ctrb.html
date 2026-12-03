@@ -384,6 +384,8 @@
   .us-quem .nao { color: var(--red-txt); font-weight: 600; }
   .us-quem .app { color: var(--yellow-txt); font-weight: 600; }
   .cp-cedo { color: var(--yellow-txt); font-weight: 600; }
+  .ia-foto { color: var(--accent2-txt); }
+  .ia-foto.nao { color: var(--yellow-txt); }
   a[data-ir] { cursor: pointer; }
   table.t tr.sem-clique td { cursor: default; }
   table.t tr.sem-clique:hover td { background: none; }
@@ -497,7 +499,7 @@ const S = { painel: null, estado: null, decisoes: {}, usuario: '', v: 'fila',
             fila: { sinal: 'todos', quando: '7d', tipo: 'todos', pag: 'todos', limite: 200 },
             casos: { st: new Set(['pendente', 'pago_2x', 'conferir']), dec: 'todas', tipo: 'todos' },
             est: { tipo: 'todos', limite: 120 },
-            comp: { dados: null, lote: 'quinta', sit: 'todas', exige: 'todas', q: '', lim: 40, edit: null, us: null }, pilha: [] };
+            comp: { dados: null, lote: 'quinta', sit: 'todas', ia: 'todos', exige: 'todas', q: '', lim: 40, edit: null, us: null }, pilha: [] };
 
 // ── formatação ───────────────────────────────────────────────────────────
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -840,7 +842,8 @@ async function renderComprov() {
   const d = S.comp.dados, F = S.comp, hoje = S.painel.hoje, qui = S.painel.quinta, r = d.resumo;
   const naQuinta = s => !!s.lote && s.lote >= hoje && s.lote <= qui;
   const doLote = s => F.lote === 'todos' || (F.lote === 'quinta' ? naQuinta(s) : (F.lote === 'parados' ? !s.lote : (!!s.lote && s.lote > qui)));
-  const base = d.saldos.filter(doLote);
+  const doLoteSo = d.saldos.filter(doLote);
+  const base = doLoteSo.filter(s => F.ia === 'todos' || s.ia > 0);      // "Lidos pela IA": para revisar a leitura
   const EXIGEM = ['falta', 'divergente', 'aguardando', 'completo'];
   const lista = base.filter(s => F.sit === 'todas' || s.geral === F.sit || (F.sit === 'exigem' && EXIGEM.includes(s.geral)));
   const cnt = g => base.filter(s => g === 'todas' || s.geral === g).length;
@@ -858,7 +861,7 @@ async function renderComprov() {
   const SITS = ['falta', 'divergente', 'aguardando', 'completo', 'nao_exige', 'sem_cte', 'fora_bi'];
   box.innerHTML = `
     <div class="bloco"><div class="bloco-h"><h2>O saldo e o comprovante de entrega</h2><span class="nota">O saldo só sai com o comprovante de todos os CT-e do CTRB, conforme a <a data-ir="regras">regra de cada cliente</a>. Um CTRB com CT-e de vários clientes segue a regra de cada um; complemento de frete não tem entrega e não conta.</span></div>
-      ${d.robo_ligado ? `<p class="resumo-linha" style="margin:0 2px 10px">O robô leu o SSW pela última vez em <b>${quandoUtc(d.ultima_leitura)}</b> (${ha(d.ultima_leitura)}) · ${d.leituras} CT-e lidos · ${d.com_imagem} com foto, ${d.conferidos_ia} já conferidos pela IA (DACTE e canhoto da NF, comparados com o CT-e e a NF${d.com_imagem > d.conferidos_ia ? '; o resto aparece como "falta conferir a imagem"' : ''}).</p>`
+      ${d.robo_ligado ? `<p class="resumo-linha" style="margin:0 2px 10px">O robô leu o SSW pela última vez em <b>${quandoUtc(d.ultima_leitura)}</b> (${ha(d.ultima_leitura)}) · ${d.leituras} CT-e lidos · ${d.com_imagem} com foto, ${d.fotos_ia ? `${d.fotos_ia} fotos lidas pela IA, ` : ''}${d.conferidos_ia} CT-e já conferidos pela IA (DACTE e canhoto da NF, comparados com o CT-e e a NF${d.com_imagem > d.conferidos_ia ? '; o resto aparece como "falta conferir a imagem"' : ''}).</p>`
         : `<div class="aviso-etapa"><span>ⓘ</span><span>O robô que lê o comprovante no SSW ainda não está ligado. Por enquanto a tela mostra <b>o que cada saldo vai exigir</b>, pela regra de cada cliente; quando ele rodar, cada CT-e passa a mostrar se o comprovante está lá e se bate com o CT-e e a NF.</span></div>`}
       <div class="cp-res">
         ${card('', `Saldo da quinta · ${diaSem(qui)}`, brlT(r.lote.valor, 0), `${r.lote.n} saldos${r.cedo && r.cedo.n ? ` · <span class="cp-cedo">${r.cedo.n} antes dos 7 dias</span>` : ''}`, 'todas')}
@@ -869,6 +872,7 @@ async function renderComprov() {
       </div>
       <div class="filtros">
         <div class="filtro-g"><b>Saldo</b>${chip('cpl', 'lote', 'quinta', `Esta quinta (${dia(qui)})`)}${chip('cpl', 'lote', 'prox', 'Próximas quintas')}${chip('cpl', 'lote', 'parados', 'Parados')}${chip('cpl', 'lote', 'todos', 'Todos programados')}</div>
+        <div class="filtro-g"><b>IA</b>${chip('cpia', 'ia', 'todos', 'Todos')}${chip('cpia', 'ia', 'lidos', 'Lidos pela IA', doLoteSo.filter(s => s.ia > 0).length)}</div>
         <div class="filtro-g"><b>Comprovante</b>${chip('cps', 'sit', 'todas', 'Todos', cnt('todas'))}${SITS.filter(g => cnt(g)).map(g => chip('cps', 'sit', g, geralTxt(g), cnt(g), g === 'falta' ? 's-vermelho' : (g === 'completo' || g === 'nao_exige' ? 's-verde' : (g === 'divergente' ? 's-amarelo' : '')))).join('')}</div>
       </div>
       <p class="resumo-linha"><b>${lista.length}</b> saldos · <b>${brlT(lista.reduce((t, s) => t + s.valor, 0), 0)}</b> · clique numa linha para ver os CT-e do CTRB</p>
@@ -961,6 +965,19 @@ async function salvarRegra() {
     renderVista();
   } catch (e) { err.textContent = e.message; bt.disabled = false; }
 }
+// o que a IA leu numa foto (03/12/2026: revisar a leitura antes de ligar a IA de vez)
+function iaFoto(x) {
+  if (!x) return ' <span class="faint">(IA ainda não leu)</span>';
+  if (x.recusa) return ' <span class="ia-foto nao">IA recusou — conferir à mão</span>';
+  const p = [esc(x.doc || '?')];
+  if (x.ctes.length) p.push(`DACTE ${x.ctes.map(esc).join(', ')}`);
+  if (x.canhotos.length) p.push(`canhoto NF ${x.canhotos.map(esc).join(', ')}`);
+  p.push(x.assinatura ? 'assinado ✓' : 'sem assinatura');
+  p.push(x.carimbo ? 'carimbo ✓' : 'sem carimbo');
+  if (!x.legivel) p.push('ilegível');
+  if (x.recebedor) p.push(`recebido por ${esc(x.recebedor)}`);
+  return ` <span class="ia-foto" title="${esc(x.obs || '')}">IA leu: ${p.join(' · ')}</span>`;
+}
 function comprovDossie(cp) {
   if (!cp) return '';
   const linha = i => {
@@ -974,7 +991,7 @@ function comprovDossie(cp) {
     if (i.status === 'primeira_perna' && i.entrega) det.push(`a entrega em ${esc(i.entrega)} é de outro CTRB`);
     const TIPO = { baixa: 'baixa', comprovante: 'comprovante', fisico: 'físico recebido', app: 'app do motorista' };
     const quem = ((l.autoria || {}).linhas || []).map(x => `<span class="${x.tipo === 'app' ? 'app' : (x.na_lista ? 'ok' : 'nao')}" title="${esc(x.em || '')} · ${esc(x.texto || '')}">${esc(x.usuario || '?')} · ${TIPO[x.tipo] || x.tipo}${x.tipo === 'app' ? '' : (x.na_lista ? ' ✓' : ' ✗ fora da lista')}</span>`).join(' · ');
-    const fotos = (l.imagens || []).map((s, n) => `<a href="/api/pagamentos-ctrb/comprovantes/imagem/${esc(s)}" target="_blank" rel="noopener">ver foto${l.imagens.length > 1 ? ' ' + (n + 1) : ''}</a>`).join(' · ');
+    const fotos = (l.imagens || []).map((s, n) => `<a href="/api/pagamentos-ctrb/comprovantes/imagem/${esc(s)}" target="_blank" rel="noopener">ver foto${l.imagens.length > 1 ? ' ' + (n + 1) : ''}</a>${iaFoto((l.ia || [])[n])}`).join(' · ');
     return `<tr class="sem-clique"><td class="mono">${esc(i.ctrc)}<small>${i.num ? `DACTE ${esc(i.serie)}/${esc(i.num)}` : ''}${i.n_ctrbs > 1 ? ` · em ${i.n_ctrbs} CTRBs` : ''}</small></td>
       <td class="mono">${esc(i.nf || '—')}</td><td>${esc(i.cliente || '—')}<small>${esc(i.exige_texto)}</small></td>
       <td>${cpsHtml(i.nivel, i.status_texto)}${det.length ? `<small>${det.join(' · ')}</small>` : ''}${fotos ? `<small>${fotos}</small>` : ''}${quem ? `<small class="us-quem">quem lançou: ${quem}</small>` : ''}${l.lido_em ? `<small class="faint">lido no SSW ${quandoUtc(l.lido_em)}</small>` : ''}${l.motivo ? `<small>${esc(l.motivo)}</small>` : ''}</td></tr>`;
@@ -1222,6 +1239,7 @@ document.addEventListener('click', ev => {
   const cdc = t.closest('[data-cdc]'); if (cdc) { S.casos.dec = cdc.dataset.cdc; renderCasos(); return; }
   const et = t.closest('[data-et]'); if (et) { S.est.tipo = et.dataset.et; S.est.limite = 120; renderEstornos(); return; }
   const cpl = t.closest('[data-cpl]'); if (cpl) { S.comp.lote = cpl.dataset.cpl; renderComprov(); return; }
+  const cpia = t.closest('[data-cpia]'); if (cpia) { S.comp.ia = cpia.dataset.cpia; renderComprov(); return; }
   const cpsel = t.closest('[data-cps]'); if (cpsel) { S.comp.sit = cpsel.dataset.cps; renderComprov(); return; }
   const cpc = t.closest('[data-cpc]'); if (cpc) { S.comp.lote = 'quinta'; S.comp.sit = cpc.dataset.cpc; renderComprov(); return; }
   const cpe = t.closest('[data-cpe]'); if (cpe) { S.comp.exige = cpe.dataset.cpe; S.comp.lim = 40; renderRegras(); return; }

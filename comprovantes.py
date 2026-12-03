@@ -550,12 +550,35 @@ def leituras(cur, ctrcs):
                           veredito, motivo, conferido_em, situacao_atual, situacao_em, baixa_tipo, recebido_por,
                           erro, imagens, ocorrencias, mobile
                      FROM comprov_cte WHERE ctrc = ANY(%s)""", (ks,))
-    return {r[0]: {'autoria': autoria(r[16], us), 'mobile': r[17],'ctrb': r[1], 'tem_comprovante': r[2], 'entrega_em': r[3].isoformat() if r[3] else None,
-                   'baixa_texto': r[4], 'n_imagens': r[5], 'lido_em': r[6].isoformat() if r[6] else None,
-                   'veredito': r[7], 'motivo': r[8], 'conferido_em': r[9].isoformat() if r[9] else None,
-                   'situacao_atual': r[10], 'situacao_em': r[11].isoformat() if r[11] else None,
-                   'baixa_tipo': r[12], 'recebido_por': r[13], 'erro': r[14], 'imagens': list(r[15] or [])}
-            for r in cur.fetchall()}
+    out = {r[0]: {'autoria': autoria(r[16], us), 'mobile': r[17],'ctrb': r[1], 'tem_comprovante': r[2], 'entrega_em': r[3].isoformat() if r[3] else None,
+                  'baixa_texto': r[4], 'n_imagens': r[5], 'lido_em': r[6].isoformat() if r[6] else None,
+                  'veredito': r[7], 'motivo': r[8], 'conferido_em': r[9].isoformat() if r[9] else None,
+                  'situacao_atual': r[10], 'situacao_em': r[11].isoformat() if r[11] else None,
+                  'baixa_tipo': r[12], 'recebido_por': r[13], 'erro': r[14], 'imagens': list(r[15] or [])}
+           for r in cur.fetchall()}
+    # o que a IA leu em cada foto (03/12/2026: para revisar a leitura antes de ligar a IA de vez)
+    shas = sorted({s for l in out.values() for s in l['imagens']})
+    ia = {}
+    if shas:
+        cur.execute("SELECT sha256, leitura, lida_em FROM comprov_imagem WHERE sha256 = ANY(%s) AND leitura IS NOT NULL",
+                    (shas,))
+        for sha, l, em in cur.fetchall():
+            ia[sha] = _resumo_ia(l if isinstance(l, dict) else json.loads(l), em)
+    for l in out.values():
+        l['ia'] = [ia.get(s) for s in l['imagens']]
+        l['ia_lidas'] = sum(1 for x in l['ia'] if x)
+    return out
+
+
+def _resumo_ia(l, em=None):
+    """O essencial da leitura da IA de uma foto, para a tela."""
+    if l.get('_recusa'):
+        return {'recusa': True, 'em': em.isoformat() if em else None}
+    num = lambda xs: [str(x.get('numero') or '').strip() for x in xs or [] if str(x.get('numero') or '').strip()]
+    return {'doc': l.get('documento'), 'ctes': num(l.get('ctes')), 'canhotos': num(l.get('canhotos_nf')),
+            'assinatura': bool(l.get('tem_assinatura')), 'carimbo': bool(l.get('tem_carimbo')),
+            'legivel': bool(l.get('legivel')), 'recebedor': (l.get('nome_recebedor') or '')[:60],
+            'obs': (l.get('observacao') or '')[:200], 'em': em.isoformat() if em else None}
 
 
 # ── a regra aplicada ─────────────────────────────────────────────────────────────────────────────────
@@ -716,6 +739,8 @@ def painel(pacote, regs, leit, hist, grupos=None, hoje=None, quinta=None, cl=Non
                        'regras': s.get('regras') or [], 'clientes': [n for n, _ in cli.most_common(3)],
                        'n_clientes': len(cli), 'primeira_perna': s.get('primeira_perna', 0),
                        'emissao': s.get('emissao'), 'pode_sair': s.get('pode_sair'),
+                       # CT-e deste CTRB com alguma foto já lida pela IA (o filtro "Lidos pela IA", 03/12/2026)
+                       'ia': sum(1 for i in s['ctes'] if (i.get('leitura') or {}).get('ia_lidas')),
                        # regra dos 7 dias: programado para uma quinta antes da permitida
                        'cedo': bool(f.get('lote') and s.get('pode_sair') and f['lote'] < s['pode_sair'])})
     ordem = {g: i for i, g in enumerate(ORDEM_GERAL)}
@@ -761,4 +786,5 @@ def painel(pacote, regs, leit, hist, grupos=None, hoje=None, quinta=None, cl=Non
             'leituras': len(leit), 'robo_ligado': bool(leit),
             'ultima_leitura': max((l['lido_em'] for l in leit.values() if l.get('lido_em')), default=None),
             'conferidos_ia': sum(1 for l in leit.values() if l.get('veredito')),
+            'fotos_ia': sum(l.get('ia_lidas') or 0 for l in leit.values()),
             'com_imagem': sum(1 for l in leit.values() if l.get('n_imagens'))}
