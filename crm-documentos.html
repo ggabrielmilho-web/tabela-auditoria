@@ -297,7 +297,14 @@
       f: function (l) { return !!l.campos.validado && !custosDe(l).length; } },
     { id: 'dc:sem', t: 'Sem custo extra', cor: 'cinza', d: 'nenhum custo extra lançado para esta descarga', f: function (l) { return !custosDe(l).length; } }
   ];
-  function cardDC(id) { return CARDS_DC.find(function (c) { return c.id === id; }); }
+  // comprovante de descarga anexado na aba Acompanhamento (03/12/2026): pelo CT-e da linha
+  function anexosDe(l) { return (l && Array.isArray(l.anexos)) ? l.anexos : []; }
+  var CARDS_ANX = [
+    { id: 'dc:anx', t: 'Comprovante descarga', cor: 'ciano',
+      d: 'descargas cujo CT-e tem comprovante anexado na aba Acompanhamento (no CT-e ou na viagem toda)',
+      f: function (l) { return anexosDe(l).length > 0; } }
+  ];
+  function cardDC(id) { return CARDS_DC.concat(CARDS_ANX).find(function (c) { return c.id === id; }); }
   function resumoCustos(v) {
     if (typeof v === 'string') { try { v = JSON.parse(v); } catch (e) { return v; } }
     return (v || []).map(function (x) {
@@ -356,7 +363,7 @@
     if (ehDescargas()) {
       // o farol logo depois do lançamento: é o que ela mexe
       var farol = S.cfg.campos.filter(function (f) { return f.tipo === 'farol'; }).map(function (f) { return f.rotulo; });
-      var d = ['Lançamento'].concat(farol, ['Emissão', 'Fornecedor', 'Valor', 'Histórico', 'NF', 'Transporte', 'CT-e', 'Tomador', 'Destinatário']);
+      var d = ['Lançamento'].concat(farol, ['Emissão', 'Fornecedor', 'Valor', 'Histórico', 'NF', 'Transporte', 'CT-e', 'Tomador', 'Destinatário', 'Comprovante']);
       S.cfg.campos.forEach(function (f) { if (f.tipo !== 'farol') d.push(f.rotulo); });
       d.push('Idade');
       return d;
@@ -379,6 +386,7 @@
       var x = { _k: l.chave, 'Lançamento': l.lancto, 'Emissão': l.emissao || '', 'Fornecedor': l.fornecedor || '',
                 'Valor': l.frete || 0, 'Histórico': l.obs || '', 'NF': l.nf || '', 'Transporte': l.transporte || '',
                 'CT-e': l.ctrc || '', 'Tomador': l.pagador || '', 'Destinatário': (l.destinatario || '') + (l.destino ? ' — ' + l.destino : ''),
+                'Comprovante': anexosDe(l).length ? 'Com comprovante' : 'Sem comprovante',
                 'Idade': l.idade };
       S.cfg.campos.forEach(function (f) { x[f.rotulo] = valorDaColuna(l, f); });
       return x;
@@ -552,6 +560,9 @@
       }).map(cardHTML).join('')
         + '<div class="cards-sep">Custo extra</div>' + CARDS_DC.map(function (c) {
           return { id: c.id, t: c.t, d: c.d, cor: c.cor, ls: S.linhas.filter(c.f) };
+        }).map(cardHTML).join('')
+        + '<div class="cards-sep">Comprovante</div>' + CARDS_ANX.map(function (c) {
+          return { id: c.id, t: c.t, d: c.d, cor: c.cor, ls: S.linhas.filter(c.f) };
         }).map(cardHTML).join('');
       return;
     }
@@ -646,6 +657,13 @@
     if (c === 'Fornecedor' || c === 'Destinatário' || c === 'Histórico' || c === 'Tomador') return '<td class="obs" title="' + esc(r[c]) + '">' + esc(r[c]) + '</td>';
     if (c === 'Transporte') return '<td class="mono dim">' + esc(r[c]) + '</td>';
     if (c === 'Valor') return '<td class="num">' + moeda(l.frete) + '</td>';
+    if (c === 'Comprovante') {
+      var ax = anexosDe(l);
+      if (!ax.length) return '<td class="dim" title="' + esc(l.anexos_ok === false ? 'não deu para ler os anexos do Acompanhamento agora'
+        : l.ctrc ? 'nenhum comprovante anexado no Acompanhamento para ' + l.ctrc : 'sem CT-e: não dá para achar o comprovante') + '"><span class="vazio">'
+        + (l.anexos_ok === false ? '?' : '—') + '</span></td>';
+      return '<td title="' + esc(ax.map(function (a) { return a.nome; }).join(' · ')) + '"><a href="#" data-abre="' + esc(l.chave) + '">📎 ' + ax.length + '</a></td>';
+    }
     if (c === 'CT-e') return '<td class="mono" title="' + esc((l.cte_criterio || '') + (l.cte ? ' · nº ' + l.cte : '')) + '">'
       + (l.ctrc ? esc(l.ctrc) + (l.cte_manual ? ' <span class="marca" title="digitado à mão">✎</span>' : '') : '<span class="vazio">—</span>') + '</td>';
     return null;
@@ -1165,12 +1183,28 @@
         + 'Custo extra desta tabela — ele fica no CT-e da aba Nestlé: '
         + '<a href="/crm-documentos?carteira=nestle&busca=' + encodeURIComponent(l.ctrc) + '" target="_blank">abrir ' + esc(l.ctrc) + ' ↗</a></div></div>';
     }
+    if (l.ctrc) h += comprovanteHTML(l);
     var marcados = S.cfg.campos.filter(function (f) { return l.campos[f.id]; });
     h += '<div class="bloco"><h3>Marcação (edite na tabela)</h3>'
       + (marcados.length ? kv(marcados.map(function (f) { return [f.rotulo, f.tipo === 'farol' ? 'Validado' : txtCampo(l.campos[f.id])]; }))
                          : '<div class="nota">Nada marcado ainda: o farol e o CT-e à mão se mudam na tabela.</div>')
       + (l.atualizado ? '<div class="nota" style="margin-top:6px">Última mudança ' + esc(l.atualizado) + (l.por ? ' por ' + esc(l.por) : '') + '</div>' : '') + '</div>';
     return h + historicoHTML(j);
+  }
+  // os arquivos anexados no Acompanhamento para o CT-e (ou para a viagem toda): aqui só abrir
+  function comprovanteHTML(l) {
+    var ax = anexosDe(l);
+    var corpo = l.anexos_ok === false ? '<div class="nota">Não deu para ler os anexos do Acompanhamento agora.</div>'
+      : !ax.length ? '<div class="nota">Nenhum comprovante anexado no Acompanhamento para ' + esc(l.ctrc) + '.</div>'
+      : '<ul class="hist">' + ax.map(function (a) {
+          var url = '/api/crm-documentos/anexo/' + encodeURIComponent(a.uid);
+          return '<li><a href="' + url + '" target="_blank" rel="noopener">📎 ' + esc(a.nome) + '</a>'
+            + (a.abre ? '' : ' <span class="nota">(baixa)</span>')
+            + (a.descr ? '<div>' + esc(a.descr) + '</div>' : '')
+            + '<div class="q">' + esc(a.em || '') + (a.por ? ' · ' + esc(a.por) : '') + ' · ' + (a.cte ? 'do CT-e ' + esc(a.cte) : 'da viagem toda') + '</div></li>';
+        }).join('') + '</ul>';
+    return '<div class="bloco"><h3>Comprovante de descarga</h3>' + corpo
+      + '<div class="nota" style="margin-top:6px">Anexar e excluir: na aba Acompanhamento, na viagem do CT-e.</div></div>';
   }
   function gavetaHTML(j) {
     var l = j.linha, h = '';

@@ -920,6 +920,27 @@ def contar_anexos(cur, viagens, ctes):
     return out
 
 
+def anexos_dos_ctes(cur, ctrcs):
+    """{CTRC: [anexos]} para outra tela que conhece o CT-e e não a viagem (aba Descargas Nestlé do CRM, 03/12/2026).
+    Vale o anexo do CT-e (`cte`) e o da viagem toda (sem `cte`) que tinha o CT-e quando foi anexado; o anexo
+    escolhido para OUTRO CT-e da viagem (outro destinatário) não entra."""
+    ks = _ctes_limpos(ctrcs)
+    if not ks:
+        return {}
+    cur.execute("""SELECT uid, viagem, cte, nome, mime, bytes, descr, por,
+                          to_char(em AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YY HH24:MI'), ctes
+                     FROM acomp_desc_anexo
+                    WHERE excluido_em IS NULL AND (cte = ANY(%s) OR (cte IS NULL AND ctes && %s::text[]))
+                    ORDER BY em DESC, id DESC""", (ks, ks))
+    quero, out = set(ks), {}
+    for r in cur.fetchall():
+        a = _anexo_dict(r[:9])
+        for k in ([r[2]] if r[2] else [k for k in (r[9] or []) if k in quero]):
+            if k in quero:
+                out.setdefault(k, []).append(a)
+    return out
+
+
 def anexo_arquivo(cur, uid):
     """uid → (caminho no disco, nome original, mime) ou None (excluído ou inexistente)."""
     import os

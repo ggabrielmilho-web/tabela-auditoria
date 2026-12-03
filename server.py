@@ -1210,7 +1210,23 @@ def _crm_dax_dre(q):
 def _crm_descargas_montar(dados, dd):
     import crm_descargas as cd
     # o Custo extra de cada descarga mora no CT-e da aba Nestlé (09/11/2026)
-    return cd.anexar_custos(cd.montar(dd, _crm_marcacoes('descargas')), _crm_marcacoes('nestle'))
+    return _crm_descargas_anexos(cd.anexar_custos(cd.montar(dd, _crm_marcacoes('descargas')), _crm_marcacoes('nestle')))
+
+
+def _crm_descargas_anexos(linhas):
+    """Comprovante de descarga anexado no Acompanhamento (03/12/2026): cada linha leva em `anexos` os do CT-e
+    dela (acompanhamento.anexos_dos_ctes). `anexos_ok` False = não deu para ler (a tela não diz "sem comprovante")."""
+    import acompanhamento as ac
+    ctrcs = {l['ctrc'] for l in linhas if l.get('ctrc')}
+    try:
+        por = _acomp_db(lambda cur: ac.anexos_dos_ctes(cur, ctrcs)) if ctrcs else {}
+    except Exception as e:
+        print(f'[crm descargas] anexos do Acompanhamento: {e}')
+        por = None
+    for l in linhas:
+        l['anexos'] = (por or {}).get(l.get('ctrc')) or []
+        l['anexos_ok'] = por is not None
+    return linhas
 
 
 def _crm_descargas_gravar_custos(cur, dados, chaves, valor, da_carteira, por, antes_out):
@@ -1485,6 +1501,18 @@ def api_acompanhamento_anexar():
 @page_required('acompanhamento')
 def api_acompanhamento_anexo(uid):
     """Abre (imagem, PDF, áudio, vídeo, texto) ou baixa (todo o resto). ?baixar=1 sempre baixa."""
+    return _acomp_enviar_anexo(uid)
+
+
+@app.route('/api/crm-documentos/anexo/<uid>')
+@page_required('crm_documentos')
+def api_crm_documentos_anexo(uid):
+    """O comprovante de descarga anexado no Acompanhamento, aberto pela aba Descargas Nestlé (03/12/2026): quem vê
+    a aba do CRM vê o arquivo sem precisar da aba Acompanhamento. Só ler — anexar e excluir seguem lá."""
+    return _acomp_enviar_anexo(uid)
+
+
+def _acomp_enviar_anexo(uid):
     import acompanhamento as ac
     r = _acomp_db(lambda cur: ac.anexo_arquivo(cur, uid))
     if not r or not os.path.isfile(r[0]):

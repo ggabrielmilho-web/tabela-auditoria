@@ -283,6 +283,8 @@ def exportar_xlsx(linhas):
             ('Destinatário', lambda l: l['destinatario']), ('Destino', lambda l: l['destino']),
             ('Validação', lambda l: SITUACOES[l['situacao']]['rotulo']),
             ('CT-e (à mão)', cp('cte_manual')), ('Custo extra', lambda l: _txt_custos(l['campos'].get('custos'))),
+            # anexado no Acompanhamento (03/12/2026): os nomes dos arquivos
+            ('Comprovante descarga', lambda l: ' · '.join(a['nome'] for a in (l.get('anexos') or [])) or None),
             ('Anotação', cp('anotacao')),
             ('Como achou o CT-e', lambda l: l['cte_criterio'])]
     wb = Workbook()
