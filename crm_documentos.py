@@ -159,8 +159,8 @@ CARTEIRAS = {
             _E('PQD', 'Parqueado: aguardando a criação do pedido', 'amarelo', 'Parqueado (PQD)'),
             _E('RZA', 'Pendência aguardando ação Rizza', 'vermelho', 'Pendência Rizza (RZA)'),
             _E('AUTORIZADO', 'Aguardando antecipar', 'verde', 'Autorizado'),
-            # pedido dela (09/11/2026). O FATURADO automático não passa por cima (`ETAPAS_SEM_AUTO`):
-            # a programação do pagamento é dela e o SSW não sabe dela
+            # pedido dela (09/11/2026). Vira FATURADO sozinho só com a data de pagamento do 441
+            # (`ETAPAS_SO_COM_PAGAMENTO`): fatura em aberto não basta, ela fatura para antecipar e exclui
             _E('PGTO PROGRAMADO', 'Pagamento programado pelo cliente', 'magenta', 'Pagamento programado'),
             _E('FATURADO', 'Fatura emitida', 'azul', 'Faturado'),
             _E('SUBST', 'CT-e substituído por outro', 'roxo', 'Substituído'),
@@ -245,8 +245,13 @@ ORDEM = ['nestle', 'quimica_amparo', 'unilever', 'ambev']
 # Etapas que não estão "em aberto": o substituído e o cancelado nunca vão ser pagos.
 ETAPAS_FORA_DO_ABERTO = {'SUBST', 'CANCELADO'}
 # etapas que o FATURADO automático não troca: as que já encerram (FATURADO) ou pedem alguém olhar
-# (SUBST, CANCELADO), e as que dizem algo que o SSW não sabe (a programação do pagamento da Química)
-ETAPAS_SEM_AUTO = {'FATURADO', 'SUBST', 'CANCELADO', 'PGTO PROGRAMADO'}
+# (SUBST, CANCELADO)
+ETAPAS_SEM_AUTO = {'FATURADO', 'SUBST', 'CANCELADO'}
+# etapas que o FATURADO automático só troca com a fatura PAGA no 441 (com data de pagamento). Pedido
+# dela (04/12/2026): o Pagamento programado da Química ficava parado depois de pago (um CT-e pago
+# em 01/12 só mudou à mão em 04/12); fatura em aberto não basta, porque ela fatura para antecipar e
+# depois exclui. Pagamento parcial (sem data) e LIQUIDADO do 455 (pode ser baixa por ocorrência) não contam.
+ETAPAS_SO_COM_PAGAMENTO = {'PGTO PROGRAMADO'}
 
 # A 5ª aba: a descarga da NESTLÉ paga a terceiro (477, evento 5100) — a lógica mora em crm_descargas.py.
 # Só Nestlé/Garoto, pelo tomador do CT-e (21/10/2026: o relatório de segunda ia com todos os clientes).
@@ -852,18 +857,6 @@ def marcacoes(cur, carteira):
                           atualizado_por,
                           EXISTS (SELECT 1 FROM crm_doc_log l WHERE l.chave = m.chave
                                      AND l.campo <> '*importacao*' AND NOT l.auto),
-                          -- "tirou do FATURADO à mão": a última mudança automática foi o FATURADO e
-                          -- uma pessoa mexeu na etapa depois. Se a última automática foi a VOLTA da
-                          -- fatura excluída, ela mexer depois não trava: quando a fatura de verdade
-                          -- sair, o FATURADO vem (26/11/2026 — 42 linhas da Nestlé ficaram fora do
-                          -- automático com a fatura nova já emitida ou paga: qualquer mão depois da volta
-                          -- travava para sempre)
-                          COALESCE((SELECT a.depois = 'FATURADO' AND EXISTS (
-                                           SELECT 1 FROM crm_doc_log h WHERE h.chave = m.chave
-                                              AND h.campo = 'etapa' AND NOT h.auto AND h.em > a.em)
-                                      FROM (SELECT depois, em FROM crm_doc_log a WHERE a.chave = m.chave
-                                               AND a.campo = 'etapa' AND a.auto
-                                             ORDER BY em DESC, id DESC LIMIT 1) a), false),
                           -- a última fatura que o automático registrou nesta linha (`faturas_novas`)
                           (SELECT CASE WHEN f.campo = 'fatura' THEN f.depois
                                        ELSE substring(f.por from 'fatura ([0-9]{5,}-[0-9])') END
@@ -872,10 +865,10 @@ def marcacoes(cur, carteira):
                             ORDER BY f.em DESC, f.id DESC LIMIT 1)
                      FROM crm_doc_marcacao m WHERE carteira = %s""", (carteira,))
     out = {}
-    for (chave, ctrc, cte, etapa, campos, planilha, origem, ssw, quando, por, editado, mao, fat) in cur.fetchall():
+    for (chave, ctrc, cte, etapa, campos, planilha, origem, ssw, quando, por, editado, fat) in cur.fetchall():
         out[chave] = {'chave': chave, 'ctrc': ctrc, 'cte': cte, 'etapa': etapa, 'campos': campos or {},
                       'planilha': planilha, 'origem': origem, 'ssw': ssw, 'atualizado': quando, 'por': por,
-                      'editado': editado, 'mao_depois_do_auto': mao, 'fatura_registrada': fat}
+                      'editado': editado, 'fatura_registrada': fat}
     return out
 
 
@@ -972,14 +965,19 @@ def faturados_pelo_ssw(carteira, linhas, marc):
 
     Prova de fatura: o CT-e está numa fatura em aberto ou paga do 441, ou o 455 leu a baixa
     FATURADO (que só existe com a fatura emitida). LIQUIDADO do 455 sozinho não prova fatura.
-    Fica de fora: SUBST e CANCELADO (em fatura é divergência para alguém olhar), linha que
-    alguém tirou do FATURADO à mão depois da mudança automática (a mão vale; a mudança não
-    volta) e carteira com `auto_faturado` False."""
+    Fica de fora: SUBST e CANCELADO (em fatura é divergência para alguém olhar) e carteira com
+    `auto_faturado` False. Linha que alguém tirou do FATURADO à mão volta para FATURADO enquanto o
+    SSW provar a fatura: pedido da responsável pelo faturamento (04/12/2026) — até então a mão
+    valia e a linha nunca mais voltava (`mao_depois_do_auto`, decisão de 20/10/2026, retirada).
+    Pagamento programado (`ETAPAS_SO_COM_PAGAMENTO`) só muda com a fatura paga no 441, com data."""
     if not CARTEIRAS[carteira].get('auto_faturado', True):
         return []
     out = []
     for l in linhas:
-        if l['etapa'] in ETAPAS_SEM_AUTO or (marc.get(l['chave']) or {}).get('mao_depois_do_auto'):
+        if l['etapa'] in ETAPAS_SEM_AUTO:
+            continue
+        if l['etapa'] in ETAPAS_SO_COM_PAGAMENTO and not (
+                l['ssw'] == 'pago' and l.get('fonte') == '441' and l.get('pago_em')):
             continue
         fa = l.get('fatura_aberta') or {}
         if l['ssw'] == 'fatura' and l.get('fonte') == '441 abertas':
