@@ -971,7 +971,9 @@ function iaFoto(x) {
   if (x.recusa) return ' <span class="ia-foto nao">IA recusou — conferir à mão</span>';
   const p = [esc(x.doc || '?')];
   if (x.ctes.length) p.push(`DACTE ${x.ctes.map(esc).join(', ')}`);
+  if ((x.codigos || []).length) p.push(`código ${x.codigos.map(esc).join(', ')}`);
   if (x.canhotos.length) p.push(`canhoto NF ${x.canhotos.map(esc).join(', ')}`);
+  if (x.canhotos_sem_n) p.push(`${x.canhotos_sem_n} canhoto${x.canhotos_sem_n > 1 ? 's' : ''} sem nº legível`);
   p.push(x.assinatura ? 'assinado ✓' : 'sem assinatura');
   p.push(x.carimbo ? 'carimbo ✓' : 'sem carimbo');
   if (!x.legivel) p.push('ilegível');

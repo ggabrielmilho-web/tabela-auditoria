@@ -58,6 +58,7 @@ STATUS = {
     'divergente': ('amarelo', 'O comprovante não bate com o CT-e'),
     'canhoto_pendente': ('amarelo', 'Canhoto da NF pendente'),
     'ilegivel': ('amarelo', 'Imagem ilegível — conferir à mão'),
+    'ok_ressalva': ('amarelo', 'Comprovante provável, com ressalva — conferir à mão'),
     'sem_leitura': ('cinza', 'Ainda não lido no SSW'),
     'aguardando_ia': ('cinza', 'Comprovante no SSW — falta conferir a imagem'),
     'baixa_app': ('vermelho', 'Baixado pelo app do motorista — falta o físico'),
@@ -176,7 +177,7 @@ CREATE TABLE IF NOT EXISTS comprov_cte (
     baixa_texto     TEXT,
     imagens         TEXT[] NOT NULL DEFAULT '{}',   -- sha256 das imagens guardadas
     lido_em         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    veredito        TEXT,                       -- ok | divergente | ilegivel (a conferência da imagem, etapa 3)
+    veredito        TEXT,                       -- ok | ok_ressalva | canhoto_pendente | divergente | ilegivel (etapa 3)
     motivo          TEXT,
     conferido_em    TIMESTAMPTZ
 );
@@ -575,7 +576,9 @@ def _resumo_ia(l, em=None):
     if l.get('_recusa'):
         return {'recusa': True, 'em': em.isoformat() if em else None}
     num = lambda xs: [str(x.get('numero') or '').strip() for x in xs or [] if str(x.get('numero') or '').strip()]
+    sem_n = sum(1 for x in l.get('canhotos_nf') or [] if not str(x.get('numero') or '').strip())
     return {'doc': l.get('documento'), 'ctes': num(l.get('ctes')), 'canhotos': num(l.get('canhotos_nf')),
+            'canhotos_sem_n': sem_n, 'codigos': [str(x).strip() for x in l.get('ctrcs_impressos') or [] if str(x).strip()],
             'assinatura': bool(l.get('tem_assinatura')), 'carimbo': bool(l.get('tem_carimbo')),
             'legivel': bool(l.get('legivel')), 'recebedor': (l.get('nome_recebedor') or '')[:60],
             'obs': (l.get('observacao') or '')[:200], 'em': em.isoformat() if em else None}
@@ -613,7 +616,7 @@ def status_cte(info, exige, leitura):
     if a != 'ok':
         return {'app': 'baixa_app', 'fora': 'autor_fora', 'sem_autor': 'sem_autor'}.get(a, 'sem_ocorrencias')
     v = leitura.get('veredito')
-    if v in ('ok', 'divergente', 'ilegivel', 'canhoto_pendente'):
+    if v in ('ok', 'ok_ressalva', 'divergente', 'ilegivel', 'canhoto_pendente'):
         return v
     return 'aguardando_ia'
 
@@ -663,9 +666,10 @@ def situacao(ctrb, pacote, regs, leit, grupos=None):
         na = cnt['autor_fora'] + cnt['sem_autor']
         g, txt = 'divergente', (f"{na} de {len(exig)} comprovantes sem lançamento da equipe autorizada "
                                 "(usuário fora da lista ou não achado nas ocorrências) — conferir")
-    elif cnt['divergente'] or cnt['ilegivel']:
-        nd = cnt['divergente'] + cnt['ilegivel']
-        g, txt = 'divergente', f"{nd} de {len(exig)} comprovantes não {'batem' if nd > 1 else 'bate'} com o CT-e — conferir"
+    elif cnt['divergente'] or cnt['ilegivel'] or cnt['ok_ressalva']:
+        nd, nr = cnt['divergente'] + cnt['ilegivel'], cnt['ok_ressalva']
+        partes = ([f"{nd} de {len(exig)} comprovantes não {'batem' if nd > 1 else 'bate'} com o CT-e"] if nd else []) +                  ([f"{nr} de {len(exig)} {'prováveis' if nr > 1 else 'provável'}, com ressalva na leitura"] if nr else [])
+        g, txt = 'divergente', '; '.join(partes) + ' — conferir'
     elif cnt['sem_leitura'] or cnt['aguardando_ia'] or cnt['erro_leitura'] or cnt['sem_ocorrencias']:
         g = 'aguardando'
         if cnt['sem_leitura'] == len(exig):

@@ -15,6 +15,16 @@ A comparação com o CT-e é no CÓDIGO (`conferir`), com as travas que os teste
     17/11: não mudar a regra de cliente nenhum; a Nestlé, que manda só o DACTE carimbado, fica pendente);
   - sem assinatura nem carimbo = não bate.
 Recusa da IA: `fallbacks: "default"` (outro modelo tenta); se ainda assim recusar, o CT-e fica para conferir à mão.
+
+Leitura v2 (04/12/2026, validação de 73 casos à mão): a foto do SSW é pequena (~600×850) e o "0" borrado sai "3";
+o cabeçalho do DACTE às vezes fica coberto pelos canhotos. O DACTE da transportadora traz mais duas identificações do
+CT-e, que agora a IA também copia e o código confere — basta UMA bater:
+  - a CHAVE DE ACESSO do CT-e (44 dígitos, modelo 57): o dígito verificador recusa a leitura errada;
+  - o CÓDIGO DO SSW impresso no quadro do canto ("ABC 123456-7"), letra grande.
+E mais: chave da NF transcrita com um dígito a mais é recuperada pela janela de 44 com DV certo; canhoto de NF com o
+número ilegível conta como canhoto; o veredito novo `ok_ressalva` (provável, mas sem prova completa: "0 borrado" no
+nº do DACTE, canhoto com nº ilegível) NÃO libera — vai para conferir à mão, como o divergente, até a diretoria
+decidir. Leitura antiga (sem `_v`) de CT-e que não deu ok é relida (`imagens_a_ler`).
 """
 import base64
 import io
@@ -25,6 +35,7 @@ from datetime import datetime, timezone
 
 MODELO = os.getenv('COMPROV_IA_MODELO', 'claude-sonnet-5-5')
 ESFORCO = os.getenv('COMPROV_IA_ESFORCO', 'medium')          # o que os testes usaram (Sonnet + faixas: 10/10)
+VERSAO = 2                                   # versão do pedido: leitura mais antiga que esta é relida
 
 PROMPT = """Você lê comprovantes de entrega de uma transportadora. A primeira imagem é o comprovante inteiro; as outras
 são a MESMA imagem cortada em 3 faixas (topo, meio, base) e ampliada, para ler as letras pequenas e a escrita à mão.
@@ -35,10 +46,17 @@ romaneio) — nesse caso diga qual em "documento" e NÃO preencha números de CT
 O canhoto da NF costuma vir de lado (o número da NF escrito na vertical, "NF-e Nº ... SÉRIE ...").
 
 Transcreva SÓ o que está escrito. Não deduza nada. Campo de texto que não dá para ler: string vazia.
-- ctes: o nº (e a série) do CT-e impresso no cabeçalho do DACTE — não o nº do manifesto nem o da coleta.
+- ctes: o nº (e a série) do CT-e impresso no cabeçalho de CADA DACTE da imagem (pode haver mais de um) — não o nº do
+  manifesto, da coleta nem da nota fiscal.
+- chaves_cte: a chave de acesso de cada DACTE (44 dígitos, logo abaixo do código de barras do DACTE; às vezes vem
+  formatada com pontos, barras e traços). Copie só os dígitos, na ordem, um por DACTE. Não confunda com a chave da
+  NF-e (que fica no quadro de documentos/chaves NF-e).
+- ctrcs_impressos: o código do conhecimento impresso no quadro do canto inferior direito do DACTE, acima de
+  "FEC / nnn" (ex.: "ABC 123456-7"). Um por DACTE; se o DACTE não tiver esse quadro, lista vazia.
 - nfs_documentos_originarios: as NFs citadas no DACTE (quadro "documentos originários" ou "chaves NF-e"); se só
   houver a chave de 44 dígitos, copie a chave inteira.
-- canhotos_nf: o nº de cada canhoto de NF que aparece na imagem (o canhoto destacável da nota, não o DACTE).
+- canhotos_nf: TODO canhoto de NF que aparece na imagem (o canhoto destacável da nota, não o DACTE), com o nº de
+  cada um; se o número não der para ler, numero = "" (o canhoto conta mesmo assim).
 - datas_escritas: as datas escritas à mão ou carimbadas (chegada, saída, recebimento)."""
 
 ESQUEMA = {
@@ -48,6 +66,8 @@ ESQUEMA = {
         'ctes': {'type': 'array', 'items': {
             'type': 'object', 'properties': {'serie': {'type': 'string'}, 'numero': {'type': 'string'}},
             'required': ['serie', 'numero'], 'additionalProperties': False}},
+        'chaves_cte': {'type': 'array', 'items': {'type': 'string'}},
+        'ctrcs_impressos': {'type': 'array', 'items': {'type': 'string'}},
         'nfs_documentos_originarios': {'type': 'array', 'items': {'type': 'string'}},
         'canhotos_nf': {'type': 'array', 'items': {
             'type': 'object', 'properties': {'serie': {'type': 'string'}, 'numero': {'type': 'string'}},
@@ -59,7 +79,7 @@ ESQUEMA = {
         'legivel': {'type': 'boolean'},
         'observacao': {'type': 'string'},
     },
-    'required': ['documento', 'ctes', 'nfs_documentos_originarios', 'canhotos_nf', 'tem_assinatura', 'tem_carimbo',
+    'required': ['documento', 'ctes', 'chaves_cte', 'ctrcs_impressos', 'nfs_documentos_originarios', 'canhotos_nf', 'tem_assinatura', 'tem_carimbo',
                  'nome_recebedor', 'datas_escritas', 'legivel', 'observacao'],
     'additionalProperties': False,
 }
@@ -100,6 +120,7 @@ def ler(client, b):
         return {'_recusa': cat or 'sem categoria', '_modelo': r.model, '_uso': uso}
     txt = next((x.text for x in r.content if x.type == 'text'), '')
     d = json.loads(txt)
+    d['_v'] = VERSAO
     d['_modelo'] = r.model
     d['_uso'] = uso
     return d
@@ -114,59 +135,145 @@ def nf_de(s):
     return str(int(d)) if d else None
 
 
+def dv_ok(d):
+    """O dígito verificador (módulo 11, pesos 2–9 da direita) da chave de 44 dígitos de CT-e/NF-e."""
+    if len(d) != 44 or not d.isdigit():
+        return False
+    r = sum(int(c) * p for c, p in zip(reversed(d[:43]), [2, 3, 4, 5, 6, 7, 8, 9] * 6)) % 11
+    return int(d[43]) == (0 if r < 2 else 11 - r)
+
+
+def nct_da_chave(s):
+    """Nº do CT-e pela chave de acesso — só chave de CT-e (modelo 57) com o DV certo; senão None."""
+    d = re.sub(r'\D', '', str(s or ''))
+    return str(int(d[25:34])) if dv_ok(d) and d[20:22] == '57' else None
+
+
+def codigo_ctrc(s):
+    """O código do CT-e no SSW só com letras e dígitos: 'ABC 123456-7' → 'ABC1234567'."""
+    return re.sub(r'[^A-Z0-9]', '', str(s or '').upper())
+
+
+def nfs_citadas(xs):
+    """As NFs citadas no DACTE. Chave de 44 → nº; com dígito(s) a mais, a janela de 44 com o DV certo; nº curto
+    (até 9 dígitos) → ele mesmo. Sequência que não é nada disso fica de fora (não inventa NF para cobrar canhoto)."""
+    out = set()
+    for x in xs or []:
+        d = re.sub(r'\D', '', str(x or ''))
+        if not d:
+            continue
+        if len(d) <= 9:
+            out.add(str(int(d)))
+        elif len(d) == 44:
+            out.add(str(int(d[25:34])))
+        elif len(d) > 44:
+            for i in range(len(d) - 43):
+                if dv_ok(d[i:i + 44]):
+                    out.add(str(int(d[i + 25:i + 34])))
+                    break
+    return out
+
+
+def _zero_borrado(lido, certo):
+    """O nº lido difere do certo só por '0' lido como '3' (cópia borrada do SSW: 000.000.314 → 000.003.314)."""
+    a, b = lido.zfill(9), certo.zfill(9)
+    return len(a) == len(b) == 9 and a != b and all(x == y or (x == '3' and y == '0') for x, y in zip(a, b))
+
+
+def _um_digito(a, b):
+    return len(a) == len(b) and sum(x != y for x, y in zip(a, b)) == 1
+
+
+DOCS = ('DACTE', 'canhoto NF', 'DACTE + canhoto NF')
+
+
 def conferir(leituras, cte, exige):
-    """As leituras de todas as imagens do CT-e × o CT-e do sistema (`cte`: nf, num do DACTE). → (veredito, motivo)
-    ok · canhoto_pendente · divergente · ilegivel. `exige`: nf_cte (canhoto da NF + DACTE) ou nf (só o canhoto)."""
+    """As leituras de todas as imagens do CT-e × o CT-e do sistema (`cte`: nf, num do DACTE, cte = código do SSW).
+    → (veredito, motivo): ok · ok_ressalva · canhoto_pendente · divergente · ilegivel.
+    `exige`: nf_cte (canhoto da NF + DACTE) ou nf (só o canhoto). `ok_ressalva` não libera: conferir à mão."""
     ls = [l for l in leituras if l and not l.get('_recusa') and not l.get('_erro')]
     if not ls:
         return 'ilegivel', 'a IA não leu nenhuma imagem deste CT-e — conferir à mão'
     if not any(l.get('legivel') for l in ls):
         return 'ilegivel', 'imagem ilegível — conferir à mão'
     docs = {l.get('documento') for l in ls}
-    validos = [l for l in ls if l.get('documento') in ('DACTE', 'canhoto NF', 'DACTE + canhoto NF')]
+    # manifesto nunca vale (ele lista as chaves e os códigos dos CT-e); "outro" só se tiver canhoto de NF
+    validos = [l for l in ls if l.get('documento') in DOCS or (l.get('documento') == 'outro' and l.get('canhotos_nf'))]
     if not validos:
         return 'divergente', f"a imagem não é DACTE nem canhoto de NF ({', '.join(sorted(d or '?' for d in docs))})"
-    com_dacte = [l for l in validos if 'DACTE' in (l.get('documento') or '')]
-    ctes = {nf_de(x.get('numero')) for l in com_dacte for x in (l.get('ctes') or [])} - {None}
-    canh = {nf_de(x.get('numero')) for l in validos for x in (l.get('canhotos_nf') or [])} - {None}
-    dacte_nfs = {nf_de(x) for l in com_dacte for x in (l.get('nfs_documentos_originarios') or [])} - {None}
-    assinado = any(l.get('tem_assinatura') or l.get('tem_carimbo') for l in validos)
-    nf, num = nf_de(cte.get('nf')), nf_de(cte.get('num'))
-    nfs = (dacte_nfs | {nf}) - {None}
-    if not assinado:
+    com_dacte = [l for l in validos if 'DACTE' in (l.get('documento') or '') or l.get('chaves_cte')
+                 or l.get('ctrcs_impressos')]
+    nf, num, codigo = nf_de(cte.get('nf')), nf_de(cte.get('num')), codigo_ctrc(cte.get('cte'))
+    cab = {nf_de(x.get('numero')) for l in com_dacte for x in (l.get('ctes') or [])} - {None}
+    chv = {nct_da_chave(x) for l in com_dacte for x in (l.get('chaves_cte') or [])} - {None}
+    cod = {codigo_ctrc(x) for l in com_dacte for x in (l.get('ctrcs_impressos') or [])} - {''}
+    por = [n for n, ok in (('cabeçalho', bool(num) and num in cab), ('chave', bool(num) and num in chv),
+                           ('código SSW', bool(codigo) and codigo in cod)) if ok]
+    dacte_ok = bool(por)
+    outro = bool(chv or cod) and not dacte_ok            # chave/código legíveis, e de outro CT-e
+    canh = [str(x.get('numero') or '') for l in validos for x in (l.get('canhotos_nf') or [])]
+    canh_n = {nf_de(x) for x in canh} - {None}
+    canh_sem = sum(1 for x in canh if not nf_de(x))
+    nfs = (nfs_citadas([x for l in com_dacte for x in (l.get('nfs_documentos_originarios') or [])]) | {nf}) - {None}
+    if not any(l.get('tem_assinatura') or l.get('tem_carimbo') for l in validos):
         return 'divergente', 'sem assinatura nem carimbo'
-    if ctes and num and num not in ctes:
-        return 'divergente', f"o DACTE da imagem é o {', '.join(sorted(ctes))}, não o {num}"
-    if canh and nfs and not (canh & nfs):
-        return 'divergente', (f"o canhoto é da NF {', '.join(sorted(canh))}, que não é deste CT-e "
-                              f"(NF {', '.join(sorted(nfs))})")
-    dacte_ok = bool(num) and num in ctes
-    if exige == 'nf_cte' and not dacte_ok:
-        if not com_dacte:
+    ressalva = None
+    if not dacte_ok and (exige == 'nf_cte' or outro):
+        quase = sorted(x for x in cab if num and _zero_borrado(x, num))
+        if exige == 'nf_cte' and quase and nf in canh_n and not outro:
+            # só com o canhoto da NF deste CT-e na mesma foto, lido exato: é ele que amarra a foto à carga certa
+            ressalva = f"DACTE lido {quase[0]} ≈ {num} (cópia borrada: 0 lido como 3)"
+        elif outro:
+            return 'divergente', f"o DACTE da imagem é de outro CT-e ({', '.join(sorted(cod or chv))}), não o {codigo or num}"
+        elif cab and num:
+            return 'divergente', f"o DACTE da imagem é o {', '.join(sorted(cab))}, não o {num}"
+        elif not com_dacte:
             return 'divergente', 'falta o DACTE (só veio o canhoto da NF)'
-        return 'divergente', ('o nº do DACTE não aparece na imagem' if not num else
-                              f"o nº do DACTE {num} não aparece na imagem")
-    sem = nfs - canh
-    if not canh:
-        return 'canhoto_pendente', (f"DACTE {num} carimbado/assinado, sem canhoto da NF" if dacte_ok
+        else:
+            return 'divergente', ('o nº do DACTE não aparece na imagem' if not num else
+                                  f"o nº do DACTE {num} não aparece na imagem")
+    bate = canh_n & nfs
+    if canh_n and not bate and not canh_sem:
+        perto = sorted({c for c in canh_n for n in nfs if _um_digito(c, n)})
+        if perto:
+            return 'divergente', (f"o canhoto da NF {', '.join(perto)} difere 1 dígito da NF do CT-e "
+                                  f"({', '.join(sorted(nfs))}) — provável erro de leitura, conferir à mão")
+        return 'divergente', (f"o canhoto é da NF {', '.join(sorted(canh_n))}, que não é deste CT-e "
+                              f"(NF {', '.join(sorted(nfs))})")
+    via = '' if not por or 'cabeçalho' in por else f" (pel{'a' if por[0] == 'chave' else 'o'} {por[0]})"
+    dacte_txt = f"DACTE {num}{via}" if dacte_ok else ''
+    if not canh_n and not canh_sem:
+        if ressalva:                         # sem canhoto não há o que amarre a leitura borrada
+            return 'divergente', f"o nº do DACTE {num} não aparece na imagem"
+        return 'canhoto_pendente', (f"{dacte_txt} carimbado/assinado, sem canhoto da NF" if dacte_ok
                                     else 'sem canhoto da NF')
-    if sem:
-        return 'canhoto_pendente', (f"canhoto da NF {', '.join(sorted(canh & nfs))}; falta o da NF "
-                                    f"{', '.join(sorted(sem))}")
-    return 'ok', (f"DACTE {num} + canhoto da NF {', '.join(sorted(canh))}" if exige == 'nf_cte'
-                  else f"canhoto da NF {', '.join(sorted(canh))}")
+    falta = nfs - canh_n
+    if falta and canh_sem >= len(falta):
+        partes = ([ressalva] if ressalva else ([dacte_txt] if dacte_txt else [])) + \
+                 ([f"canhoto da NF {', '.join(sorted(bate))}"] if bate else []) + \
+                 [f"{canh_sem} canhoto{'s' if canh_sem > 1 else ''} com o nº ilegível"]
+        return 'ok_ressalva', ' + '.join(partes) + ' — conferir à mão'
+    if falta:
+        return 'canhoto_pendente', (f"canhoto da NF {', '.join(sorted(bate))}; falta o da NF "
+                                    f"{', '.join(sorted(falta))}")
+    if ressalva:
+        return 'ok_ressalva', f"{ressalva} + canhoto da NF {', '.join(sorted(bate))} — conferir à mão"
+    return 'ok', (f"{dacte_txt} + canhoto da NF {', '.join(sorted(bate))}" if exige == 'nf_cte' and dacte_ok
+                  else f"canhoto da NF {', '.join(sorted(bate))}")
 
 
 # ── banco ────────────────────────────────────────────────────────────────────────────────────────────
 def imagens_a_ler(cur, limite, ctrcs):
-    """As imagens ainda não lidas dos CT-e em `ctrcs` (os dos saldos programados). Foto de saldo que já foi pago
-    não é lida: não serve para nada (03/12/2026 — a 1ª rodada leu o acumulado desde 17/11)."""
+    """As imagens a ler dos CT-e em `ctrcs` (os dos saldos programados): as não lidas e, depois, as lidas por um
+    pedido mais antigo (`_v` < VERSAO) de CT-e que ainda não deu ok. Foto de saldo que já foi pago não é lida: não
+    serve para nada (03/12/2026 — a 1ª rodada leu o acumulado desde 17/11)."""
     if not ctrcs:
         return []
     cur.execute("""SELECT i.sha256, i.arquivo FROM comprov_imagem i
-                    WHERE i.leitura IS NULL
-                      AND i.sha256 IN (SELECT unnest(imagens) FROM comprov_cte WHERE ctrc = ANY(%s))
-                    ORDER BY i.recebida_em LIMIT %s""", (sorted(ctrcs), limite))
+                    WHERE i.sha256 IN (SELECT unnest(imagens) FROM comprov_cte
+                                        WHERE ctrc = ANY(%s) AND (veredito IS NULL OR veredito <> 'ok'))
+                      AND (i.leitura IS NULL OR COALESCE(i.leitura->>'_v', '1')::int < %s)
+                    ORDER BY (i.leitura IS NOT NULL), i.recebida_em LIMIT %s""", (sorted(ctrcs), VERSAO, limite))
     return cur.fetchall()
 
 
@@ -194,30 +301,27 @@ def gravar_leitura_ia(cur, sha, leitura):
 
 
 def ctes_a_conferir(cur):
-    """CT-e com comprovante e sem veredito, cujas imagens já foram todas lidas pela IA."""
-    cur.execute("""SELECT c.ctrc, c.imagens, array_agg(i.leitura) AS leituras
+    """CT-e com comprovante cujas imagens já foram todas lidas pela IA, com o veredito atual. Todos, não só os sem
+    veredito: a comparação é código, e quando ela melhora o veredito de quem já foi lido muda junto."""
+    cur.execute("""SELECT c.ctrc, c.veredito, c.motivo, array_agg(i.leitura) AS leituras
                      FROM comprov_cte c JOIN comprov_imagem i ON i.sha256 = ANY(c.imagens)
-                    WHERE c.tem_comprovante AND c.veredito IS NULL AND cardinality(c.imagens) > 0
-                    GROUP BY c.ctrc, c.imagens
+                    WHERE c.tem_comprovante AND cardinality(c.imagens) > 0
+                    GROUP BY c.ctrc, c.veredito, c.motivo
                    HAVING bool_and(i.leitura IS NOT NULL)""")
-    return [(r[0], [l if isinstance(l, dict) else json.loads(l) for l in r[2]]) for r in cur.fetchall()]
-
-
-def gravar_veredito(cur, ctrc, veredito, motivo):
-    cur.execute("UPDATE comprov_cte SET veredito = %s, motivo = %s, conferido_em = NOW() WHERE ctrc = %s",
-                (veredito, (motivo or '')[:300], ctrc))
+    return [(r[0], r[1], r[2], [l if isinstance(l, dict) else json.loads(l) for l in r[3]]) for r in cur.fetchall()]
 
 
 def conferir_lidos(get_db, pacote, regs, grupos):
-    """O veredito dos CT-e que já têm todas as imagens lidas e ainda estão sem veredito. Só código, sem chamar a
-    IA (sem custo): roda no fim de cada rodada e ao subir o servidor (03/12/2026: a 1ª rodada foi parada no meio e
-    as imagens lidas ficaram sem veredito). → {veredito: n}"""
+    """O veredito dos CT-e que já têm todas as imagens lidas — grava só o que mudou. Só código, sem chamar a IA
+    (sem custo): roda no fim de cada rodada e ao subir o servidor (03/12/2026: a 1ª rodada foi parada no meio e as
+    imagens lidas ficaram sem veredito; 04/12: a comparação v2 refaz o veredito do que já foi lido).
+    → {veredito: n} dos que mudaram"""
     import comprovantes as cp
     out = {}
     conn = get_db()
     try:
         with conn.cursor() as cur:
-            for ctrc, leituras in ctes_a_conferir(cur):
+            for ctrc, v_atual, mot_atual, leituras in ctes_a_conferir(cur):
                 e = pacote['ctes'].get(ctrc)
                 if not e:                                # sem o CT-e no BI não há NF nem DACTE para comparar
                     continue
@@ -225,8 +329,9 @@ def conferir_lidos(get_db, pacote, regs, grupos):
                 if exige == 'nenhum':
                     continue
                 v, mot = conferir(leituras, e, exige)
-                gravar_veredito(cur, ctrc, v, mot)
-                out[v] = out.get(v, 0) + 1
+                if (v, (mot or '')[:300]) != (v_atual, mot_atual):
+                    gravar_veredito(cur, ctrc, v, mot)
+                    out[v] = out.get(v, 0) + 1
         conn.commit()
     finally:
         conn.close()
