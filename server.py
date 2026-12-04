@@ -1226,7 +1226,37 @@ def _crm_descargas_anexos(linhas):
     for l in linhas:
         l['anexos'] = (por or {}).get(l.get('ctrc')) or []
         l['anexos_ok'] = por is not None
+    # o e-mail "Reembolso Carregamento Pallets" da carga (robô email_reembolso, 04/12/2026): ocorrência, aprovado,
+    # cancelado e os avisos; os anexos do e-mail entram pela carga B10, mesmo que o CT-e da linha mude depois
+    try:
+        import email_reembolso as er
+        b10s = {b for l in linhas for b in str(l.get('transporte') or '').replace(' ', '').split(',') if b}
+
+        def _ler(cur):
+            info = er.por_b10(cur, b10s)
+            return info, er.anexos_por_uid(cur, [u for r in info.values() for u in r['anexos_uid']])
+        if b10s:
+            info, anx = _acomp_db(_ler)
+            er.na_linha(linhas, info, anx)
+    except Exception as e:
+        print(f'[crm descargas] e-mails de reembolso: {e}')
     return linhas
+
+
+def _email_reembolso_linhas():
+    """Para o robô dos e-mails de reembolso: as linhas da aba Descargas (o CT-e de cada carga, com o digitado
+    à mão) e os índices dos CT-e da Nestlé (a carga B10 ainda sem pagamento no 477)."""
+    import crm_descargas as cd
+    dd = cd.dados(_crm_dax_dre, _crm_dax_op)
+    return cd.montar(dd, _crm_marcacoes('descargas')), dd['idx']
+
+
+def _email_reembolso_salvar(cur, *a):
+    import acompanhamento as ac
+    if not _ACOMP_TABELAS['ok']:
+        ac.garantir_tabelas(cur)
+        _ACOMP_TABELAS['ok'] = True
+    return ac.salvar_anexo(cur, *a)
 
 
 def _crm_descargas_gravar_custos(cur, dados, chaves, valor, da_carteira, por, antes_out):
@@ -13317,6 +13347,18 @@ if __name__ == '__main__':
         _th_f477.Thread(target=foto_477.loop, args=(_foto_477_ler, get_db), daemon=True, name='Foto477').start()
     else:
         print("ℹ️  Foto do 477 desligada (FOTO_477)")
+
+    # E-mails "Reembolso Carregamento Pallets" da caixa do CRM → comprovante na aba Descargas Nestlé (04/12/2026).
+    # Liga só com a credencial do Gmail (docker secret); `EMAIL_REEMBOLSO=false` desliga.
+    import email_reembolso
+    if email_reembolso.ligado():
+        import threading as _th_er
+        import acompanhamento as _ac_er
+        _th_er.Thread(target=email_reembolso.loop,
+                      args=(get_db, _email_reembolso_linhas, _email_reembolso_salvar, _ac_er.excluir_anexo),
+                      daemon=True, name='EmailReembolso').start()
+    else:
+        print("ℹ️  Robô dos e-mails de reembolso desligado (sem credencial do Gmail ou EMAIL_REEMBOLSO=false)")
 
     # Boot do worker de rastreamento
     if os.getenv('START_WORKER', '').lower() == 'true':

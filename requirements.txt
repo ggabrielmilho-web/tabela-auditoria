@@ -18,14 +18,18 @@ docxtpl==0.20.2
 PyMuPDF==1.28.2
 mammoth==1.13.0
 openpyxl==3.1.5
+# robô dos e-mails de reembolso (04/12/2026): só o token da Service Account; o Gmail vai por REST com o requests
+google-auth==2.49.2
 
 # ── dependências delas (o mesmo pip freeze) ──
 annotated-types==0.8.0
 anyio==4.15.1
 blinker==1.9.0
 certifi==2026.7.22
+cffi==2.0.0
 charset-normalizer==3.5.2
 click==8.5.0
+cryptography==46.0.6
 cobble==0.1.4
 et_xmlfile==2.0.0
 h11==0.16.0
@@ -41,6 +45,9 @@ lxml==6.1.3
 MarkupSafe==3.0.4
 packaging==26.3
 pillow==12.3.0
+pyasn1==0.6.3
+pyasn1_modules==0.4.2
+pycparser==2.23
 pydantic==2.13.5
 pydantic_core==2.46.5
 sniffio==1.3.1

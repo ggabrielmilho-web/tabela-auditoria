@@ -309,8 +309,13 @@
   var CARDS_ANX = [
     { id: 'dc:anx', t: 'Comprovante descarga', cor: 'ciano',
       d: 'descargas cujo CT-e tem comprovante anexado na aba Acompanhamento (no CT-e ou na viagem toda)',
-      f: function (l) { return anexosDe(l).length > 0; } }
+      f: function (l) { return anexosDe(l).length > 0; } },
+    // o e-mail "Reembolso Carregamento Pallets" da carga (robô, 04/12/2026): aprovado ≠ formulário ≠ pago, cancelado…
+    { id: 'dc:reemb', t: 'Reembolso a conferir', cor: 'vermelho',
+      d: 'o e-mail de reembolso da carga tem aviso: valor aprovado pela Nestlé diferente do formulário ou do pago no 477, pedido cancelado, ou print que a leitura não conferiu',
+      f: function (l) { return avisosReemb(l).length > 0; } }
   ];
+  function avisosReemb(l) { return (l && l.reembolso && Array.isArray(l.reembolso.avisos)) ? l.reembolso.avisos : []; }
   // farol da aba Descargas: vazio = A validar, VALIDADO, NAO_TRATAR ("não é dela, não vai tratar", 03/12/2026)
   function rotFarol(v) { return v === 'VALIDADO' ? 'Validado' : v === 'NAO_TRATAR' ? 'Não tratar' : 'A validar'; }
   function cardDC(id) { return CARDS_DC.concat(CARDS_ANX).find(function (c) { return c.id === id; }); }
@@ -671,7 +676,9 @@
       if (!ax.length) return '<td class="dim" title="' + esc(l.anexos_ok === false ? 'não deu para ler os anexos do Acompanhamento agora'
         : l.ctrc ? 'nenhum comprovante anexado no Acompanhamento para ' + l.ctrc : 'sem CT-e: não dá para achar o comprovante') + '"><span class="vazio">'
         + (l.anexos_ok === false ? '?' : '—') + '</span></td>';
-      return '<td title="' + esc(ax.map(function (a) { return a.nome; }).join(' · ')) + '"><a href="#" data-abre="' + esc(l.chave) + '">📎 ' + ax.length + '</a></td>';
+      var av = avisosReemb(l);
+      return '<td title="' + esc(av.concat(ax.map(function (a) { return a.nome; })).join(' · ')) + '"><a href="#" data-abre="' + esc(l.chave) + '">📎 ' + ax.length + '</a>'
+        + (av.length ? ' <span class="marca" style="color:var(--red)">⚠</span>' : '') + '</td>';
     }
     if (c === 'CT-e') return '<td class="mono" title="' + esc((l.cte_criterio || '') + (l.cte ? ' · nº ' + l.cte : '')) + '">'
       + (l.ctrc ? esc(l.ctrc) + (l.cte_manual ? ' <span class="marca" title="digitado à mão">✎</span>' : '') : '<span class="vazio">—</span>') + '</td>';
@@ -1196,7 +1203,7 @@
         + 'Custo extra desta tabela — ele fica no CT-e da aba Nestlé: '
         + '<a href="/crm-documentos?carteira=nestle&busca=' + encodeURIComponent(l.ctrc) + '" target="_blank">abrir ' + esc(l.ctrc) + ' ↗</a></div></div>';
     }
-    if (l.ctrc) h += comprovanteHTML(l);
+    if (l.ctrc || l.reembolso) h += comprovanteHTML(l);
     var marcados = S.cfg.campos.filter(function (f) { return l.campos[f.id]; });
     h += '<div class="bloco"><h3>Marcação (edite na tabela)</h3>'
       + (marcados.length ? kv(marcados.map(function (f) { return [f.rotulo, f.tipo === 'farol' ? rotFarol(l.campos[f.id]) : txtCampo(l.campos[f.id])]; }))
@@ -1216,8 +1223,33 @@
             + (a.descr ? '<div>' + esc(a.descr) + '</div>' : '')
             + '<div class="q">' + esc(a.em || '') + (a.por ? ' · ' + esc(a.por) : '') + ' · ' + (a.cte ? 'do CT-e ' + esc(a.cte) : 'da viagem toda') + '</div></li>';
         }).join('') + '</ul>';
-    return '<div class="bloco"><h3>Comprovante de descarga</h3>' + corpo
-      + '<div class="nota" style="margin-top:6px">Anexar e excluir: na aba Acompanhamento, na viagem do CT-e.</div></div>';
+    return reembolsoHTML(l) + '<div class="bloco"><h3>Comprovante de descarga</h3>' + corpo
+      + '<div class="nota" style="margin-top:6px">Anexar e excluir: na aba Acompanhamento, na viagem do CT-e. '
+      + 'Os do e-mail de reembolso o robô grava sozinho.</div></div>';
+  }
+  // o pedido de reembolso que chegou por e-mail (robô, 04/12/2026): a ocorrência e o aprovado foram lidos do print
+  // pela IA (duas leituras iguais); o que diverge vira aviso — quem decide é ela, olhando o print
+  function reembolsoHTML(l) {
+    var r = l.reembolso;
+    if (!r) return '';
+    var f = r.formulario || {}, st = r.ia_status;
+    var leitura = st === 'ok' ? 'lidos do print do portal (duas leituras iguais)'
+      : st === 'sem_aprovacao' ? 'o print não mostra a aprovação' : st === 'conferir' ? 'a leitura não conferiu — olhar o print'
+      : st === 'sem_print' ? 'o e-mail não trouxe print do portal' : st === 'desligada' ? 'leitura do print desligada'
+      : st === 'erro' ? 'a IA não conseguiu ler o print' : '';
+    return '<div class="bloco"><h3>E-mail de reembolso</h3>'
+      + avisosReemb(l).map(function (t) { return '<div class="aviso-div">' + esc(t) + '</div>'; }).join('')
+      + kv([['Recebido', r.recebido_em + (r.pedidos > 1 ? ' (' + r.pedidos + ' pedidos)' : '')],
+            ['Carga', r.b10], ['Ocorrência Nestlé', r.ocorrencia || '—'],
+            ['Aprovado pela Nestlé', r.aprovado != null ? 'R$ ' + moeda(r.aprovado) : '—'],
+            ['Solicitado', r.solicitado != null ? 'R$ ' + moeda(r.solicitado) : null],
+            ['Valor no formulário', f.valor != null ? 'R$ ' + moeda(f.valor) : null],
+            ['Pago no 477', l.frete ? 'R$ ' + moeda(l.frete) : null],
+            ['Leitura do print', leitura],
+            ['Motorista', f.motorista], ['Placas', [f.cavalo, f.carreta].filter(Boolean).join(' / ')],
+            ['Carregamento', [f.local, f.emitente].filter(Boolean).join(' · ')],
+            ['Cancelado', r.cancelado_em ? 'por e-mail em ' + r.cancelado_em : null]].filter(function (p) { return p[1]; }))
+      + '</div>';
   }
   function gavetaHTML(j) {
     var l = j.linha, h = '';
