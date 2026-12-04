@@ -335,7 +335,19 @@
   // clique, às vezes dias depois).
   var PLANILHA = 'Planilha TRACKING';
   function ehPortal(f) { return String(f || '').indexOf('Portal') === 0; }
+  // A baixa de entrega do SSW lançada DEPOIS do status marcado vence (04/12/2026): o status marcado ("Carga na Rizza",
+  // "Em descarga"…) não fica esquecido depois da entrega. Marcado depois da baixa (corrigir baixa errada) vale o marcado.
+  // O da planilha TRACKING é foto antiga: a baixa sempre vence. Portal da Ypê não entra (é "a confirmar").
+  function baixaVence(c) {
+    var e = c.ssw.entrega;
+    if (!e || !e.data || ehPortal(e.fonte) || c.m.status === 'ENTREGUE') return false;
+    if ((c.fontes || {}).status === PLANILHA) return true;
+    var marcado = (c.quando || {}).status;
+    return !marcado || (e.inc || e.data) >= marcado;
+  }
   function statusDe(c) {
+    if (c.m.status && baixaVence(c)) return { cod: 'ENTREGUE', sug: false, origem: 'ssw',
+      por: c.ssw.status_por + ' — veio depois do status marcado "' + ((S.st[c.m.status] || {}).rot || c.m.status) + '"' };
     if (c.m.status) return { cod: c.m.status, sug: false, origem: (c.fontes || {}).status === PLANILHA ? 'planilha' : 'marcada' };
     if (c.m.entrega) return { cod: 'ENTREGUE', sug: false, origem: (c.fontes || {}).entrega === PLANILHA ? 'planilha' : 'marcada' };
     var e = c.ssw.entrega;
@@ -1053,6 +1065,7 @@
   // status: o que é e de onde vem (o SSW sugere Carregando, Em trânsito, No cliente e Entregue; o resto quem marca é a pessoa)
   var INFO_STATUS = {
     CARREGANDO: 'Viagens que ainda não saíram: o SSW tem o manifesto, mas não tem a saída. Também entram os CT-e sem manifesto.',
+    CARGA_RIZZA: 'Marcado na tela: a carga desengatou ou foi descarregada no armazém da Rizza e ainda não seguiu para o cliente.',
     TRANSITO: 'Viagens que já saíram e ainda não chegaram ao cliente (manifesto em trânsito no SSW).',
     NO_CLIENTE: 'O caminhão chegou ao cliente (chegada do manifesto no SSW), mas a entrega ainda não foi registrada.',
     REAGENDADO: 'Marcado na tela: a entrega foi reagendada.',
@@ -1093,7 +1106,7 @@
   // o "i" de cada coluna: de onde vem o dado (pedido de 27/11/2026)
   var DICAS = {
     'Viagem / CT-e': 'A viagem é o ÚLTIMO MANIFESTO do CT-e no SSW (a mesma âncora do Embarques) e abre os CT-e dela. CT-e sem manifesto ficam juntos pela placa da coleta e o dia.\n🗺️ mapa e 🛣️ ficha: a carga que o Embarques abriu para o manifesto (apagados = ainda não abriu).\nEntram todos os CT-e do mês, menos complementar, substituto e RPS (fica o RPS da Nestlé em Contagem).',
-    'Status': 'Cheio = marcado na tela ou vindo da planilha TRACKING (vale sempre). Com entrega (planilha, marcada ou baixa do SSW) = Entregue.\nTracejado = sugerido pelo SSW: chegada do manifesto no relatório 200 → No cliente; saída no 200 → Em trânsito; senão Carregando.\nNa viagem aparece o status do CT-e menos adiantado.',
+    'Status': 'Cheio = marcado na tela ou vindo da planilha TRACKING. Uma baixa de entrega no SSW lançada depois dele vira Entregue sozinha; marcado depois da baixa, vale o marcado. Com entrega (planilha, marcada ou baixa do SSW) = Entregue.\nTracejado = sugerido pelo SSW: chegada do manifesto no relatório 200 → No cliente; saída no 200 → Em trânsito; senão Carregando.\nNa viagem aparece o status do CT-e menos adiantado.',
     'Cliente': 'Quem paga o frete: o pagador do CT-e no SSW (relatório 455).\n"Agrupar por cliente" junta pela raiz do CNPJ e pelos grupos econômicos.\nLima e Pergher: o CT-e FOB (selo FOB, frete pago pelo destinatário) fica no cliente Lima, para a viagem aparecer inteira.',
     'Destinatário': 'Destinatário do CT-e no SSW (relatório 455). Na viagem com vários, mostra quantos.',
     'Pedido': 'Pedido do cliente lido na observação do CT-e no SSW ("PEDIDO DE COMPRA", "PEDIDO", "O.C.").\nYpê: sem pedido na observação, o Nº do Pedido Cliente do portal MultiTMS (selo Ypê).',

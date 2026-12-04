@@ -44,7 +44,10 @@ TIPOS_FORA = {'COMPLEMENTAR FRETE', 'SUBSTITUTO'}
 # mostra o status do CT-e MENOS adiantado, que é o que ainda pede atenção.
 STATUS = [
     {'cod': 'CARREGANDO',  'rot': 'Carregando',            'cor': 'cinza',    'ordem': 1},
-    {'cod': 'TRANSITO',    'rot': 'Em trânsito',           'cor': 'azul',     'ordem': 2},
+    # 04/12/2026, pedido da operação: carga que desengatou ou descarregou no armazém da Rizza e ainda vai seguir.
+    # Só marcado na tela (o SSW não prova). Ordem entre Carregando e Em trânsito: parada, pede atenção.
+    {'cod': 'CARGA_RIZZA', 'rot': 'Carga na Rizza',        'cor': 'roxo',     'ordem': 1.5},
+    {'cod': 'TRANSITO',   'rot': 'Em trânsito',           'cor': 'azul',     'ordem': 2},
     {'cod': 'NO_CLIENTE',  'rot': 'No cliente',            'cor': 'ciano',    'ordem': 3},
     {'cod': 'REAGENDADO',  'rot': 'Reagendado',            'cor': 'amarelo',  'ordem': 3},
     {'cod': 'PERDEU_AGENDA', 'rot': 'Perda de agendamento', 'cor': 'laranja', 'ordem': 3},
@@ -173,7 +176,9 @@ def entrega_do_ssw(ocorrencias_01, emissao):
     if scan and d and emissao and d == emissao:
         return {'data': None, 'fonte': fonte, 'lida': d,
                 'aviso': f'o SSWScan leu {d[8:10]}/{d[5:7]} no canhoto, o dia da emissão — confira a data real'}
-    return {'data': d, 'fonte': fonte, 'hora': str(o.get('oc') or '')[11:16] or None}
+    # `inc` = quando a baixa entrou no SSW: a tela compara com a hora do status marcado (vale o mais recente)
+    return {'data': d, 'fonte': fonte, 'hora': str(o.get('oc') or '')[11:16] or None,
+            'inc': str(o.get('inc') or '')[:16] or None}
 
 
 # ── Leitura do BI ─────────────────────────────────────────────────────────────
@@ -736,6 +741,7 @@ def montar(d, marc, crm=None, grupos=None, hoje=None, vinc=None):
                     'entrega': ent, 'status': sug, 'status_por': por, 'avisos': avisos},
             'crm': k_crm or None,
             'm': mk.get('campos') or {}, 'por': mk.get('por'), 'em': mk.get('em'), 'fontes': mk.get('fontes') or {},
+            'quando': mk.get('quando') or {},
         })
         if vid not in viagens:
             viagens[vid] = {
@@ -984,15 +990,18 @@ def marcacoes(cur, chaves=None):
         cur.execute(sql)
     else:
         cur.execute(sql + ' WHERE chave = ANY(%s)', (list(chaves),))
-    out = {k: {'campos': c or {}, 'em': e, 'por': p, 'fontes': {}} for k, c, e, p in cur.fetchall()}
+    out = {k: {'campos': c or {}, 'em': e, 'por': p, 'fontes': {}, 'quando': {}} for k, c, e, p in cur.fetchall()}
     if not out:
         return out
-    # quem gravou cada campo por último ("Planilha TRACKING" = veio da importação da planilha): a tela mostra
-    # de onde veio a entrega/agenda/status de cada CT-e
-    cur.execute("""SELECT DISTINCT ON (chave, campo) chave, campo, por FROM acomp_log
+    # quem gravou cada campo por último ("Planilha TRACKING" = veio da importação da planilha) e quando (Brasília,
+    # 'AAAA-MM-DDTHH:MM'): a tela mostra de onde veio cada campo, e a baixa de entrega do SSW posterior ao status
+    # marcado vence o status (04/12/2026)
+    cur.execute("""SELECT DISTINCT ON (chave, campo) chave, campo, por,
+                          to_char(em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD"T"HH24:MI') FROM acomp_log
                     WHERE chave = ANY(%s) ORDER BY chave, campo, em DESC, id DESC""", (list(out),))
-    for k, campo, por in cur.fetchall():
+    for k, campo, por, quando in cur.fetchall():
         out[k]['fontes'][campo] = por
+        out[k]['quando'][campo] = quando
     return out
 
 
