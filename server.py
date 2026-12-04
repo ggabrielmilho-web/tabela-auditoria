@@ -6095,6 +6095,49 @@ def _query_conhecimentos_periodo(start, end):
     return cols, data
 
 
+def _foto_477_ler(ref):
+    """O 477 de uma competência ('AAAA/MM') para a foto diária: o evento e o grupo como a DRE os enxerga."""
+    campos = {'empresa': 'empresa', 'numlancto': 'numlancto', 'parcela': 'parcela', 'evento': 'evento',
+              'fornecedor': 'nome_fornecedor', 'historico': 'historico_despesa', 'nfiscal': 'nfiscal',
+              'vlr_final': 'vlr_final', 'inclusao': 'inclusao', 'login': 'login', 'sit_des': 'sit_des',
+              'imp': 'data_importacao'}
+    sel = ', '.join(f'"{k}", {_D477}[{c}]' for k, c in campos.items())
+    ref_dax = ref.replace('"', '')
+    dax = (f'EVALUATE SELECTCOLUMNS(FILTER({_D477}, {_D477}[REF] = "{ref_dax}"), {sel}, '
+           f'"descr_evento", {_dax_evento_dre()})')
+    result = execute_dax(get_token(), dax, dataset_id=CONFIG['dre_dataset_id'])
+    linhas = clean_rows(result.get('results', [{}])[0].get('tables', [{}])[0].get('rows', []))
+    imp = max((str(l.get('imp') or '') for l in linhas), default='') or None
+    for l in linhas:
+        l['grupo'], l['subgrupo'] = MAPA_DRE.get(l.get('descr_evento'), (None, None))
+    return linhas, imp
+
+
+@app.route('/api/dre/fotos-477')
+@page_required('dre')
+def api_dre_fotos_477():
+    """O que mudou no 477 de uma competência entre duas fotos diárias (foto_477.py).
+    ?ref=AAAA-MM [&de=AAAA-MM-DD&ate=AAAA-MM-DD]; sem de/ate, as duas últimas fotos."""
+    import foto_477
+    from datetime import date as _date
+    ref = (request.args.get('ref') or '').replace('-', '/')
+    if not re.fullmatch(r'\d{4}/\d{2}', ref):
+        return jsonify({'ok': False, 'error': 'Informe ref=AAAA-MM'}), 400
+    try:
+        de = _date.fromisoformat(request.args['de']) if request.args.get('de') else None
+        ate = _date.fromisoformat(request.args['ate']) if request.args.get('ate') else None
+    except ValueError:
+        return jsonify({'ok': False, 'error': 'de/ate no formato AAAA-MM-DD'}), 400
+    conn = get_db()
+    try:
+        with conn, conn.cursor() as cur:
+            r = foto_477.comparar(cur, ref, de, ate)
+            r['fotos'] = [{'dia': str(d), 'importado_em': i, 'linhas': n, 'total': t} for d, i, n, t in foto_477.dias(cur, ref)]
+    finally:
+        conn.close()
+    return jsonify(dict(r, ok=True))
+
+
 @app.route('/api/dre/detalhamento')
 @page_required('dre')
 def api_dre_detalhamento():
@@ -13265,6 +13308,15 @@ if __name__ == '__main__':
                       daemon=True, name='ProjecaoFoto').start()
     else:
         print("ℹ️  Foto diária da projeção desligada (PROJECAO_FOTO)")
+
+    # Foto do 477 do mês que fecha (dias 1–10): o 477 é recarregado inteiro todo dia e não guarda o de ontem;
+    # sem a foto não dá para dizer que lançamento mexeu na DRE. `FOTO_477=false` desliga.
+    import foto_477
+    if foto_477.ligado():
+        import threading as _th_f477
+        _th_f477.Thread(target=foto_477.loop, args=(_foto_477_ler, get_db), daemon=True, name='Foto477').start()
+    else:
+        print("ℹ️  Foto do 477 desligada (FOTO_477)")
 
     # Boot do worker de rastreamento
     if os.getenv('START_WORKER', '').lower() == 'true':

@@ -113,6 +113,21 @@ def raiz_cnpj(cnpj, grupos=None):
     return (grupos or {}).get(r, r)
 
 
+# Embarcadores cuja viagem fica inteira no cliente, mesmo com CT-e FOB (tomador = destinatário). Lima e Pergher
+# (decisão de 04/12/2026): o mesmo manifesto sai com CIF e FOB e, para o acompanhamento, é a mesma carga
+# (dezenas de tomadores FOB por mês, vários num manifesto só). Só por raiz listada aqui, nunca regra geral: em
+# outro cliente o FOB pode ser carga de outro dono no mesmo caminhão.
+EMBARCADOR_JUNTA = {'22685341'}
+
+
+def embarcador(ce, grupos=None):
+    """{'raiz', 'nome'} quando o CT-e é de um EMBARCADOR_JUNTA e quem paga é outro (FOB); senão None."""
+    rem = re.sub(r'\D', '', str(ce.get('cnpj_rem') or ''))[:8]
+    if rem not in EMBARCADOR_JUNTA or re.sub(r'\D', '', str(ce.get('cnpj_pag') or ''))[:8] == rem:
+        return None
+    return {'raiz': raiz_cnpj(rem, grupos), 'nome': str(ce.get('reme') or '').strip()}
+
+
 def eh_rps(ce):
     return not str(ce.get('chave') or '').strip()
 
@@ -176,7 +191,7 @@ def dax_ctes(ini, fim):
             f"\"cid_o\", [cidade_origem_prestacao], \"uf_o\", [uf_origem_prestacao], \"nf\", [numero_nota_fiscal], "
             f"\"frete\", [valor_frete], \"placa\", [placa_cavalo], \"carreta\", [placa_carreta], \"manu\", [ultimo_manifesto], "
             f"\"obs\", [observacao], \"chave\", [chave_cte], \"peso\", [peso_real_kg], \"placa_col\", [placa_coleta], "
-            f"\"outros\", [outros], \"tf\", [tipo_frete]), "
+            f"\"outros\", [outros], \"tf\", [tipo_frete], \"cnpj_rem\", [cnpj_remetente]), "
             f"{t}[data_emissao] >= {a}, {t}[data_emissao] <= {b})")
 
 
@@ -706,6 +721,8 @@ def montar(d, marc, crm=None, grupos=None, hoje=None, vinc=None):
             'k': ctrc, 'v': vid, 'emissao': emissao, 'tipo': c.get('tipo'), 'nf': _nf(c.get('nf')),
             'frete': _num(c.get('frete')), 'peso': _num(c.get('peso')),
             'cliente': str(c.get('pag') or '').strip(), 'raiz': raiz_cnpj(c.get('cnpj_pag'), grupos),
+            # FOB da Lima: a viagem fica no embarcador (filtro e agrupamento); `cliente`/`raiz` seguem o tomador
+            'emb': embarcador(c, grupos),
             'reme': c.get('reme'), 'dest': c.get('dest'), 'cid': c.get('cid'), 'uf': c.get('uf'),
             'cid_o': c.get('cid_o'), 'uf_o': c.get('uf_o'), 'placa': placa, 'rps': eh_rps(c),
             # a coluna B10 da aba Nestlé da planilha: a carga na observação (a mesma leitura do CRM)

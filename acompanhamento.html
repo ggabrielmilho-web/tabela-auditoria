@@ -740,8 +740,10 @@
     gaveta(tipo === 'cobr' ? 'Cobranças sem viagem' : 'Pagamentos sem viagem', 'Caixa de entrada da descarga · ' + rotPeriodo(S.meses), h);
   }
 
-  // cliente = raiz do CNPJ do pagador (grupo econômico junto), a mesma chave do "Agrupar por cliente"
-  function cliKeyDe(c) { return c.raiz || ('nome:' + c.cliente); }
+  // cliente = raiz do CNPJ do pagador (grupo econômico junto), a mesma chave do "Agrupar por cliente".
+  // FOB da Lima (`emb`): vale o embarcador, para a viagem não se partir entre os tomadores
+  function cliKeyDe(c) { return c.emb ? c.emb.raiz : (c.raiz || ('nome:' + c.cliente)); }
+  function cliNomeDe(c) { return c.emb ? c.emb.nome : c.cliente; }
   function nCliSel() { return Object.keys(S.clientes).length; }
   function cliOk(c) { return !nCliSel() || S.clientes.hasOwnProperty(cliKeyDe(c)); }
   function salvarClientes() { pref('acomp:clientes', JSON.stringify(S.clientes)); }
@@ -754,7 +756,7 @@
     var q = semAcento($('cliBusca').value).trim(), m = {};
     Object.keys(S.ctes).forEach(function (k) {
       var c = S.ctes[k], ck = cliKeyDe(c);
-      var x = m[ck] = m[ck] || { k: ck, nome: c.cliente || '(sem cliente)', frete: 0, vs: {} };
+      var x = m[ck] = m[ck] || { k: ck, nome: cliNomeDe(c) || '(sem cliente)', frete: 0, vs: {} };
       x.frete += c.frete || 0; x.vs[c.v] = 1;
     });
     Object.keys(S.clientes).forEach(function (ck) { if (!m[ck]) m[ck] = { k: ck, nome: S.clientes[ck], frete: 0, vs: {}, fora: true }; });
@@ -772,7 +774,7 @@
 
   function resumo(vid) {
     var v = S.viagens[vid], cs = (S.porViagem[vid] || []).filter(cliOk);
-    var menor = null, todos = {}, ent = 0, aconf = 0, avisos = 0, frete = 0, ultEnt = null, ag = null, clientes = {};
+    var menor = null, todos = {}, ent = 0, aconf = 0, avisos = 0, frete = 0, fob = 0, ultEnt = null, ag = null, clientes = {};
     cs.forEach(function (c) {
       var s = statusDe(c), o = S.st[s.cod] || { ordem: 9 };
       todos[s.cod] = (todos[s.cod] || 0) + 1;
@@ -781,17 +783,18 @@
       if (aConfirmar(c)) aconf++;
       avisos += c.ssw.avisos.length;
       frete += c.frete || 0;
+      if (c.emb) fob += c.frete || 0;
       var e = entregaDe(c); if (e && (!ultEnt || e.data > ultEnt)) ultEnt = e.data;
       var a = agendaDe(c); if (a && !fechada(s.cod) && (!ag || a.v < ag.v)) ag = a;
-      var ck = c.raiz || ('nome:' + c.cliente);
-      clientes[ck] = clientes[ck] || { nome: c.cliente, frete: 0 }; clientes[ck].frete += c.frete || 0;
+      var ck = cliKeyDe(c);
+      clientes[ck] = clientes[ck] || { nome: cliNomeDe(c), frete: 0 }; clientes[ck].frete += c.frete || 0;
     });
     var cl = Object.keys(clientes).sort(function (a, b) { return clientes[b].frete - clientes[a].frete; });
     var unico = Object.keys(todos).length === 1;
     var sug = cs.every(function (c) { return statusDe(c).sug; });
     var prazo = prazoDe(cs);
     return { v: v, cs: cs, status: menor ? menor.cod : 'CARREGANDO', unico: unico, sug: sug, porStatus: todos, entregues: ent, aconf: aconf,
-             avisos: avisos, frete: frete, ultEnt: ultEnt, agenda: ag, cliKey: cl[0], cliNome: cl.length ? clientes[cl[0]].nome : '', nCli: cl.length,
+             avisos: avisos, frete: frete, fob: fob, ultEnt: ultEnt, agenda: ag, cliKey: cl[0], cliNome: cl.length ? clientes[cl[0]].nome : '', nCli: cl.length,
              agendaVencida: !!(ag && ag.v.slice(0, 10) < S.dados.hoje),
              ype: cs.some(function (c) { return c.ype; }), mon: monDe(cs), prazo: prazo,
              prazoVencido: !!(prazo && prazo.slice(0, 10) < S.dados.hoje && ent < cs.length),
@@ -1091,7 +1094,7 @@
   var DICAS = {
     'Viagem / CT-e': 'A viagem é o ÚLTIMO MANIFESTO do CT-e no SSW (a mesma âncora do Embarques) e abre os CT-e dela. CT-e sem manifesto ficam juntos pela placa da coleta e o dia.\n🗺️ mapa e 🛣️ ficha: a carga que o Embarques abriu para o manifesto (apagados = ainda não abriu).\nEntram todos os CT-e do mês, menos complementar, substituto e RPS (fica o RPS da Nestlé em Contagem).',
     'Status': 'Cheio = marcado na tela ou vindo da planilha TRACKING (vale sempre). Com entrega (planilha, marcada ou baixa do SSW) = Entregue.\nTracejado = sugerido pelo SSW: chegada do manifesto no relatório 200 → No cliente; saída no 200 → Em trânsito; senão Carregando.\nNa viagem aparece o status do CT-e menos adiantado.',
-    'Cliente': 'Quem paga o frete: o pagador do CT-e no SSW (relatório 455).\n"Agrupar por cliente" junta pela raiz do CNPJ e pelos grupos econômicos.',
+    'Cliente': 'Quem paga o frete: o pagador do CT-e no SSW (relatório 455).\n"Agrupar por cliente" junta pela raiz do CNPJ e pelos grupos econômicos.\nLima e Pergher: o CT-e FOB (selo FOB, frete pago pelo destinatário) fica no cliente Lima, para a viagem aparecer inteira.',
     'Destinatário': 'Destinatário do CT-e no SSW (relatório 455). Na viagem com vários, mostra quantos.',
     'Pedido': 'Pedido do cliente lido na observação do CT-e no SSW ("PEDIDO DE COMPRA", "PEDIDO", "O.C.").\nYpê: sem pedido na observação, o Nº do Pedido Cliente do portal MultiTMS (selo Ypê).',
     'Rota': 'Origem: relatório 200 do SSW (sem ele, a cidade de origem da prestação do CT-e). Destino: cidade de entrega dos CT-e (+N = outras cidades).',
@@ -1247,7 +1250,7 @@
       + (c.ssw.avisos.length ? '<span class="aviso-i" title="' + esc(c.ssw.avisos.join(' · ')) + '">⚠</span>' : '') + '</td>'
       + edCell('c', c.k, 'status', pillStatus(s.cod, s.sug, '', s.sug ? 'sugerido: ' + s.por + ' — clique para classificar'
           : (s.origem === 'planilha' ? 'da planilha TRACKING' : s.origem === 'ssw' ? 'pela baixa de entrega no SSW (' + (s.por || '') + ')' : 'marcado') + ' — clique para mudar'))
-      + '<td class="txt dim" title="' + esc(c.cliente) + '">' + esc(c.cliente) + '</td>'
+      + '<td class="txt dim" title="' + esc(c.emb ? 'FOB: quem paga o frete é ' + c.cliente + '. A carga é de ' + c.emb.nome + ', por isso fica na viagem dela.' : c.cliente) + '">' + (c.emb ? '<span class="selo" style="margin:0 4px 0 0">FOB</span>' : '') + esc(c.cliente) + '</td>'
       + '<td class="txt" title="' + esc(c.dest) + '">' + esc(c.dest) + '</td>'
       + '<td class="mono txt">' + pedidoTxt(pedidoDe(c)) + '</td>'
       + '<td class="dim">' + esc(c.cid || '') + '/' + esc(c.uf || '') + '</td>'
@@ -1310,9 +1313,10 @@
         var and = x.rs.filter(function (r) { return r.entregues < r.cs.length; }).length;
         var aconf = x.rs.reduce(function (a, r) { return a + r.aconf; }, 0);
         var fr = x.rs.reduce(function (a, r) { return a + r.frete; }, 0);
+        var fob = x.rs.reduce(function (a, r) { return a + r.fob; }, 0);
         h += '<tr class="cli' + (ab ? ' aberto' : '') + '" data-cli="' + esc(k) + '"><td colspan="' + COLS.length + '">'
           + chk('data-selcli="' + esc(k) + '"', selDe(cs), 'Selecionar todos os CT-e do cliente') + '<span class="seta">▸</span><span class="gnome">' + esc(x.nome) + '</span>'
-          + '<span class="gmeta">' + (x.raiz ? 'raiz ' + esc(x.raiz) + ' · ' : '') + plural(x.rs.length, 'viagem', 'viagens') + ' · ' + plural(cs.length, 'CT-e', 'CT-e') + ' · R$ ' + moeda(fr)
+          + '<span class="gmeta">' + (x.raiz ? 'raiz ' + esc(x.raiz) + ' · ' : '') + plural(x.rs.length, 'viagem', 'viagens') + ' · ' + plural(cs.length, 'CT-e', 'CT-e') + ' · R$ ' + moeda(fr) + (fob ? ' (R$ ' + moeda(fob) + ' FOB, pago pelo destinatário)' : '')
           + ' · ' + and + ' em andamento' + (aconf ? ' · ' + aconf + ' a confirmar' : '') + '</span></td></tr>';
         if (ab) x.rs.forEach(function (r) { if (n < MAX_VIAGENS) viagemComFilhos(r); });
       });
@@ -1554,8 +1558,8 @@
     var s = statusDe(c), e = entregaDe(c), a = agendaDe(c);
     var base = '';
     if (c.ssw.avisos.length) base += '<div class="bloco">' + c.ssw.avisos.map(function (x) { return '<div class="aviso-div">' + esc(x) + '</div>'; }).join('') + '</div>';
-    base += '<div class="bloco"><h3>CT-e</h3>' + kv([['Emissão', dmy(c.emissao)], ['Tipo', c.tipo], ['Cliente (pagador)', c.cliente], ['Raiz do CNPJ', c.raiz], ['Remetente', c.reme], ['Destinatário', c.dest],
-      ['Entrega em', (c.cid || '') + '/' + (c.uf || '')], ['Nota fiscal', c.nf], ['Pedido', pedidoDe(c) ? pedidoDe(c).p + (pedidoDe(c).f === 'Ypê' ? ' (portal da Ypê)' : '') : ''], ['Carga (B10)', c.b10], ['Frete', 'R$ ' + moeda(c.frete)], ['Peso', c.peso ? c.peso.toLocaleString('pt-BR') + ' kg' : ''], ['Viagem', c.v.indexOf('SEM:') === 0 ? 'sem manifesto' : c.v]]) + '</div>';
+    base += '<div class="bloco"><h3>CT-e</h3>' + kv([['Emissão', dmy(c.emissao)], ['Tipo', c.tipo], ['Cliente (pagador)', c.cliente + (c.emb ? ' (FOB)' : '')], ['Raiz do CNPJ', c.raiz]].concat(c.emb ? [['Embarcador', c.emb.nome + ' — o CT-e fica na viagem dele']] : []).concat([['Remetente', c.reme], ['Destinatário', c.dest],
+      ['Entrega em', (c.cid || '') + '/' + (c.uf || '')], ['Nota fiscal', c.nf], ['Pedido', pedidoDe(c) ? pedidoDe(c).p + (pedidoDe(c).f === 'Ypê' ? ' (portal da Ypê)' : '') : ''], ['Carga (B10)', c.b10], ['Frete', 'R$ ' + moeda(c.frete)], ['Peso', c.peso ? c.peso.toLocaleString('pt-BR') + ' kg' : ''], ['Viagem', c.v.indexOf('SEM:') === 0 ? 'sem manifesto' : c.v]])) + '</div>';
     base += '<div class="bloco"><h3>Acompanhamento</h3>' + kv([
       ['Status', pillStatus(s.cod, s.sug) + (s.sug ? ' <span class="dim">' + esc(s.por) + '</span>' : ''), true],
       ['Agenda', a ? dmh(a.v) + (a.ssw ? ' (SSW, ocorrência 15)' : ' (marcada)') : (c.ssw.aguardando_agenda ? 'aguardando o cliente (ocorrência 35)' : '—')],
