@@ -203,6 +203,11 @@ CREATE TABLE IF NOT EXISTS comprov_imagem (
 -- da 101 (login, ocorrência, texto) ficam aqui; NULL = ainda não lidas.
 ALTER TABLE comprov_cte ADD COLUMN IF NOT EXISTS ocorrencias JSONB;
 ALTER TABLE comprov_cte ADD COLUMN IF NOT EXISTS mobile BOOLEAN;          -- o link "Mobile" das Ocorrências está ativo
+-- 04/12/2026: o comprovante nem sempre está no link "Comprovante" da 101 — os canhotos costumam ir numa ocorrência
+-- "06 - INFORMACAO COMPLEMENTAR" com imagem, e o visualizador tem páginas. Captura 2 = o robô baixa a imagem de toda
+-- ocorrência, página por página. NULL/1 = só o link (o painel pede de novo).
+ALTER TABLE comprov_cte ADD COLUMN IF NOT EXISTS captura_v SMALLINT;
+ALTER TABLE comprov_cte ADD COLUMN IF NOT EXISTS imagens_info JSONB;      -- de onde veio cada imagem (ordem de `imagens`)
 -- os logins do SSW que podem lançar comprovante (a lista é da empresa: fica no banco, não no código)
 CREATE TABLE IF NOT EXISTS comprov_usuarios (
     login         TEXT PRIMARY KEY,             -- login do SSW, minúsculo
@@ -334,6 +339,9 @@ def remover_usuario(cur, login, usuario):
 
 # ── o robô (etapa 2) ─────────────────────────────────────────────────────────────────────────────────
 RELER_HORAS = 6                 # CT-e sem comprovante é relido no máximo a cada 6 h
+CAPTURA_V = 2                   # 04/12/2026: imagens das ocorrências e páginas; leitura de captura menor é pedida de novo
+MAX_IMAGENS_CTE = 80            # teto por CT-e (há cliente com um formulário por NF: já vimos 25)
+RELER_SE = ('canhoto_pendente', 'divergente', 'ilegivel', 'ok_ressalva')   # o canhoto pode ser lançado depois
 MAX_IMAGEM = 5 * 1024 * 1024    # a do SSW tem ~70 KB (600×850); 5 MB é folga para scan colorido
 
 
@@ -387,13 +395,18 @@ def pendentes(pacote, regs, leit, grupos=None, quinta=None, agora=None):
                 continue                        # 1ª perna até o hub: este saldo não depende do comprovante
                                                 # (o CTRB que entrega pede o mesmo CT-e, se tiver saldo)
             lt = leit.get(_doc(e.get('cte') or ce))
+            if lt and (lt.get('captura_v') or 1) < CAPTURA_V:
+                ler.append(_cte_robo(e, ce))          # lido só pelo link do comprovante: faltam as ocorrências — já
+                continue
             if lt and lt.get('tem_comprovante') and lt.get('n_imagens'):
                 aut = (lt.get('autoria') or {}).get('estado')
                 if aut is None:
                     ler.append(_cte_robo(e, ce))      # lido antes de 25/11: falta ler quem lançou — já
                     continue
-                if aut in ('ok', 'fora'):
+                if aut in ('ok', 'fora') and lt.get('veredito') not in RELER_SE:
                     continue                            # fechado, ou é com o financeiro: reler não muda
+                # canhoto pendente / não bate: o canhoto pode ser lançado depois numa ocorrência — relê a cada
+                # RELER_HORAS (as imagens que já vieram têm o mesmo hash: a IA não lê de novo)
                 # 'app' / 'sem_autor': o físico pode chegar — relê a cada RELER_HORAS
             if lt and lt.get('lido_em') and not lt.get('erro'):   # o que o robô não conseguiu ler volta na hora
                 if agora - datetime.fromisoformat(lt['lido_em']) < timedelta(hours=RELER_HORAS):
@@ -413,8 +426,11 @@ def gravar_leitura(cur, d, pasta=None):
         raise ValueError('CT-e inválido.')
     ctrb = (d.get('ctrb') or '').strip().upper()[:12] or None
     pasta = pasta or pasta_imagens()
-    shas = []
-    for im in d.get('imagens') or []:
+    shas, info = [], []
+    ims = d.get('imagens') or []
+    if not isinstance(ims, list) or len(ims) > MAX_IMAGENS_CTE:
+        raise ValueError(f'Imagens demais para um CT-e (máximo {MAX_IMAGENS_CTE}).')
+    for im in ims:
         try:
             b = base64.b64decode(im.get('b64') or '', validate=True)
         except Exception:
@@ -436,6 +452,14 @@ def gravar_leitura(cur, d, pasta=None):
                        ON CONFLICT (sha256) DO NOTHING""", (sha, len(b), rel))
         if sha not in shas:
             shas.append(sha)
+            pag = im.get('pagina')
+            info.append({'origem': 'ocorrencia' if im.get('origem') == 'ocorrencia' else 'comprovante',
+                         'pagina': pag if isinstance(pag, int) and 0 < pag < 1000 else None,
+                         'ocorrencia': str(im.get('ocorrencia') or '')[:80] or None,
+                         'em': str(im.get('em') or '')[:20] or None,
+                         'usuario': str(im.get('usuario') or '').strip().lower()[:30] or None})
+    cap = d.get('captura_v')
+    captura = cap if isinstance(cap, int) and 0 < cap < 100 else None
     tem = bool(d.get('tem_comprovante'))
     erro = (d.get('erro') or '').strip()[:300] or None
     if tem and not shas and not erro:
@@ -445,13 +469,15 @@ def gravar_leitura(cur, d, pasta=None):
     mobile = d.get('mobile') if isinstance(d.get('mobile'), bool) else None
     cur.execute("""
         INSERT INTO comprov_cte (ctrc, ctrb, tem_comprovante, entrega_em, baixa_texto, imagens, lido_em,
-                                 situacao_atual, situacao_em, baixa_tipo, recebido_por, erro, ocorrencias, mobile)
-        VALUES (%s, %s, %s, %s, %s, %s, NOW(), %s, %s, %s, %s, %s, %s, %s)
+                                 situacao_atual, situacao_em, baixa_tipo, recebido_por, erro, ocorrencias, mobile,
+                                 captura_v, imagens_info)
+        VALUES (%s, %s, %s, %s, %s, %s, NOW(), %s, %s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (ctrc) DO UPDATE SET
             ctrb = EXCLUDED.ctrb, tem_comprovante = EXCLUDED.tem_comprovante, entrega_em = EXCLUDED.entrega_em,
             baixa_texto = EXCLUDED.baixa_texto, lido_em = NOW(), situacao_atual = EXCLUDED.situacao_atual,
             situacao_em = EXCLUDED.situacao_em, baixa_tipo = EXCLUDED.baixa_tipo, recebido_por = EXCLUDED.recebido_por,
             erro = EXCLUDED.erro, ocorrencias = EXCLUDED.ocorrencias, mobile = EXCLUDED.mobile,
+            captura_v = EXCLUDED.captura_v, imagens_info = EXCLUDED.imagens_info,
             veredito = CASE WHEN comprov_cte.imagens = EXCLUDED.imagens THEN comprov_cte.veredito END,
             motivo = CASE WHEN comprov_cte.imagens = EXCLUDED.imagens THEN comprov_cte.motivo END,
             conferido_em = CASE WHEN comprov_cte.imagens = EXCLUDED.imagens THEN comprov_cte.conferido_em END,
@@ -459,7 +485,8 @@ def gravar_leitura(cur, d, pasta=None):
                 (ctrc, ctrb, tem, _data_br(d.get('entrega_em')), (d.get('baixa_texto') or '')[:400] or None, shas,
                  (d.get('situacao_atual') or '').strip()[:60] or None, _data_br(d.get('situacao_em')), baixa,
                  (d.get('recebido_por') or '').strip()[:80] or None, erro,
-                 json.dumps(ocorr, ensure_ascii=False) if ocorr is not None else None, mobile))
+                 json.dumps(ocorr, ensure_ascii=False) if ocorr is not None else None, mobile,
+                 captura, json.dumps(info, ensure_ascii=False)))
     return {'ctrc': ctrc, 'imagens': len(shas), 'tem_comprovante': tem}
 
 
@@ -549,9 +576,10 @@ def leituras(cur, ctrcs):
     us = {u['login'] for u in usuarios(cur)}
     cur.execute("""SELECT ctrc, ctrb, tem_comprovante, entrega_em, baixa_texto, cardinality(imagens), lido_em,
                           veredito, motivo, conferido_em, situacao_atual, situacao_em, baixa_tipo, recebido_por,
-                          erro, imagens, ocorrencias, mobile
+                          erro, imagens, ocorrencias, mobile, captura_v, imagens_info
                      FROM comprov_cte WHERE ctrc = ANY(%s)""", (ks,))
-    out = {r[0]: {'autoria': autoria(r[16], us), 'mobile': r[17],'ctrb': r[1], 'tem_comprovante': r[2], 'entrega_em': r[3].isoformat() if r[3] else None,
+    out = {r[0]: {'autoria': autoria(r[16], us), 'mobile': r[17], 'captura_v': r[18], 'imagens_info': r[19],
+                  'ctrb': r[1], 'tem_comprovante': r[2], 'entrega_em': r[3].isoformat() if r[3] else None,
                   'baixa_texto': r[4], 'n_imagens': r[5], 'lido_em': r[6].isoformat() if r[6] else None,
                   'veredito': r[7], 'motivo': r[8], 'conferido_em': r[9].isoformat() if r[9] else None,
                   'situacao_atual': r[10], 'situacao_em': r[11].isoformat() if r[11] else None,
