@@ -137,6 +137,15 @@ def _cidade(s):
     return re.sub(r'\s*/\s*', '/', re.sub(r'\s+', ' ', t)).strip()
 
 
+def saldo_de_terceiro(f, pacote):
+    """A parcela que aparece na aba Saldos: SALDO de CTRB que não é FROTA (07/12/2026: frota não recebe saldo — "não
+    precisa pagar, são frotas"). Só sai da TELA: o robô e a IA continuam lendo o comprovante da frota ("deixa o robô
+    ler pra gente saber; depois vemos a tratativa") — `pendentes` e `ctes_da_fila` usam todo saldo."""
+    if f.get('tipo_pag') != 'saldo':
+        return False
+    return (f.get('tipo') or (pacote['ctrbs'].get(f['ctrb']) or {}).get('tipo') or '').upper() != 'FROTA'
+
+
 def primeira_perna(c, e):
     """O CTRB `c` é a 1ª perna do CT-e `e` numa viagem quebrada no hub: agregado, termina em Uberlândia, e o CT-e
     entrega noutra cidade. Sem a cidade de entrega do CT-e não dá para dizer → False (segue a regra do cliente)."""
@@ -1011,7 +1020,7 @@ def clientes(pacote, grupos=None):
             ctrbs_de[ch].add(k)
     saldo_n, saldo_v = Counter(), Counter()
     for f in pacote['fila']:
-        if f['tipo_pag'] != 'saldo':
+        if not saldo_de_terceiro(f, pacote):
             continue
         c = pacote['ctrbs'].get(f['ctrb']) or {}
         chs = {chave_cliente((pacote['ctes'].get(ce) or {}).get('cnpj'), (pacote['ctes'].get(ce) or {}).get('pag'), grupos)
@@ -1029,7 +1038,7 @@ def painel(pacote, regs, leit, hist, grupos=None, hoje=None, quinta=None, cl=Non
     `cl`: o `clientes(pacote, grupos)` já calculado (a rota usa a lista antes para criar os clientes novos)."""
     saldos = []
     for f in pacote['fila']:
-        if f['tipo_pag'] != 'saldo':
+        if not saldo_de_terceiro(f, pacote):
             continue
         s = situacao(f['ctrb'], pacote, regs, leit, grupos)
         cli = Counter(i['cliente'] or '—' for i in s['ctes'])

@@ -660,7 +660,7 @@ function renderKpis() {
   // o pendente no 477 e o que já está liberado (a aba Saldos)
   const k = S.painel.kpis, d = S.comp.dados;
   const card = (cls, rot, v, s, acao, tit) => `<button class="kpi ${cls}" data-acao="${acao}" title="${esc(tit)}"><b>${rot}</b><div class="v">${v}</div><div class="s">${s}</div></button>`;
-  const sal = S.painel.fila.filter(f => f.tipo_pag === 'saldo');
+  const sal = S.painel.fila.filter(f => f.tipo_pag === 'saldo' && f.tipo !== 'FROTA');     // frota não recebe saldo
   let lib = null;
   if (d && d.saldos) {
     const ja = d.saldos.filter(x => cxEstado(x) === 'ok');
