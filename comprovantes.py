@@ -97,7 +97,11 @@ ORDEM_GERAL = ['falta', 'divergente', 'aguardando', 'sem_cte', 'fora_bi', 'compl
 # 07/12/2026 — a aba Comprovantes nova (aprovada pelo usuário): o funil do saldo PENDENTE no 477, qualquer data.
 # Cada CT-e cai em UM estado; "incompleto" e "não chegou" sempre com UM motivo de uma lista fixa. O CTRB fica no PIOR
 # estado dos seus CT-e. Liberado = todos ok (a trava dos casos abertos — "segurar" — a tela junta pela fila).
-ESTADOS = {'nao_chegou': 'Não chegou', 'incompleto': 'Incompleto', 'processando': 'Processando', 'ok': 'Liberado'}
+ESTADOS = {'nao_chegou': 'Não chegou', 'incompleto': 'Incompleto', 'sem_cte': 'Sem CT-e · conferir',
+           'processando': 'Processando', 'ok': 'Liberado'}
+# CTRB sem CT-e nenhum (sem manifesto, ou manifesto sem CT-e — diária, complemento, reemissão ou vínculo que não chegou ao
+# BI): não há comprovante a cobrar, mas também não há receita — NÃO libera, vai para conferir (usuário, 07/12/2026:
+# "tudo em conferir, depois se passarem alguma regra a gente revê"; inclusive a diária)
 ESTADO_ORDEM = ('nao_chegou', 'incompleto', 'processando', 'ok')          # o pior primeiro
 MOTIVOS = {
     # incompleto: o comprovante chegou, mas não serve como está
@@ -107,6 +111,8 @@ MOTIVOS = {
     'sem_foto': 'Entregue, sem foto', 'nao_entregue': 'Não entregue no SSW', 'so_app': 'Só baixa pelo app',
     # liberado, com aviso para a operação
     'sem_baixa': 'Pelo manifesto, sem baixa no SSW',
+    # sem CT-e
+    'sem_manifesto': 'Sem manifesto', 'manifesto_sem_cte': 'Manifesto sem CT-e',
 }
 
 
@@ -969,6 +975,8 @@ def situacao(ctrb, pacote, regs, leit, grupos=None):
         i['estado'], i['cod'], i['curto'] = estado_cte(i)
     est = next((e for e in ESTADO_ORDEM if any(i['estado'] == e for i in itens)), 'ok')
     cods = Counter(i['cod'] for i in itens if i['estado'] == est and i['cod'])
+    if not itens:                                   # sem CT-e: conferir (não libera)
+        est, cods = 'sem_cte', Counter({'manifesto_sem_cte' if c.get('manifestos') else 'sem_manifesto': 1})
     return {'geral': g, 'nivel': GERAL[g][0], 'texto': txt, 'ctes': itens, 'n': len(itens), 'exigidos': len(exig),
             'estado': est, 'cods': dict(cods), 'n_ok': sum(1 for i in itens if i['estado'] == 'ok'),
             'ok': ok, 'faltam': falta, 'regras': sorted({i['exige'] for i in exig}),

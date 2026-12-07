@@ -372,6 +372,8 @@
   .cx-card.incompleto { border-top: 3px solid rgba(var(--yellow-rgb),.6); }
   .cx-card.segurado, .cx-card.nao_chegou { border-top: 3px solid rgba(var(--red-rgb),.55); }
   .cx-card.processando { border-top: 3px solid var(--border2); }
+  .cx-card.sem_cte { border-top: 3px solid rgba(var(--yellow-rgb),.35); }
+  .cx-res { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .cx-card.ok { border-top: 3px solid rgba(var(--green-rgb),.55); }
   .cx-lista { overflow-x: auto; border: 1px solid var(--border); border-radius: 11px; }
   .cx-cab, .cx-c { display: grid; grid-template-columns: 16px minmax(150px,1fr) minmax(150px,1.1fr) 92px minmax(260px,2.4fr) 100px 128px; gap: 12px; align-items: center; min-width: 1000px; }
@@ -913,9 +915,9 @@ function contadorComprov() {
 // Todo saldo programado e não pago, de qualquer data. Cada CTRB fica no PIOR estado dos seus CT-e; só o Liberado vai para
 // a quinta, o resto para a seguinte (e continua sendo verificado). Cards só informativos (filtram); a lista é linha que
 // expande: CTRB → CT-e → NF e fotos.
-const CX_ORD = ['incompleto', 'segurado', 'nao_chegou', 'processando', 'ok'];
-const CX_TXT = { incompleto: 'Incompleto', segurado: 'Segurado · caso aberto', nao_chegou: 'Não chegou', processando: 'Processando', ok: 'Liberado' };
-const CX_NIV = { incompleto: 'amarelo', segurado: 'vermelho', nao_chegou: 'vermelho', processando: 'cinza', ok: 'verde' };
+const CX_ORD = ['incompleto', 'segurado', 'nao_chegou', 'sem_cte', 'processando', 'ok'];
+const CX_TXT = { incompleto: 'Incompleto', segurado: 'Segurado · caso aberto', nao_chegou: 'Não chegou', sem_cte: 'Sem CT-e · conferir', processando: 'Processando', ok: 'Liberado' };
+const CX_NIV = { incompleto: 'amarelo', segurado: 'vermelho', nao_chegou: 'vermelho', sem_cte: 'amarelo', processando: 'cinza', ok: 'verde' };
 const CX_EST_CTE = { ok: 'verde', incompleto: 'amarelo', nao_chegou: 'vermelho', processando: 'cinza' };
 function cxSegurado(s) { const f = (S.painel.fila || []).find(x => x.lanc === s.lanc); return !!f && f.sinal === 'vermelho'; }
 function cxEstado(s) { return s.estado === 'ok' && cxSegurado(s) ? 'segurado' : s.estado; }
@@ -972,7 +974,7 @@ function renderCxLista() {
   const motHtml = Object.keys(mots).length ? `<div class="filtros cx-mots"><div class="filtro-g"><b>Motivo</b>${Object.entries(mots).sort((a, b) => b[1] - a[1]).map(([k, n]) => `<button class="fchip ${F.cxm === k ? 'on' : ''}" data-cxm="${esc(k)}">${esc(d.motivos[k] || k)} <span class="q">${n}</span></button>`).join('')}</div></div>` : '';
   const soma = lista.reduce((t, x) => t + x.s.valor, 0);
   $('#cxLista').innerHTML = `${motHtml}
-    <p class="resumo-linha"><b>${lista.length}</b> ${f === 'todos' ? 'saldos pendentes' : 'saldos · ' + CX_TXT[f].toLowerCase()} · <b>${brlT(soma, 0)}</b> · clique na linha para abrir os CT-e</p>
+    <p class="resumo-linha"><b>${lista.length}</b> ${f === 'todos' ? (lista.length === 1 ? 'saldo pendente' : 'saldos pendentes') : (lista.length === 1 ? 'saldo · ' : 'saldos · ') + CX_TXT[f].toLowerCase()} · <b>${brlT(soma, 0)}</b> · clique na linha para abrir os CT-e</p>
     ${lista.length ? `<div class="cx-lista"><div class="cx-cab"><span></span><span>CTRB</span><span>Cliente</span><span>CT-e ok</span><span>Situação</span><span class="n">Saldo</span><span>SSW → automação</span></div>
       ${lista.slice(0, lim).map(x => cxLinha(x.s, x.g)).join('')}</div>
       ${lista.length > lim ? `<button class="btn-sm ver-mais" data-cxmais="1">Mostrar mais ${Math.min(200, lista.length - lim)}</button>` : ''}`
@@ -980,16 +982,18 @@ function renderCxLista() {
 }
 function cxLinha(s, g) {
   const k = s.ctrb + '|' + (s.lanc || ''), ab = S.comp.ab.c.has(k);
-  const n = s.ctes.length, pct = n ? 100 * s.n_ok / n : 100;
+  const n = s.ctes.length, pct = n ? 100 * s.n_ok / n : 0;
   const piores = s.ctes.filter(e => e.e === s.estado && e.e !== 'ok');
   const man = s.ctes.find(e => e.e === 'ok' && /^manifesto/.test(e.t || ''));
   const semBaixa = s.ctes.filter(e => e.m === 'sem_baixa').length;
+  const semCte = Object.keys(s.cods || {})[0];
   const txt = g === 'segurado' ? 'comprovantes ok — caso aberto no Pagamentos CTRB'
+    : g === 'sem_cte' ? `${(S.comp.dados.motivos[semCte] || 'sem CT-e').toLowerCase()} — sem receita ligada: conferir no dossiê (diária, complemento ou vínculo que falta)`
     : (piores.length ? piores[0].t : (man ? man.t + (semBaixa ? ` · ${semBaixa} sem baixa no SSW` : '') : (n ? 'todos os CT-e ok' : 'sem CT-e a cobrar')));
   return `<div class="cx-cw ${ab ? 'aberto' : ''}"><button class="cx-c" data-cxc="${esc(k)}" aria-expanded="${ab}"><span class="car">▸</span>
     <span class="mono">${esc(s.ctrb)} ${tipoChip(s.tipo)}<small>${esc(s.favorecido || '—')}</small></span>
     <span class="cx-cli">${esc(s.clientes[0] || '—')}${s.n_clientes > 1 ? `<small>+${s.n_clientes - 1} cliente(s)</small>` : ''}</span>
-    <span class="cx-ok"><span class="cx-bar"><i style="width:${pct.toFixed(0)}%"></i></span><small>${s.n_ok} de ${n}</small></span>
+    <span class="cx-ok"><span class="cx-bar"><i style="width:${pct.toFixed(0)}%"></i></span><small>${n ? `${s.n_ok} de ${n}` : 'nenhum CT-e'}</small></span>
     <span class="cx-t">${cpsHtml(CX_NIV[g], CX_TXT[g])} ${esc(txt)}${piores.length > 1 ? `<small>+${piores.length - 1} CT-e ${piores.length > 2 ? 'assim' : 'assim'}</small>` : ''}</span>
     <span class="n mono">${brlT(s.valor)}</span>
     ${cxDataHtml(s, g)}</button>
