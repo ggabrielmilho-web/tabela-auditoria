@@ -2860,7 +2860,18 @@ def api_comprovantes_robo_leitura():
         r = _comprov_db(lambda cur: cp.gravar_leitura(cur, d))
     except ValueError as e:
         return jsonify({'ok': False, 'error': str(e)}), 400
+    if r.get('nfs_mudou'):
+        # 07/12/2026: chegou a lista de NFs do XML — o veredito deste CT-e muda na hora (só código, sem a IA)
+        try:
+            import comprovantes_ia as ia
+            _, pacote = _pag_ctrb_pacote()
+            if pacote:
+                regs = _comprov_db(cp.regras)
+                _comprov_db(lambda cur: ia.conferir_cur(cur, pacote, regs, GRUPOS_ECONOMICOS, [r['ctrc']]))
+        except Exception as e:                      # a lista já está gravada; o veredito sai na próxima conferência
+            print(f"⚠️  Comprovantes: veredito de {r['ctrc']} com a lista de NFs: {e}")
     return jsonify({'ok': True, **r})
+
 
 # ── Admissões do RH — PDF do Onvio → conferência → robôs dos benefícios (24/11/2026) ──
 #

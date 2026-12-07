@@ -208,6 +208,9 @@ ALTER TABLE comprov_cte ADD COLUMN IF NOT EXISTS mobile BOOLEAN;          -- o l
 -- ocorrência, página por página. NULL/1 = só o link (o painel pede de novo).
 ALTER TABLE comprov_cte ADD COLUMN IF NOT EXISTS captura_v SMALLINT;
 ALTER TABLE comprov_cte ADD COLUMN IF NOT EXISTS imagens_info JSONB;      -- de onde veio cada imagem (ordem de `imagens`)
+-- 07/12/2026: TODAS as NFs do CT-e, do XML oficial que o robô baixa na 101 (o BI traz só uma). NULL = não lida
+ALTER TABLE comprov_cte ADD COLUMN IF NOT EXISTS nfs JSONB;
+ALTER TABLE comprov_cte ADD COLUMN IF NOT EXISTS nfs_em TIMESTAMPTZ;
 -- os logins do SSW que podem lançar comprovante (a lista é da empresa: fica no banco, não no código)
 CREATE TABLE IF NOT EXISTS comprov_usuarios (
     login         TEXT PRIMARY KEY,             -- login do SSW, minúsculo
@@ -371,11 +374,33 @@ def _data_br(s):
         return None
 
 
+def _precisa_ler(lt, agora):
+    """O CT-e (o que o robô já leu dele: `lt`) precisa de leitura completa no SSW?"""
+    if not lt:
+        return True
+    if (lt.get('captura_v') or 1) < CAPTURA_V:
+        return True                               # lido só pelo link do comprovante: faltam as ocorrências
+    if lt.get('tem_comprovante') and lt.get('n_imagens'):
+        aut = (lt.get('autoria') or {}).get('estado')
+        if aut is None:
+            return True                           # lido antes de 25/11: falta ler quem lançou
+        if aut in ('ok', 'fora') and lt.get('veredito') not in RELER_SE:
+            return False                          # fechado, ou é com o financeiro: reler não muda
+        # canhoto pendente / não bate: o canhoto pode ser lançado depois numa ocorrência — relê a cada
+        # RELER_HORAS (as imagens que já vieram têm o mesmo hash: a IA não lê de novo)
+        # 'app' / 'sem_autor': o físico pode chegar — relê a cada RELER_HORAS
+    if lt.get('lido_em') and not lt.get('erro'):  # o que o robô não conseguiu ler volta na hora
+        if agora - datetime.fromisoformat(lt['lido_em']) < timedelta(hours=RELER_HORAS):
+            return False
+    return True
+
+
 def pendentes(pacote, regs, leit, grupos=None, quinta=None, agora=None):
     """O que o robô tem de ler: os CTRBs com saldo programado e os CT-e deles que exigem comprovante e ainda não
     têm imagem. Primeiro os da quinta (e os parados), depois os das próximas. CT-e sem comprovante é relido a cada
     RELER_HORAS; com imagem guardada, só se falta ler quem lançou (na hora) ou se a baixa foi pelo app / sem autor
-    (a cada RELER_HORAS: o físico pode chegar)."""
+    (a cada RELER_HORAS: o físico pode chegar). CT-e que não precisa de leitura mas ainda não tem a lista de NFs
+    (07/12/2026) vai em `so_nfs`: o robô só baixa o XML."""
     agora = agora or datetime.now(timezone.utc)
     lista, vistos = [], set()
     for f in sorted((f for f in pacote['fila'] if f['tipo_pag'] == 'saldo'),
@@ -386,7 +411,7 @@ def pendentes(pacote, regs, leit, grupos=None, quinta=None, agora=None):
         if k in vistos or not c:
             continue
         vistos.add(k)
-        ler = []
+        ler, so = [], []
         for ce in c.get('ctes') or []:
             e = pacote['ctes'].get(ce) or {}
             if status_cte(e, _exige_de(chave_cliente(e.get('cnpj'), e.get('pag'), grupos), regs), None) != 'sem_leitura':
@@ -395,25 +420,14 @@ def pendentes(pacote, regs, leit, grupos=None, quinta=None, agora=None):
                 continue                        # 1ª perna até o hub: este saldo não depende do comprovante
                                                 # (o CTRB que entrega pede o mesmo CT-e, se tiver saldo)
             lt = leit.get(_doc(e.get('cte') or ce))
-            if lt and (lt.get('captura_v') or 1) < CAPTURA_V:
-                ler.append(_cte_robo(e, ce))          # lido só pelo link do comprovante: faltam as ocorrências — já
-                continue
-            if lt and lt.get('tem_comprovante') and lt.get('n_imagens'):
-                aut = (lt.get('autoria') or {}).get('estado')
-                if aut is None:
-                    ler.append(_cte_robo(e, ce))      # lido antes de 25/11: falta ler quem lançou — já
-                    continue
-                if aut in ('ok', 'fora') and lt.get('veredito') not in RELER_SE:
-                    continue                            # fechado, ou é com o financeiro: reler não muda
-                # canhoto pendente / não bate: o canhoto pode ser lançado depois numa ocorrência — relê a cada
-                # RELER_HORAS (as imagens que já vieram têm o mesmo hash: a IA não lê de novo)
-                # 'app' / 'sem_autor': o físico pode chegar — relê a cada RELER_HORAS
-            if lt and lt.get('lido_em') and not lt.get('erro'):   # o que o robô não conseguiu ler volta na hora
-                if agora - datetime.fromisoformat(lt['lido_em']) < timedelta(hours=RELER_HORAS):
-                    continue
-            ler.append(_cte_robo(e, ce))
+            if _precisa_ler(lt, agora):
+                ler.append(_cte_robo(e, ce))
+            elif lt.get('nfs') is None:         # leitura em dia, mas sem a lista de NFs: só o XML
+                ler.append(_cte_robo(e, ce))
+                so.append(_cte_robo(e, ce))
         if ler:
-            lista.append({'ctrb': k, 'ctrcs': ler, 'n_ctes': len(c.get('ctes') or []), 'lote': f.get('lote')})
+            lista.append({'ctrb': k, 'ctrcs': ler, 'so_nfs': so, 'n_ctes': len(c.get('ctes') or []),
+                          'lote': f.get('lote')})
     return lista
 
 
@@ -424,6 +438,17 @@ def gravar_leitura(cur, d, pasta=None):
     ctrc = _doc(d.get('ctrc'))
     if not re.fullmatch(r'[A-Z]{3}\d{7}', ctrc):
         raise ValueError('CT-e inválido.')
+    nfs = _nfs_validas(d.get('nfs'))
+    if d.get('so_nfs'):                 # 07/12/2026: CT-e já lido, o robô só trouxe a lista de NFs do XML
+        if nfs is None:
+            return {'ctrc': ctrc, 'so_nfs': True, 'nfs': None, 'nfs_mudou': False}
+        cur.execute("SELECT nfs FROM comprov_cte WHERE ctrc = %s", (ctrc,))
+        r = cur.fetchone()
+        if not r:
+            raise ValueError('Lista de NFs de um CT-e que o robô ainda não leu.')
+        cur.execute("UPDATE comprov_cte SET nfs = %s, nfs_em = NOW() WHERE ctrc = %s",
+                    (json.dumps(nfs, ensure_ascii=False), ctrc))
+        return {'ctrc': ctrc, 'so_nfs': True, 'nfs': len(nfs), 'nfs_mudou': r[0] != nfs}
     ctrb = (d.get('ctrb') or '').strip().upper()[:12] or None
     pasta = pasta or pasta_imagens()
     shas, info = [], []
@@ -467,12 +492,19 @@ def gravar_leitura(cur, d, pasta=None):
     baixa = d.get('baixa_tipo') if d.get('baixa_tipo') in ('scan', 'manual', 'app') else None
     ocorr = _ocorrencias_validas(d.get('ocorrencias'))
     mobile = d.get('mobile') if isinstance(d.get('mobile'), bool) else None
+    cur.execute("SELECT nfs FROM comprov_cte WHERE ctrc = %s", (ctrc,))
+    r = cur.fetchone()
+    nfs_mudou = nfs is not None and (r[0] if r else None) != nfs
+    nfs_js = json.dumps(nfs, ensure_ascii=False) if nfs is not None else None
     cur.execute("""
         INSERT INTO comprov_cte (ctrc, ctrb, tem_comprovante, entrega_em, baixa_texto, imagens, lido_em,
                                  situacao_atual, situacao_em, baixa_tipo, recebido_por, erro, ocorrencias, mobile,
-                                 captura_v, imagens_info)
-        VALUES (%s, %s, %s, %s, %s, %s, NOW(), %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                                 captura_v, imagens_info, nfs, nfs_em)
+        VALUES (%s, %s, %s, %s, %s, %s, NOW(), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                CASE WHEN %s::jsonb IS NULL THEN NULL ELSE NOW() END)
         ON CONFLICT (ctrc) DO UPDATE SET
+            nfs = COALESCE(EXCLUDED.nfs, comprov_cte.nfs),     -- XML que não baixou desta vez: fica a lista que havia
+            nfs_em = COALESCE(EXCLUDED.nfs_em, comprov_cte.nfs_em),
             ctrb = EXCLUDED.ctrb, tem_comprovante = EXCLUDED.tem_comprovante, entrega_em = EXCLUDED.entrega_em,
             baixa_texto = EXCLUDED.baixa_texto, lido_em = NOW(), situacao_atual = EXCLUDED.situacao_atual,
             situacao_em = EXCLUDED.situacao_em, baixa_tipo = EXCLUDED.baixa_tipo, recebido_por = EXCLUDED.recebido_por,
@@ -486,8 +518,38 @@ def gravar_leitura(cur, d, pasta=None):
                  (d.get('situacao_atual') or '').strip()[:60] or None, _data_br(d.get('situacao_em')), baixa,
                  (d.get('recebido_por') or '').strip()[:80] or None, erro,
                  json.dumps(ocorr, ensure_ascii=False) if ocorr is not None else None, mobile,
-                 captura, json.dumps(info, ensure_ascii=False)))
-    return {'ctrc': ctrc, 'imagens': len(shas), 'tem_comprovante': tem}
+                 captura, json.dumps(info, ensure_ascii=False), nfs_js, nfs_js))
+    return {'ctrc': ctrc, 'imagens': len(shas), 'tem_comprovante': tem,
+            'nfs': len(nfs) if nfs is not None else None, 'nfs_mudou': nfs_mudou}
+
+
+MAX_NFS_CTE = 1000
+
+
+def _nfs_validas(lista):
+    """A lista de NFs que o robô tirou do XML do CT-e (vem de fora: só o formato esperado). None = não lida."""
+    if lista is None:
+        return None
+    if not isinstance(lista, list) or len(lista) > MAX_NFS_CTE:
+        raise ValueError('Lista de NFs em formato inválido.')
+    out = []
+    for n in lista:
+        if not isinstance(n, dict) or n.get('tipo') not in ('nfe', 'nf', 'outros'):
+            raise ValueError('NF em formato inválido.')
+        chave = re.sub(r'\D', '', str(n.get('chave') or ''))
+        if n['tipo'] == 'nfe' and len(chave) != 44:
+            raise ValueError('Chave de NF-e inválida.')
+        num = str(n.get('numero') or '').strip()[:20]
+        if n['tipo'] != 'outros' and not re.fullmatch(r'\d{1,9}', num):
+            raise ValueError('Número de NF inválido.')
+        out.append({'tipo': n['tipo'], 'chave': chave[:44], 'cnpj': re.sub(r'\D', '', str(n.get('cnpj') or ''))[:14],
+                    'serie': re.sub(r'\D', '', str(n.get('serie') or ''))[:3], 'numero': num})
+    return out
+
+
+def nfs_canhoto(nfs):
+    """Os nºs das NFs que pedem canhoto (NF-e e NF de papel; 'outros' — declaração etc. — não tem canhoto)."""
+    return {str(int(n['numero'])) for n in nfs or [] if n.get('tipo') in ('nfe', 'nf') and str(n.get('numero') or '').isdigit()}
 
 
 def arquivo_imagem(cur, sha):
@@ -576,9 +638,10 @@ def leituras(cur, ctrcs):
     us = {u['login'] for u in usuarios(cur)}
     cur.execute("""SELECT ctrc, ctrb, tem_comprovante, entrega_em, baixa_texto, cardinality(imagens), lido_em,
                           veredito, motivo, conferido_em, situacao_atual, situacao_em, baixa_tipo, recebido_por,
-                          erro, imagens, ocorrencias, mobile, captura_v, imagens_info
+                          erro, imagens, ocorrencias, mobile, captura_v, imagens_info, nfs
                      FROM comprov_cte WHERE ctrc = ANY(%s)""", (ks,))
     out = {r[0]: {'autoria': autoria(r[16], us), 'mobile': r[17], 'captura_v': r[18], 'imagens_info': r[19],
+                  'nfs': r[20],
                   'ctrb': r[1], 'tem_comprovante': r[2], 'entrega_em': r[3].isoformat() if r[3] else None,
                   'baixa_texto': r[4], 'n_imagens': r[5], 'lido_em': r[6].isoformat() if r[6] else None,
                   'veredito': r[7], 'motivo': r[8], 'conferido_em': r[9].isoformat() if r[9] else None,

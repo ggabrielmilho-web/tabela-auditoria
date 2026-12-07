@@ -214,7 +214,13 @@ def conferir(leituras, cte, exige):
     canh = [str(x.get('numero') or '') for l in validos for x in (l.get('canhotos_nf') or [])]
     canh_n = {nf_de(x) for x in canh} - {None}
     canh_sem = sum(1 for x in canh if not nf_de(x))
-    nfs = (nfs_citadas([x for l in com_dacte for x in (l.get('nfs_documentos_originarios') or [])]) | {nf}) - {None}
+    # 07/12/2026: a lista do XML do CT-e (`nfs_xml`, todas as NFs) manda; sem ela, a NF do BI + as que a IA leu no
+    # DACTE (o BI traz uma só e o DACTE pode cortar a lista)
+    xml = cte.get('nfs_xml')
+    if xml:
+        nfs = set(xml)
+    else:
+        nfs = (nfs_citadas([x for l in com_dacte for x in (l.get('nfs_documentos_originarios') or [])]) | {nf}) - {None}
     if not any(l.get('tem_assinatura') or l.get('tem_carimbo') for l in validos):
         return 'divergente', 'sem assinatura nem carimbo'
     ressalva = None
@@ -258,6 +264,10 @@ def conferir(leituras, cte, exige):
                                     f"{', '.join(sorted(falta))}")
     if ressalva:
         return 'ok_ressalva', f"{ressalva} + canhoto da NF {', '.join(sorted(bate))} — conferir à mão"
+    if xml is None and not dacte_ok:
+        # só canhoto, sem DACTE e sem a lista do XML: a NF do BI é UMA — o CT-e pode ter outras sem canhoto
+        return 'ok_ressalva', (f"canhoto da NF {', '.join(sorted(bate))}; a lista de NFs do CT-e ainda não foi lida "
+                               "(XML) — conferir à mão")
     return 'ok', (f"{dacte_txt} + canhoto da NF {', '.join(sorted(bate))}" if exige == 'nf_cte' and dacte_ok
                   else f"canhoto da NF {', '.join(sorted(bate))}")
 
@@ -295,20 +305,47 @@ def ctes_da_fila(pacote, regs, grupos):
     return out
 
 
+def gravar_veredito(cur, ctrc, veredito, motivo):
+    # 07/12/2026: tinha sumido no commit da leitura v2 (966e658) — conferir_lidos caía em NameError ao mudar um veredito
+    cur.execute("UPDATE comprov_cte SET veredito = %s, motivo = %s, conferido_em = NOW() WHERE ctrc = %s",
+                (veredito, (motivo or '')[:300], ctrc))
+
+
 def gravar_leitura_ia(cur, sha, leitura):
     cur.execute("UPDATE comprov_imagem SET leitura = %s, modelo = %s, lida_em = NOW() WHERE sha256 = %s",
                 (json.dumps(leitura, ensure_ascii=False), leitura.get('_modelo'), sha))
 
 
-def ctes_a_conferir(cur):
-    """CT-e com comprovante cujas imagens já foram todas lidas pela IA, com o veredito atual. Todos, não só os sem
-    veredito: a comparação é código, e quando ela melhora o veredito de quem já foi lido muda junto."""
-    cur.execute("""SELECT c.ctrc, c.veredito, c.motivo, array_agg(i.leitura) AS leituras
+def ctes_a_conferir(cur, ctrcs=None):
+    """CT-e com comprovante cujas imagens já foram todas lidas pela IA, com o veredito atual e a lista de NFs do XML.
+    Todos, não só os sem veredito: a comparação é código, e quando ela melhora o veredito de quem já foi lido muda
+    junto. `ctrcs`: só esses (a lista de NFs de um CT-e acabou de chegar)."""
+    cur.execute("""SELECT c.ctrc, c.veredito, c.motivo, array_agg(i.leitura) AS leituras, c.nfs
                      FROM comprov_cte c JOIN comprov_imagem i ON i.sha256 = ANY(c.imagens)
-                    WHERE c.tem_comprovante AND cardinality(c.imagens) > 0
-                    GROUP BY c.ctrc, c.veredito, c.motivo
-                   HAVING bool_and(i.leitura IS NOT NULL)""")
-    return [(r[0], r[1], r[2], [l if isinstance(l, dict) else json.loads(l) for l in r[3]]) for r in cur.fetchall()]
+                    WHERE c.tem_comprovante AND cardinality(c.imagens) > 0""" +
+                ("" if ctrcs is None else " AND c.ctrc = ANY(%s)") + """
+                    GROUP BY c.ctrc, c.veredito, c.motivo, c.nfs
+                   HAVING bool_and(i.leitura IS NOT NULL)""", () if ctrcs is None else (sorted(ctrcs),))
+    return [(r[0], r[1], r[2], [l if isinstance(l, dict) else json.loads(l) for l in r[3]],
+             r[4] if r[4] is None or isinstance(r[4], list) else json.loads(r[4])) for r in cur.fetchall()]
+
+
+def conferir_cur(cur, pacote, regs, grupos, ctrcs=None):
+    """O veredito dos CT-e com todas as imagens lidas (ou só de `ctrcs`) — grava só o que mudou. → {veredito: n}"""
+    import comprovantes as cp
+    out = {}
+    for ctrc, v_atual, mot_atual, leituras, nfs in ctes_a_conferir(cur, ctrcs):
+        e = pacote['ctes'].get(ctrc)
+        if not e:                                    # sem o CT-e no BI não há NF nem DACTE para comparar
+            continue
+        exige = cp._exige_de(cp.chave_cliente(e.get('cnpj'), e.get('pag'), grupos), regs)
+        if exige == 'nenhum':
+            continue
+        v, mot = conferir(leituras, {**e, 'nfs_xml': cp.nfs_canhoto(nfs) if nfs is not None else None}, exige)
+        if (v, (mot or '')[:300]) != (v_atual, mot_atual):
+            gravar_veredito(cur, ctrc, v, mot)
+            out[v] = out.get(v, 0) + 1
+    return out
 
 
 def conferir_lidos(get_db, pacote, regs, grupos):
@@ -316,22 +353,10 @@ def conferir_lidos(get_db, pacote, regs, grupos):
     (sem custo): roda no fim de cada rodada e ao subir o servidor (03/12/2026: a 1ª rodada foi parada no meio e as
     imagens lidas ficaram sem veredito; 04/12: a comparação v2 refaz o veredito do que já foi lido).
     → {veredito: n} dos que mudaram"""
-    import comprovantes as cp
-    out = {}
     conn = get_db()
     try:
         with conn.cursor() as cur:
-            for ctrc, v_atual, mot_atual, leituras in ctes_a_conferir(cur):
-                e = pacote['ctes'].get(ctrc)
-                if not e:                                # sem o CT-e no BI não há NF nem DACTE para comparar
-                    continue
-                exige = cp._exige_de(cp.chave_cliente(e.get('cnpj'), e.get('pag'), grupos), regs)
-                if exige == 'nenhum':
-                    continue
-                v, mot = conferir(leituras, e, exige)
-                if (v, (mot or '')[:300]) != (v_atual, mot_atual):
-                    gravar_veredito(cur, ctrc, v, mot)
-                    out[v] = out.get(v, 0) + 1
+            out = conferir_cur(cur, pacote, regs, grupos)
         conn.commit()
     finally:
         conn.close()

@@ -982,6 +982,12 @@ function iaFoto(x) {
 }
 function comprovDossie(cp) {
   if (!cp) return '';
+  // 07/12/2026: a lista de NFs do XML do CT-e (o BI traz só uma) — a 1ª e "+N", todas no title
+  const nfsHtml = (nf, nfs) => {
+    const ns = (nfs || []).filter(x => x.tipo !== 'outros').map(x => x.numero);
+    if (!ns.length) return esc(nf || '—') + (nfs ? '' : '<small class="faint">lista de NFs não lida</small>');
+    return `<span title="${esc(ns.join(', '))}">${esc(ns[0])}</span>${ns.length > 1 ? `<small>+${ns.length - 1} NF${ns.length > 2 ? 's' : ''} (${ns.length} no XML)</small>` : ''}`;
+  };
   const linha = i => {
     const l = i.leitura || {}, det = [];
     const entregue = (l.situacao_atual || '').startsWith('1-') || !!l.baixa_tipo || !!l.entrega_em;
@@ -995,7 +1001,7 @@ function comprovDossie(cp) {
     const quem = ((l.autoria || {}).linhas || []).map(x => `<span class="${x.tipo === 'app' ? 'app' : (x.na_lista ? 'ok' : 'nao')}" title="${esc(x.em || '')} · ${esc(x.texto || '')}">${esc(x.usuario || '?')} · ${TIPO[x.tipo] || x.tipo}${x.tipo === 'app' ? '' : (x.na_lista ? ' ✓' : ' ✗ fora da lista')}</span>`).join(' · ');
     const fotos = (l.imagens || []).map((s, n) => `<a href="/api/pagamentos-ctrb/comprovantes/imagem/${esc(s)}" target="_blank" rel="noopener">ver foto${l.imagens.length > 1 ? ' ' + (n + 1) : ''}</a>${iaFoto((l.ia || [])[n])}`).join(' · ');
     return `<tr class="sem-clique"><td class="mono">${esc(i.ctrc)}<small>${i.num ? `DACTE ${esc(i.serie)}/${esc(i.num)}` : ''}${i.n_ctrbs > 1 ? ` · em ${i.n_ctrbs} CTRBs` : ''}</small></td>
-      <td class="mono">${esc(i.nf || '—')}</td><td>${esc(i.cliente || '—')}<small>${esc(i.exige_texto)}</small></td>
+      <td class="mono">${nfsHtml(i.nf, l.nfs)}</td><td>${esc(i.cliente || '—')}<small>${esc(i.exige_texto)}</small></td>
       <td>${cpsHtml(i.nivel, i.status_texto)}${det.length ? `<small>${det.join(' · ')}</small>` : ''}${fotos ? `<small>${fotos}</small>` : ''}${quem ? `<small class="us-quem">quem lançou: ${quem}</small>` : ''}${l.lido_em ? `<small class="faint">lido no SSW ${quandoUtc(l.lido_em)}</small>` : ''}${l.motivo ? `<small>${esc(l.motivo)}</small>` : ''}</td></tr>`;
   };
   return `<div class="sec"><h4>Entrega e comprovante <span class="fonte">regra do cliente · SSW</span></h4>
