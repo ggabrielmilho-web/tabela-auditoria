@@ -400,7 +400,8 @@ def pendentes(pacote, regs, leit, grupos=None, quinta=None, agora=None):
     têm imagem. Primeiro os da quinta (e os parados), depois os das próximas. CT-e sem comprovante é relido a cada
     RELER_HORAS; com imagem guardada, só se falta ler quem lançou (na hora) ou se a baixa foi pelo app / sem autor
     (a cada RELER_HORAS: o físico pode chegar). CT-e que não precisa de leitura mas ainda não tem a lista de NFs
-    (07/12/2026) vai em `so_nfs`: o robô só baixa o XML."""
+    (07/12/2026) vai em `so_nfs`: o robô só baixa o XML. CT-e relido que JÁ tem a lista vai em `com_nfs`: o robô
+    não baixa o XML de novo (o CT-e autorizado não muda; sem `nfs` na leitura, fica a lista gravada)."""
     agora = agora or datetime.now(timezone.utc)
     lista, vistos = [], set()
     for f in sorted((f for f in pacote['fila'] if f['tipo_pag'] == 'saldo'),
@@ -411,7 +412,7 @@ def pendentes(pacote, regs, leit, grupos=None, quinta=None, agora=None):
         if k in vistos or not c:
             continue
         vistos.add(k)
-        ler, so = [], []
+        ler, so, com = [], [], []
         for ce in c.get('ctes') or []:
             e = pacote['ctes'].get(ce) or {}
             if status_cte(e, _exige_de(chave_cliente(e.get('cnpj'), e.get('pag'), grupos), regs), None) != 'sem_leitura':
@@ -422,11 +423,13 @@ def pendentes(pacote, regs, leit, grupos=None, quinta=None, agora=None):
             lt = leit.get(_doc(e.get('cte') or ce))
             if _precisa_ler(lt, agora):
                 ler.append(_cte_robo(e, ce))
+                if lt and lt.get('nfs') is not None:
+                    com.append(_cte_robo(e, ce))   # a lista de NFs já está aqui (o XML não muda): o robô pula o XML
             elif lt.get('nfs') is None:         # leitura em dia, mas sem a lista de NFs: só o XML
                 ler.append(_cte_robo(e, ce))
                 so.append(_cte_robo(e, ce))
         if ler:
-            lista.append({'ctrb': k, 'ctrcs': ler, 'so_nfs': so, 'n_ctes': len(c.get('ctes') or []),
+            lista.append({'ctrb': k, 'ctrcs': ler, 'so_nfs': so, 'com_nfs': com, 'n_ctes': len(c.get('ctes') or []),
                           'lote': f.get('lote')})
     return lista
 
