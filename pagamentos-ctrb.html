@@ -951,7 +951,7 @@ function renderClientes() {
       <td class="n">${c.ctes || '—'}${c.ctes ? `<small>${num(c.pct, 1)}% · acum. ${num(c.pct_acum, 0)}%</small>` : '<small>fora dos CTRBs do período</small>'}</td>
       <td class="n">${c.saldos || '—'}${c.saldos ? `<small>${brlT(c.saldos_valor, 0)}</small>` : ''}</td>
       <td><div class="seg" role="radiogroup" aria-label="Regra de ${esc(c.nome)}">${Object.keys(RG_CURTO).map(k => `<button type="button" role="radio" aria-checked="${(ed && ed.raiz === c.raiz ? ed.exige : c.exige) === k}" data-rg="${k}" data-raiz="${esc(c.raiz)}" class="${k} ${(ed && ed.raiz === c.raiz ? ed.exige : c.exige) === k ? 'on' : ''}" title="${esc(d.exige[k])}">${RG_CURTO[k]}</button>`).join('')}</div>
-        <br><button type="button" class="rg-man ${c.manifesto_vale ? 'on' : ''}" data-rg-man="${esc(c.raiz)}" aria-pressed="${!!c.manifesto_vale}" title="Regra da diretoria: na carga consolidada, o manifesto (DAMDFE) assinado/carimbado pelo operador logístico vale como comprovante de todos os CT-e dele — CIF e FOB">${c.manifesto_vale ? '✓ Manifesto assinado vale' : '+ Manifesto assinado vale'}</button></td>
+        <br><button type="button" class="rg-man ${c.manifesto_vale ? 'on' : ''}" data-rg-man="${esc(c.raiz)}" aria-pressed="${!!c.manifesto_vale}" title="Regra da diretoria: só na carga com CIF e FOB juntos (CT-e deste cliente e de outro pagador no mesmo CTRB), descarregada no operador logístico, o manifesto (DAMDFE) assinado/carimbado vale como comprovante de todos os CT-e dele. Carga normal deste cliente segue a regra de cima.">${c.manifesto_vale ? '✓ Manifesto assinado vale' : '+ Manifesto assinado vale'}</button></td>
       <td>${quem(c)}</td></tr>${ed && ed.raiz === c.raiz ? editor(c) : ''}`;
   $('#cpCli').innerHTML = lista.length ? `<div class="tabela-wrap"><table class="t t-cli"><thead><tr><th>Cliente</th><th class="n" title="CT-e deste cliente nos CTRBs de agregado/terceiro do período, e a fatia no total">CT-e em CTRB</th><th class="n" title="Saldos programados agora com CT-e deste cliente">Saldos agora</th><th>Exige</th><th>Última mudança</th></tr></thead><tbody>
       ${lista.slice(0, F.lim).map(linha).join('')}</tbody></table></div>
@@ -976,7 +976,7 @@ async function salvarRegra() {
 async function salvarManifesto(bt) {
   const c = S.comp.dados.clientes.find(x => x.raiz === bt.dataset.rgMan); if (!c) return;
   const vale = !c.manifesto_vale;
-  if (!confirm(vale ? `${c.nome}: o manifesto (DAMDFE) assinado/carimbado pelo operador logístico passa a valer como comprovante de TODOS os CT-e do manifesto (CIF e FOB). Ligar?`
+  if (!confirm(vale ? `${c.nome}: o manifesto (DAMDFE) assinado/carimbado pelo operador logístico passa a valer como comprovante de TODOS os CT-e do manifesto — só nas cargas com CIF e FOB juntos (CT-e deste cliente e de outro pagador no mesmo CTRB). Carga normal continua com a regra de sempre. Ligar?`
                     : `${c.nome}: o manifesto assinado deixa de valer como comprovante. Desligar?`)) return;
   bt.disabled = true;
   try {

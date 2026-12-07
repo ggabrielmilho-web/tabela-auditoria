@@ -77,7 +77,8 @@ NAO_COBRA = ('nao_exige', 'sem_entrega', 'primeira_perna')     # CT-e que não p
 OK_MANIFESTO = ('ok_manifesto', 'ok_manifesto_sem_baixa')
 # Regra 4 da diretoria (07/12/2026): carga consolidada de um cliente com operador logístico, CIF e FOB juntos — o manifesto
 # (DAMDFE) assinado/carimbado pelo operador logístico vale como comprovante de TODOS os CT-e dele, de qualquer
-# pagador. Liga por cliente (`comprov_regras.manifesto_vale`). A folha é amarrada ao CTRB pelo nº do MDF-e (relatório
+# pagador. Liga por cliente (`comprov_regras.manifesto_vale`) e SÓ vale no CTRB que leva CIF e FOB juntos (CT-e do
+# cliente da regra E de outro pagador): a carga normal do mesmo cliente segue a regra `exige` (usuário, 07/12/2026). A folha é amarrada ao CTRB pelo nº do MDF-e (relatório
 # 200, desde 25/10/2026) ou, sem ele, pela lista de CTRC que a IA copia da folha (o DAMDFE não traz o código do
 # manifesto do SSW). A assinatura pode estar no DAMDFE ou no verso "recebimento pelo operador logístico".
 MAN_MIN_BATEM = 3              # pela lista: CTRC da folha que são deste CTRB...
@@ -783,10 +784,12 @@ def _mesmo_mdfe(lido, do_bi):
 
 def manifesto_do_ctrb(c, itens, regs):
     """Regra 4 (07/12/2026): o CTRB tem o seu manifesto (DAMDFE) assinado/carimbado pelo operador logístico entre as
-    imagens dos CT-e dele? Só se algum CT-e é de cliente com `manifesto_vale`. → None ou
+    imagens dos CT-e dele? Só se o CTRB tem CT-e de cliente com `manifesto_vale` E de outro pagador (CIF + FOB). → None ou
     {'mdfe', 'por' ('nº do MDF-e' | 'lista de CTRC'), 'cobre' (CT-e sem pontuação), 'assinado' (onde), 'texto'}."""
-    if not any((regs.get(i.get('raiz')) or {}).get('manifesto_vale') for i in itens):
-        return None
+    raizes = {i.get('raiz') for i in itens if (i.get('tipo') or '').upper() not in SEM_ENTREGA}
+    da_regra = {r for r in raizes if (regs.get(r) or {}).get('manifesto_vale')}
+    if not da_regra or not (raizes - da_regra):
+        return None                                 # só na carga com CIF e FOB juntos (o cliente da regra + outro)
     codigos = {_doc(i['ctrc']) for i in itens}
     mdfes = c.get('mdfe') or []
     folhas, versos = [], []
