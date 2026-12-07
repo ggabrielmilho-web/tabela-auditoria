@@ -281,6 +281,17 @@ def _sel(tab, pares):
     return ', '.join(f'"{al}", {tab}[{col}]' for al, col in pares)
 
 
+OPCIONAIS = ('m200',)       # consulta que, se falhar, não derruba a conferência
+
+
+def mdfe_txt(serie, numero):
+    """('002', '000020773') → '2/20773'; sem o número → None. A régua do MDF-e do 200 e do DAMDFE lido pela IA."""
+    s, n = re.sub(r'\D', '', str(serie or '')), re.sub(r'\D', '', str(numero or ''))
+    if not n or not int(n):
+        return None
+    return f'{int(s) if s else 0}/{int(n)}'
+
+
 def coletar(dax_op, dax_cont, desde=None, hoje=None, log=print):
     """Tudo o que a conferência lê do BI, fatiado por mês (o executeQueries corta calado acima de 15 MB;
     `dax_op`/`dax_cont` levantam erro quando cortam). Leituras independentes vão em paralelo."""
@@ -329,6 +340,12 @@ def coletar(dax_op, dax_cont, desde=None, hoje=None, log=print):
                                           + _sel(E, [('data', 'data'), ('conta', 'conta_apelido'), ('v', 'valor'), ('orig', 'orig'),
                                                      ('h', 'historico'), ('ru', 'ref_477_uni'), ('rl', 'ref_477_numlancto'),
                                                      ('rp', 'ref_477_parcela')]) + ')'))
+    # 07/12/2026: o nº do MDF-e de cada manifesto (relatório 200, desde 25/10/2026) — liga o DAMDFE assinado que vem
+    # como comprovante (regra "manifesto vale", comprovantes.py) ao manifesto do CTRB. Opcional: se falhar, segue sem
+    M2 = "'public manifestos_200'"
+    d2 = max(desde - timedelta(days=15), date(2026, 10, 1))
+    tarefas.append(('m200', dax_op, f"EVALUATE SELECTCOLUMNS(FILTER({M2}, {M2}[emissao] >= DATE({d2.year},{d2.month},{d2.day})), "
+                                    + _sel(M2, [('man', 'num_manif'), ('ms', 'mdfe_serie'), ('mn', 'mdfe_numero')]) + ')'))
     tarefas.append(('veic', dax_op, "EVALUATE SELECTCOLUMNS('public veiculos_045', \"placa\", 'public veiculos_045'[placa], "
                                     "\"prop\", 'public veiculos_045'[proprietario])"))
     tarefas.append(('rotas', dax_op, "EVALUATE SELECTCOLUMNS('public rotas_km', \"o\", 'public rotas_km'[cidade_uf_origem], "
@@ -350,6 +367,12 @@ def coletar(dax_op, dax_cont, desde=None, hoje=None, log=print):
     with ThreadPoolExecutor(max_workers=3) as ex:
         futuros = [(nome, ex.submit(com_retentativa, fn, q)) for nome, fn, q in tarefas]
         for nome, fu in futuros:
+            if nome in OPCIONAIS:
+                try:
+                    raw[nome].extend(fu.result())
+                except Exception as e:
+                    log(f'pagamentos_ctrb: {nome} não veio do BI ({e.__class__.__name__}: {str(e)[:120]}) — segue sem')
+                continue
             raw[nome].extend(fu.result())
     # CTRB emitido antes de DESDE não entra no painel (pedido do usuário em 16/11/2026: "o painel é de janeiro até
     # hoje") — por isso não se busca mais o 073 dos CTRBs antigos que o 477 ainda traz com saldo segurado
@@ -442,6 +465,11 @@ def analisar(raw, emb=None, hoje=None, desde=None):
     for k, c in ctrb.items():
         for sig, num in _RE_MAN073.findall(str(c.get('man') or '')):
             man_do[k].add(doc(sig + num))
+    mdfe_do_man = {}
+    for m in raw.get('m200', []):
+        t = mdfe_txt(m.get('ms'), m.get('mn'))
+        if m.get('man') and t:
+            mdfe_do_man[doc(m['man'])] = t
     ctes_do_man = defaultdict(set)
     peso_no_man = {}
     for p in raw.get('ponte', []):
@@ -1301,6 +1329,7 @@ def analisar(raw, emb=None, hoje=None, desde=None):
             'pedagio': _r2(c.get('ped')), 'vale_pedagio': _r2(c.get('vped')), 'ccf': _r2(c.get('ccf')),
             'ciot': c.get('ciot'), 'obs': (c.get('obs') or '')[:400], 'usu': c.get('usu'),
             'manifestos': sorted(man_do.get(k, set())), 'ctes': ces, 'n_ctes': len(ces),
+            'mdfe': sorted({mdfe_do_man[m] for m in man_do.get(k, set()) if m in mdfe_do_man}),
             'pagamentos': pag.get(k, []), 'estornos': estornos.get(k, []),
             'casos': casos_do.get(k, []), 'sinais': sinais.get(k, []), 'gps': emb.get(c['_base']),
             'mesmo_cte': sorted({x for ce in ces for x in ctrbs_do_cte.get(ce, ()) if x != k})[:20],

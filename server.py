@@ -2716,8 +2716,12 @@ def api_pagamentos_ctrb_comprovantes_regra():
     d = request.get_json(silent=True) or {}
     raiz = str(d.get('raiz') or '').strip()
     try:
-        mudou = _comprov_db(lambda cur: cp.definir(cur, raiz, d.get('exige') or '', d.get('obs'),
-                                                   session.get('nome') or 'usuário', d.get('nome')))
+        if 'manifesto_vale' in d:       # 07/12/2026: regra 4 — o manifesto assinado pelo operador logístico vale
+            mudou = _comprov_db(lambda cur: cp.definir_manifesto(cur, raiz, bool(d.get('manifesto_vale')),
+                                                                 session.get('nome') or 'usuário', d.get('nome')))
+        else:
+            mudou = _comprov_db(lambda cur: cp.definir(cur, raiz, d.get('exige') or '', d.get('obs'),
+                                                       session.get('nome') or 'usuário', d.get('nome')))
     except ValueError as e:
         return jsonify({'ok': False, 'error': str(e)}), 400
     if mudou:   # 07/12/2026: a regra nova vale já para o que a IA leu (só código, sem custo)

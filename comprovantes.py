@@ -67,11 +67,21 @@ STATUS = {
     'sem_autor': ('amarelo', 'Não achei nas ocorrências quem lançou o comprovante'),
     'sem_ocorrencias': ('cinza', 'Falta ler as ocorrências (quem lançou o comprovante)'),
     'ok': ('verde', 'Comprovante conferido'),
+    'ok_manifesto': ('verde', 'Manifesto assinado pelo operador logístico'),
+    'ok_manifesto_sem_baixa': ('verde', 'Manifesto assinado pelo operador logístico — sem baixa no SSW'),
     'nao_exige': ('verde', 'Cliente não exige'),
     'sem_entrega': ('verde', 'Complemento de frete — sem entrega'),
     'primeira_perna': ('verde', '1ª perna até Uberlândia — não exige comprovante'),
 }
 NAO_COBRA = ('nao_exige', 'sem_entrega', 'primeira_perna')     # CT-e que não pedem comprovante a este CTRB
+OK_MANIFESTO = ('ok_manifesto', 'ok_manifesto_sem_baixa')
+# Regra 4 da diretoria (07/12/2026): carga consolidada de um cliente com operador logístico, CIF e FOB juntos — o manifesto
+# (DAMDFE) assinado/carimbado pelo operador logístico vale como comprovante de TODOS os CT-e dele, de qualquer
+# pagador. Liga por cliente (`comprov_regras.manifesto_vale`). A folha é amarrada ao CTRB pelo nº do MDF-e (relatório
+# 200, desde 25/10/2026) ou, sem ele, pela lista de CTRC que a IA copia da folha (o DAMDFE não traz o código do
+# manifesto do SSW). A assinatura pode estar no DAMDFE ou no verso "recebimento pelo operador logístico".
+MAN_MIN_BATEM = 3              # pela lista: CTRC da folha que são deste CTRB...
+MAN_MIN_FRACAO = 0.8           # ...e a fração dos CTRC lidos que são dele (1 ou 2 lidos errado passam)
 # situação do CTRB (a pior dos CT-e que exigem comprovante)
 GERAL = {
     'falta': ('vermelho', 'Falta comprovante'),
@@ -212,6 +222,8 @@ ALTER TABLE comprov_cte ADD COLUMN IF NOT EXISTS imagens_info JSONB;      -- de 
 -- 07/12/2026: TODAS as NFs do CT-e, do XML oficial que o robô baixa na 101 (o BI traz só uma). NULL = não lida
 ALTER TABLE comprov_cte ADD COLUMN IF NOT EXISTS nfs JSONB;
 ALTER TABLE comprov_cte ADD COLUMN IF NOT EXISTS nfs_em TIMESTAMPTZ;
+-- 07/12/2026: regra 4 da diretoria — o manifesto assinado pelo operador logístico vale (além da regra `exige`)
+ALTER TABLE comprov_regras ADD COLUMN IF NOT EXISTS manifesto_vale BOOLEAN NOT NULL DEFAULT FALSE;
 -- os logins do SSW que podem lançar comprovante (a lista é da empresa: fica no banco, não no código)
 CREATE TABLE IF NOT EXISTS comprov_usuarios (
     login         TEXT PRIMARY KEY,             -- login do SSW, minúsculo
@@ -573,12 +585,16 @@ def garantir(cur):
 
 
 def regras(cur):
-    cur.execute("""SELECT raiz, nome, exige, obs, criado_em, criado_por, atualizado_em, atualizado_por
+    cur.execute("""SELECT raiz, nome, exige, obs, criado_em, criado_por, atualizado_em, atualizado_por, manifesto_vale
                      FROM comprov_regras""")
     return {r[0]: {'raiz': r[0], 'nome': r[1], 'exige': r[2], 'obs': r[3],
                    'criado_em': r[4].isoformat() if r[4] else None, 'criado_por': r[5],
-                   'atualizado_em': r[6].isoformat() if r[6] else None, 'atualizado_por': r[7]}
+                   'atualizado_em': r[6].isoformat() if r[6] else None, 'atualizado_por': r[7],
+                   'manifesto_vale': bool(r[8])}
             for r in cur.fetchall()}
+
+
+TEXTO_HIST = {**EXIGE, 'manifesto_sim': 'Manifesto assinado vale', 'manifesto_nao': 'Manifesto não vale'}
 
 
 def historico(cur, raiz=None, limite=400):
@@ -588,8 +604,8 @@ def historico(cur, raiz=None, limite=400):
     else:
         cur.execute("""SELECT raiz, de, para, obs, usuario, em FROM comprov_regras_hist
                         ORDER BY em DESC, id DESC LIMIT %s""", (limite,))
-    return [{'raiz': r[0], 'de': r[1], 'de_texto': EXIGE.get(r[1], r[1] or '—'), 'para': r[2],
-             'para_texto': EXIGE.get(r[2], r[2]), 'obs': r[3], 'usuario': r[4], 'em': r[5].isoformat() if r[5] else None}
+    return [{'raiz': r[0], 'de': r[1], 'de_texto': TEXTO_HIST.get(r[1], r[1] or '—'), 'para': r[2],
+             'para_texto': TEXTO_HIST.get(r[2], r[2]), 'obs': r[3], 'usuario': r[4], 'em': r[5].isoformat() if r[5] else None}
             for r in cur.fetchall()]
 
 
@@ -630,6 +646,29 @@ def definir(cur, raiz, exige, obs, usuario, nome=None):
                        VALUES (%s, %s, %s, %s, %s, NOW(), %s)""", (raiz, nome, exige, obs, usuario, usuario))
     cur.execute("INSERT INTO comprov_regras_hist (raiz, de, para, obs, usuario) VALUES (%s, %s, %s, %s, %s)",
                 (raiz, de, exige, obs, usuario))
+    return True
+
+
+def definir_manifesto(cur, raiz, vale, usuario, nome=None):
+    """Liga/desliga a regra 4 (o manifesto assinado pelo operador logístico vale) de um cliente, com histórico."""
+    raiz = str(raiz or '').strip()
+    if not (re.fullmatch(r'\d{8}', raiz) or raiz.startswith('nome::')):
+        raise ValueError('Cliente inválido.')
+    vale = bool(vale)
+    cur.execute("SELECT manifesto_vale FROM comprov_regras WHERE raiz = %s", (raiz,))
+    r = cur.fetchone()
+    if r and bool(r[0]) == vale:
+        return False
+    if r:
+        cur.execute("""UPDATE comprov_regras SET manifesto_vale = %s, atualizado_em = NOW(), atualizado_por = %s
+                       WHERE raiz = %s""", (vale, usuario, raiz))
+    else:
+        cur.execute("""INSERT INTO comprov_regras (raiz, nome, exige, manifesto_vale, criado_por, atualizado_em,
+                                                   atualizado_por) VALUES (%s, %s, %s, %s, %s, NOW(), %s)""",
+                    (raiz, nome, PADRAO, vale, usuario, usuario))
+    cur.execute("INSERT INTO comprov_regras_hist (raiz, de, para, obs, usuario) VALUES (%s, %s, %s, %s, %s)",
+                (raiz, 'manifesto_sim' if not vale else 'manifesto_nao', 'manifesto_sim' if vale else 'manifesto_nao',
+                 None, usuario))
     return True
 
 
@@ -676,7 +715,10 @@ def _resumo_ia(l, em=None):
             'canhotos_sem_n': sem_n, 'codigos': [str(x).strip() for x in l.get('ctrcs_impressos') or [] if str(x).strip()],
             'assinatura': bool(l.get('tem_assinatura')), 'carimbo': bool(l.get('tem_carimbo')),
             'legivel': bool(l.get('legivel')), 'recebedor': (l.get('nome_recebedor') or '')[:60],
-            'obs': (l.get('observacao') or '')[:200], 'em': em.isoformat() if em else None}
+            'obs': (l.get('observacao') or '')[:200], 'em': em.isoformat() if em else None,
+            # 07/12/2026 (leitura v3): só no manifesto — os CTRC da folha e o nº do MDF-e
+            'listados': [str(x).strip() for x in l.get('ctrcs_listados') or [] if str(x).strip()],
+            'mdfe': (l.get('manifesto_numero') or '').strip()[:30], 'mdfe_qtd': (l.get('manifesto_qtd_ctes') or '').strip()[:10]}
 
 
 # ── a regra aplicada ─────────────────────────────────────────────────────────────────────────────────
@@ -716,6 +758,75 @@ def status_cte(info, exige, leitura):
     return 'aguardando_ia'
 
 
+def mdfe_lido(s):
+    """O nº do MDF-e como a IA leu no DAMDFE ("002 000020773", "Nº 20773 SÉRIE 2") → '2/20773' (ou '0/20773' sem a
+    série). A mesma régua do `pagamentos_ctrb.mdfe_txt`."""
+    s = str(s or '').upper()
+    m = re.search(r'S[ÉE]RIE\D{0,3}(\d{1,3})', s)
+    serie = int(m.group(1)) if m else None
+    nums = [g for g in re.findall(r'\d+', re.sub(r'S[ÉE]RIE\D{0,3}\d{1,3}', ' ', s)) if int(g)]
+    if not nums:
+        return None
+    if serie is None and len(nums) >= 2 and len(nums[0]) <= 3:
+        serie, nums = int(nums[0]), nums[1:]
+    return f'{serie or 0}/{int(max(nums, key=len))}'
+
+
+def _mesmo_mdfe(lido, do_bi):
+    """'2/20773' = '2/20773'; sem a série lida ('0/20773') basta o número."""
+    if not lido or not do_bi:
+        return False
+    s1, n1 = lido.split('/')
+    s2, n2 = do_bi.split('/')
+    return n1 == n2 and (s1 == '0' or s2 == '0' or s1 == s2)
+
+
+def manifesto_do_ctrb(c, itens, regs):
+    """Regra 4 (07/12/2026): o CTRB tem o seu manifesto (DAMDFE) assinado/carimbado pelo operador logístico entre as
+    imagens dos CT-e dele? Só se algum CT-e é de cliente com `manifesto_vale`. → None ou
+    {'mdfe', 'por' ('nº do MDF-e' | 'lista de CTRC'), 'cobre' (CT-e sem pontuação), 'assinado' (onde), 'texto'}."""
+    if not any((regs.get(i.get('raiz')) or {}).get('manifesto_vale') for i in itens):
+        return None
+    codigos = {_doc(i['ctrc']) for i in itens}
+    mdfes = c.get('mdfe') or []
+    folhas, versos = [], []
+    for i in itens:
+        l = i.get('leitura') or {}
+        autor = (l.get('autoria') or {}).get('estado') == 'ok'
+        for r in l.get('ia') or []:
+            if not r or r.get('recusa'):
+                continue
+            assinado = bool(r.get('assinatura') or r.get('carimbo'))
+            if r.get('doc') == 'manifesto':
+                lido = mdfe_lido(r.get('mdfe'))
+                lis = {_doc(x) for x in r.get('listados') or []} - {''}
+                bate = lis & codigos
+                if any(_mesmo_mdfe(lido, m) for m in mdfes):
+                    folhas.append(('nº do MDF-e', lido, bate, assinado, autor))
+                elif len(bate) >= MAN_MIN_BATEM and len(bate) >= MAN_MIN_FRACAO * len(lis):
+                    folhas.append(('lista de CTRC', lido, bate, assinado, autor))
+            elif (r.get('doc') == 'outro' and assinado and not r.get('ctes') and not r.get('canhotos')
+                  and not r.get('codigos')):
+                versos.append(autor)                # o verso "recebimento pelo operador logístico" (sem nº)
+    if not folhas:
+        return None
+    if any(f[3] for f in folhas):
+        onde, autor = 'no manifesto', any(f[4] for f in folhas if f[3])
+    elif versos:
+        onde, autor = 'no verso do operador logístico', any(versos) or any(f[4] for f in folhas)
+    else:
+        return None                                 # a folha é deste CTRB, mas ninguém assinou nem carimbou
+    if not autor:
+        return None                                 # lançado por quem não está na lista (a regra de autoria vale)
+    por = 'nº do MDF-e' if any(f[0] == 'nº do MDF-e' for f in folhas) else 'lista de CTRC'
+    lido = next((f[1] for f in folhas if f[1]), None)
+    # um manifesto só no CTRB (o normal): cobre todos os CT-e; mais de um: só os CTRC que apareceram nas folhas
+    cobre = codigos if len(c.get('manifestos') or []) <= 1 else {x for f in folhas for x in f[2]}
+    num = lido.split('/')[1] if lido else None
+    return {'mdfe': num, 'por': por, 'cobre': cobre, 'assinado': onde,
+            'texto': f"manifesto{' ' + num if num else ''} assinado/carimbado {onde} (pela {por})"}
+
+
 def situacao(ctrb, pacote, regs, leit, grupos=None):
     """A situação do comprovante de um CTRB: cada CT-e com a regra do cliente, e o resumo."""
     c = pacote['ctrbs'].get(ctrb)
@@ -736,10 +847,19 @@ def situacao(ctrb, pacote, regs, leit, grupos=None):
                       'tipo': e.get('tipo'), 'cliente': e.get('pag'), 'raiz': ch, 'exige': ex, 'exige_texto': EXIGE[ex],
                       'status': st, 'nivel': STATUS[st][0], 'status_texto': STATUS[st][1], 'leitura': lt,
                       'n_ctrbs': e.get('n_ctrbs') or 1, 'entrega': e.get('d')})
+    man = manifesto_do_ctrb(c, itens, regs)
+    if man:                                         # regra 4: o manifesto assinado vale para os CT-e dele
+        for i in itens:
+            if i['status'] in NAO_COBRA or i['status'] == 'ok' or _doc(i['ctrc']) not in man['cobre']:
+                continue
+            i['status'] = 'ok_manifesto' if entregue(i['leitura'] or {}) else 'ok_manifesto_sem_baixa'
+            i['nivel'], i['status_texto'] = STATUS[i['status']]
+            i['manifesto'] = man['texto']
     exig = [i for i in itens if i['status'] not in NAO_COBRA]
     cnt = Counter(i['status'] for i in exig)
     falta = cnt['sem_comprovante'] + cnt['nao_entregue'] + cnt['canhoto_pendente'] + cnt['baixa_app']
-    ok = cnt['ok']
+    n_man, n_sb = cnt['ok_manifesto'] + cnt['ok_manifesto_sem_baixa'], cnt['ok_manifesto_sem_baixa']
+    ok = cnt['ok'] + n_man
     if not itens:
         g, txt = 'sem_cte', 'Sem CT-e no manifesto (diária ou sem manifesto) — não há comprovante a cobrar'
     elif not exig and any(i['status'] == 'primeira_perna' for i in itens):
@@ -782,8 +902,12 @@ def situacao(ctrb, pacote, regs, leit, grupos=None):
             txt = ' · '.join(partes)
     else:
         g, txt = 'completo', f'{ok} de {len(exig)} CT-e com comprovante conferido'
+        if n_man:
+            txt += (f" — {n_man} pelo {man['texto']}"
+                    + (f" ({n_sb} sem baixa no SSW)" if n_sb else ''))
     return {'geral': g, 'nivel': GERAL[g][0], 'texto': txt, 'ctes': itens, 'n': len(itens), 'exigidos': len(exig),
             'ok': ok, 'faltam': falta, 'regras': sorted({i['exige'] for i in exig}),
+            'manifesto': man['texto'] if man else None, 'sem_baixa': n_sb,
             'primeira_perna': sum(1 for i in itens if i['status'] == 'primeira_perna'),
             'emissao': c.get('emissao'), 'pode_sair': pode_sair(c.get('emissao')) if c.get('emissao') else None}
 
@@ -854,6 +978,7 @@ def painel(pacote, regs, leit, hist, grupos=None, hoje=None, quinta=None, cl=Non
         r = regs.get(c['raiz']) or {}
         vistos.add(c['raiz'])
         lista.append({**c, 'exige': _exige_de(c['raiz'], regs), 'raiz_fmt': raiz_fmt(c['raiz']), 'obs': r.get('obs'),
+                      'manifesto_vale': bool(r.get('manifesto_vale')),
                       'criado_em': r.get('criado_em'), 'criado_por': r.get('criado_por'),
                       'atualizado_em': r.get('atualizado_em'), 'atualizado_por': r.get('atualizado_por'),
                       'ultima': ult.get(c['raiz'])})
@@ -861,6 +986,7 @@ def painel(pacote, regs, leit, hist, grupos=None, hoje=None, quinta=None, cl=Non
         if raiz not in vistos:
             lista.append({'raiz': raiz, 'nome': r.get('nome') or raiz_fmt(raiz), 'ctes': 0, 'ctrbs': 0, 'saldos': 0,
                           'saldos_valor': 0, 'exige': r['exige'], 'raiz_fmt': raiz_fmt(raiz), 'obs': r.get('obs'),
+                          'manifesto_vale': bool(r.get('manifesto_vale')),
                           'criado_em': r.get('criado_em'), 'criado_por': r.get('criado_por'),
                           'atualizado_em': r.get('atualizado_em'), 'atualizado_por': r.get('atualizado_por'),
                           'ultima': ult.get(raiz)})

@@ -25,6 +25,11 @@ E mais: chave da NF transcrita com um dígito a mais é recuperada pela janela d
 número ilegível conta como canhoto; o veredito novo `ok_ressalva` (provável, mas sem prova completa: "0 borrado" no
 nº do DACTE, canhoto com nº ilegível) NÃO libera — vai para conferir à mão, como o divergente, até a diretoria
 decidir. Leitura antiga (sem `_v`) de CT-e que não deu ok é relida (`imagens_a_ler`).
+
+Leitura v3 (07/12/2026, regra 4 da diretoria — carga consolidada): no MANIFESTO (DAMDFE) a IA copia também o código
+de cada CTRC da lista (`ctrcs_listados`), o nº do MDF-e e o "QTDE CT-e". O DAMDFE não traz o código do manifesto do
+SSW (só o nº fiscal), então é a lista de CT-e que amarra a folha ao CTRB. Só as imagens já lidas como manifesto são
+relidas (as outras ficam na v2: o pedido não mudou para elas).
 """
 import base64
 import io
@@ -35,7 +40,8 @@ from datetime import datetime, timezone
 
 MODELO = os.getenv('COMPROV_IA_MODELO', 'claude-sonnet-5-5')
 ESFORCO = os.getenv('COMPROV_IA_ESFORCO', 'medium')          # o que os testes usaram (Sonnet + faixas: 10/10)
-VERSAO = 2                                   # versão do pedido: leitura mais antiga que esta é relida
+VERSAO = 3                                   # versão do pedido (gravada em `_v` de cada leitura)
+RELER_TUDO_ABAIXO = 2                        # leitura < v2 é relida sempre; a v3 só mudou o manifesto
 
 PROMPT = """Você lê comprovantes de entrega de uma transportadora. A primeira imagem é o comprovante inteiro; as outras
 são a MESMA imagem cortada em 3 faixas (topo, meio, base) e ampliada, para ler as letras pequenas e a escrita à mão.
@@ -57,7 +63,12 @@ Transcreva SÓ o que está escrito. Não deduza nada. Campo de texto que não d�
   houver a chave de 44 dígitos, copie a chave inteira.
 - canhotos_nf: TODO canhoto de NF que aparece na imagem (o canhoto destacável da nota, não o DACTE), com o nº de
   cada um; se o número não der para ler, numero = "" (o canhoto conta mesmo assim).
-- datas_escritas: as datas escritas à mão ou carimbadas (chegada, saída, recebimento)."""
+- datas_escritas: as datas escritas à mão ou carimbadas (chegada, saída, recebimento).
+- Só no MANIFESTO (DAMDFE); em qualquer outro documento deixe vazio:
+  - ctrcs_listados: o código de CADA linha da coluna "CTRC" da tabela do manifesto (ex.: "ABC 123456-7"), na ordem,
+    todos os da folha;
+  - manifesto_numero: o "NÚMERO" do DAMDFE (com a série, ex.: "002 000012345");
+  - manifesto_qtd_ctes: o "QTDE CT-e" do cabeçalho."""
 
 ESQUEMA = {
     'type': 'object',
@@ -78,9 +89,13 @@ ESQUEMA = {
         'datas_escritas': {'type': 'array', 'items': {'type': 'string'}},
         'legivel': {'type': 'boolean'},
         'observacao': {'type': 'string'},
+        'ctrcs_listados': {'type': 'array', 'items': {'type': 'string'}},
+        'manifesto_numero': {'type': 'string'},
+        'manifesto_qtd_ctes': {'type': 'string'},
     },
     'required': ['documento', 'ctes', 'chaves_cte', 'ctrcs_impressos', 'nfs_documentos_originarios', 'canhotos_nf', 'tem_assinatura', 'tem_carimbo',
-                 'nome_recebedor', 'datas_escritas', 'legivel', 'observacao'],
+                 'nome_recebedor', 'datas_escritas', 'legivel', 'observacao', 'ctrcs_listados', 'manifesto_numero',
+                 'manifesto_qtd_ctes'],
     'additionalProperties': False,
 }
 
@@ -291,15 +306,17 @@ def conferir(leituras, cte, exige):
 # ── banco ────────────────────────────────────────────────────────────────────────────────────────────
 def imagens_a_ler(cur, limite, ctrcs):
     """As imagens a ler dos CT-e em `ctrcs` (os dos saldos programados): as não lidas e, depois, as lidas por um
-    pedido mais antigo (`_v` < VERSAO) de CT-e que ainda não deu ok. Foto de saldo que já foi pago não é lida: não
+    pedido mais antigo (`_v` < RELER_TUDO_ABAIXO; manifesto: < VERSAO) de CT-e que ainda não deu ok. Foto de saldo que já foi pago não é lida: não
     serve para nada (03/12/2026 — a 1ª rodada leu o acumulado desde 17/11)."""
     if not ctrcs:
         return []
     cur.execute("""SELECT i.sha256, i.arquivo FROM comprov_imagem i
                     WHERE i.sha256 IN (SELECT unnest(imagens) FROM comprov_cte
                                         WHERE ctrc = ANY(%s) AND (veredito IS NULL OR veredito <> 'ok'))
-                      AND (i.leitura IS NULL OR COALESCE(i.leitura->>'_v', '1')::int < %s)
-                    ORDER BY (i.leitura IS NOT NULL), i.recebida_em LIMIT %s""", (sorted(ctrcs), VERSAO, limite))
+                      AND (i.leitura IS NULL OR COALESCE(i.leitura->>'_v', '1')::int < %s
+                           OR (i.leitura->>'documento' = 'manifesto' AND COALESCE(i.leitura->>'_v', '1')::int < %s))
+                    ORDER BY (i.leitura IS NOT NULL), i.recebida_em LIMIT %s""",
+                (sorted(ctrcs), RELER_TUDO_ABAIXO, VERSAO, limite))
     return cur.fetchall()
 
 
