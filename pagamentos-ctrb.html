@@ -346,12 +346,14 @@
   .rg-chip { font-size: .64rem; font-weight: 700; border-radius: 6px; padding: 2px 7px; border: 1px solid var(--border2); white-space: nowrap; color: var(--text-dim); }
   .rg-chip.nf_cte { color: var(--accent-txt); border-color: rgba(var(--accent-rgb),.35); }
   .rg-chip.nf { color: var(--accent2-txt); border-color: rgba(var(--accent2-rgb),.35); }
+  .rg-chip.cte { color: var(--accent2-txt); border-color: rgba(var(--accent2-rgb),.35); }
   .seg { display: inline-flex; border: 1px solid var(--border2); border-radius: 9px; overflow: hidden; }
   .seg button { background: var(--surface2); border: 0; border-right: 1px solid var(--border); color: var(--text-faint); font: 600 .7rem 'DM Sans'; padding: 6px 10px; cursor: pointer; white-space: nowrap; }
   .seg button:last-child { border-right: 0; }
   .seg button:hover { color: var(--text); }
   .seg button.on.nf_cte { background: rgba(var(--accent-rgb),.14); color: var(--accent-txt); }
   .seg button.on.nf { background: rgba(var(--accent2-rgb),.16); color: var(--accent2-txt); }
+  .seg button.on.cte { background: rgba(var(--accent2-rgb),.16); color: var(--accent2-txt); }
   .seg button.on.nenhum { background: rgba(var(--text-dim-rgb),.16); color: var(--text); }
   .cp-res { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
   .cp-card { background: var(--surface2); border: 1px solid var(--border); border-radius: 11px; padding: 9px 11px; text-align: left; color: var(--text); cursor: pointer; min-width: 0; transition: border-color .15s; }
@@ -815,7 +817,7 @@ function cardCaso(x, i) {
 }
 
 // ── comprovantes ─────────────────────────────────────────────────────────
-const RG_CURTO = { nf_cte: 'NF + DACTE', nf: 'Só NF', nenhum: 'Não exige' };
+const RG_CURTO = { nf_cte: 'NF + DACTE', nf: 'Só NF', cte: 'Só DACTE', nenhum: 'Não exige' };
 const cpsHtml = (nivel, txt) => `<span class="cps ${esc(nivel)}">${esc(txt)}</span>`;
 const semAcento = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase();
 function carregarComprov(forcar) {

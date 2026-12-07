@@ -2720,6 +2720,8 @@ def api_pagamentos_ctrb_comprovantes_regra():
                                                    session.get('nome') or 'usuário', d.get('nome')))
     except ValueError as e:
         return jsonify({'ok': False, 'error': str(e)}), 400
+    if mudou:   # 07/12/2026: a regra nova vale já para o que a IA leu (só código, sem custo)
+        threading.Thread(target=_comprov_conferir_lidos, args=(0,), daemon=True, name='ComprovantesRegra').start()
     return jsonify({'ok': True, 'mudou': mudou, 'historico': _comprov_db(lambda cur: cp.historico(cur, raiz))})
 
 
@@ -2800,11 +2802,12 @@ def _comprov_ia_laco():
         time.sleep(1800)
 
 
-def _comprov_conferir_lidos():
-    """Com a IA desligada: dá o veredito das imagens que ela já leu (só código, sem custo) — 03/12/2026."""
+def _comprov_conferir_lidos(espera=120):
+    """Dá o veredito das imagens que a IA já leu (só código, sem custo) — no boot (03/12/2026) e quando muda a regra
+    de um cliente (07/12/2026)."""
     import comprovantes as cp
     import comprovantes_ia as ia
-    time.sleep(120)
+    time.sleep(espera)
     try:
         _, pacote = _pag_ctrb_pacote()
         if pacote:

@@ -30,6 +30,7 @@ from datetime import date, datetime, timedelta, timezone
 EXIGE = {
     'nf_cte': 'Canhoto da NF + DACTE',
     'nf': 'Só o canhoto da NF',
+    'cte': 'Só o DACTE assinado/carimbado',     # 07/12/2026: decisão da diretoria (§13 #1)
     'nenhum': 'Não exige',
 }
 PADRAO = 'nf_cte'
@@ -150,7 +151,7 @@ DDL = """
 CREATE TABLE IF NOT EXISTS comprov_regras (
     raiz            TEXT PRIMARY KEY,           -- raiz do CNPJ do tomador (já no grupo econômico) ou 'nome::…'
     nome            TEXT,
-    exige           TEXT NOT NULL,              -- nf_cte | nf | nenhum
+    exige           TEXT NOT NULL,              -- nf_cte | nf | cte | nenhum
     obs             TEXT,
     criado_em       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     criado_por      TEXT,

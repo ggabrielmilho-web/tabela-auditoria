@@ -187,10 +187,18 @@ def _um_digito(a, b):
 DOCS = ('DACTE', 'canhoto NF', 'DACTE + canhoto NF')
 
 
+def _tem_o_dacte(l, num, codigo):
+    """Esta leitura (uma imagem) mostra o DACTE deste CT-e — pelo nº do cabeçalho, pela chave ou pelo código SSW?"""
+    return ((bool(num) and (num in {nf_de(x.get('numero')) for x in (l.get('ctes') or [])}
+                            or num in {nct_da_chave(x) for x in (l.get('chaves_cte') or [])}))
+            or (bool(codigo) and codigo in {codigo_ctrc(x) for x in (l.get('ctrcs_impressos') or [])}))
+
+
 def conferir(leituras, cte, exige):
     """As leituras de todas as imagens do CT-e × o CT-e do sistema (`cte`: nf, num do DACTE, cte = código do SSW).
     → (veredito, motivo): ok · ok_ressalva · canhoto_pendente · divergente · ilegivel.
-    `exige`: nf_cte (canhoto da NF + DACTE) ou nf (só o canhoto). `ok_ressalva` não libera: conferir à mão."""
+    `exige`: nf_cte (canhoto da NF + DACTE), nf (só o canhoto) ou cte (só o DACTE deste CT-e, assinado/carimbado — o
+    canhoto não é cobrado). `ok_ressalva` não libera: conferir à mão."""
     ls = [l for l in leituras if l and not l.get('_recusa') and not l.get('_erro')]
     if not ls:
         return 'ilegivel', 'a IA não leu nenhuma imagem deste CT-e — conferir à mão'
@@ -224,9 +232,9 @@ def conferir(leituras, cte, exige):
     if not any(l.get('tem_assinatura') or l.get('tem_carimbo') for l in validos):
         return 'divergente', 'sem assinatura nem carimbo'
     ressalva = None
-    if not dacte_ok and (exige == 'nf_cte' or outro):
+    if not dacte_ok and (exige in ('nf_cte', 'cte') or outro):
         quase = sorted(x for x in cab if num and _zero_borrado(x, num))
-        if exige == 'nf_cte' and quase and nf in canh_n and not outro:
+        if exige in ('nf_cte', 'cte') and quase and nf in canh_n and not outro:
             # só com o canhoto da NF deste CT-e na mesma foto, lido exato: é ele que amarra a foto à carga certa
             ressalva = f"DACTE lido {quase[0]} ≈ {num} (cópia borrada: 0 lido como 3)"
         elif outro:
@@ -238,6 +246,16 @@ def conferir(leituras, cte, exige):
         else:
             return 'divergente', ('o nº do DACTE não aparece na imagem' if not num else
                                   f"o nº do DACTE {num} não aparece na imagem")
+    via = '' if not por or 'cabeçalho' in por else f" (pel{'a' if por[0] == 'chave' else 'o'} {por[0]})"
+    dacte_txt = f"DACTE {num}{via}" if dacte_ok else ''
+    if exige == 'cte':
+        # 07/12/2026 (diretoria, Nestlé): basta o DACTE deste CT-e assinado/carimbado — e é NELE que tem de estar a
+        # assinatura ou o carimbo (não num canhoto ou outro papel da mesma folha)
+        if ressalva:
+            return 'ok_ressalva', f"{ressalva} + canhoto da NF {nf} — conferir à mão"
+        if not any((l.get('tem_assinatura') or l.get('tem_carimbo')) and _tem_o_dacte(l, num, codigo) for l in com_dacte):
+            return 'divergente', f"{dacte_txt} sem assinatura nem carimbo"
+        return 'ok', f"{dacte_txt} assinado/carimbado (o cliente aceita só o DACTE)"
     bate = canh_n & nfs
     if canh_n and not bate and not canh_sem:
         perto = sorted({c for c in canh_n for n in nfs if _um_digito(c, n)})
@@ -246,8 +264,6 @@ def conferir(leituras, cte, exige):
                                   f"({', '.join(sorted(nfs))}) — provável erro de leitura, conferir à mão")
         return 'divergente', (f"o canhoto é da NF {', '.join(sorted(canh_n))}, que não é deste CT-e "
                               f"(NF {', '.join(sorted(nfs))})")
-    via = '' if not por or 'cabeçalho' in por else f" (pel{'a' if por[0] == 'chave' else 'o'} {por[0]})"
-    dacte_txt = f"DACTE {num}{via}" if dacte_ok else ''
     if not canh_n and not canh_sem:
         if ressalva:                         # sem canhoto não há o que amarre a leitura borrada
             return 'divergente', f"o nº do DACTE {num} não aparece na imagem"
