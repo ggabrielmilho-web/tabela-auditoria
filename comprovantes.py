@@ -94,6 +94,20 @@ GERAL = {
     'fora_bi': ('info', 'CTRB fora do BI'),
 }
 ORDEM_GERAL = ['falta', 'divergente', 'aguardando', 'sem_cte', 'fora_bi', 'completo', 'nao_exige']
+# 07/12/2026 — a aba Comprovantes nova (aprovada pelo usuário): o funil do saldo PENDENTE no 477, qualquer data.
+# Cada CT-e cai em UM estado; "incompleto" e "não chegou" sempre com UM motivo de uma lista fixa. O CTRB fica no PIOR
+# estado dos seus CT-e. Liberado = todos ok (a trava dos casos abertos — "segurar" — a tela junta pela fila).
+ESTADOS = {'nao_chegou': 'Não chegou', 'incompleto': 'Incompleto', 'processando': 'Processando', 'ok': 'Liberado'}
+ESTADO_ORDEM = ('nao_chegou', 'incompleto', 'processando', 'ok')          # o pior primeiro
+MOTIVOS = {
+    # incompleto: o comprovante chegou, mas não serve como está
+    'falta_canhoto': 'Falta canhoto da NF', 'falta_dacte': 'Falta o DACTE', 'doc_errado': 'Documento errado',
+    'sem_assinatura': 'Sem assinatura nem carimbo', 'duvidoso': 'Leitura duvidosa', 'fora_lista': 'Lançado fora da lista',
+    # não chegou
+    'sem_foto': 'Entregue, sem foto', 'nao_entregue': 'Não entregue no SSW', 'so_app': 'Só baixa pelo app',
+    # liberado, com aviso para a operação
+    'sem_baixa': 'Pelo manifesto, sem baixa no SSW',
+}
 
 
 def _doc(s):
@@ -814,7 +828,7 @@ def manifesto_do_ctrb(c, itens, regs):
     if not folhas:
         return None
     if any(f[3] for f in folhas):
-        onde, autor = 'no manifesto', any(f[4] for f in folhas if f[3])
+        onde, autor = 'no DAMDFE', any(f[4] for f in folhas if f[3])
     elif versos:
         onde, autor = 'no verso do operador logístico', any(versos) or any(f[4] for f in folhas)
     else:
@@ -827,7 +841,49 @@ def manifesto_do_ctrb(c, itens, regs):
     cobre = codigos if len(c.get('manifestos') or []) <= 1 else {x for f in folhas for x in f[2]}
     num = lido.split('/')[1] if lido else None
     return {'mdfe': num, 'por': por, 'cobre': cobre, 'assinado': onde,
-            'texto': f"manifesto{' ' + num if num else ''} assinado/carimbado {onde} (pela {por})"}
+            'texto': f"manifesto{' ' + num if num else ''} assinado/carimbado {onde} "
+                     f"({'pelo nº do MDF-e' if por == 'nº do MDF-e' else 'pela lista de CTRC'})"}
+
+
+def _dm(iso):
+    s = str(iso or '')
+    return f'{s[8:10]}/{s[5:7]}' if len(s) >= 10 else ''
+
+
+def estado_cte(i):
+    """Um CT-e (item da `situacao`) → (estado, motivo da lista fixa ou None, texto curto)."""
+    st, l = i['status'], i.get('leitura') or {}
+    mot = (l.get('motivo') or '').strip()
+    if st in OK_MANIFESTO:
+        return 'ok', 'sem_baixa' if st == 'ok_manifesto_sem_baixa' else None, i.get('manifesto') or STATUS[st][1]
+    if st == 'ok':
+        return 'ok', None, mot or STATUS[st][1]
+    if st in NAO_COBRA:
+        return 'ok', None, STATUS[st][1]
+    if st == 'sem_comprovante':
+        quando = _dm(l.get('entrega_em') or l.get('situacao_em'))
+        return 'nao_chegou', 'sem_foto', f"entregue{' ' + quando if quando else ''}, sem foto no SSW"
+    if st == 'nao_entregue':
+        sit = re.sub(r'^\d+-', '', l.get('situacao_atual') or '').strip().lower()
+        return 'nao_chegou', 'nao_entregue', 'não entregue no SSW' + (f' ({sit})' if sit else '')
+    if st == 'baixa_app':
+        return 'nao_chegou', 'so_app', 'baixa só pelo app do motorista, sem o físico'
+    if st == 'canhoto_pendente':
+        m = re.search(r'falta o da NF (.+)$', mot)
+        return 'incompleto', 'falta_canhoto', f'falta o canhoto da NF {m.group(1)}' if m else 'falta o canhoto da NF'
+    if st == 'divergente':
+        b = mot.lower()
+        cod = ('falta_dacte' if 'falta o dacte' in b else 'sem_assinatura' if 'sem assinatura nem carimbo' in b
+               else 'duvidoso' if 'difere 1 dígito' in b else 'doc_errado')
+        return 'incompleto', cod, mot or STATUS[st][1]
+    if st in ('ok_ressalva', 'ilegivel'):
+        return 'incompleto', 'duvidoso', mot or STATUS[st][1]
+    if st in ('autor_fora', 'sem_autor'):
+        fora = (l.get('autoria') or {}).get('fora') or []
+        return 'incompleto', 'fora_lista', (f"lançado por {', '.join(map(str, fora[:3]))} — fora da lista" if fora
+                                            else STATUS[st][1])
+    t = STATUS.get(st, ('', st))[1]
+    return 'processando', None, t[:1].lower() + t[1:]
 
 
 def situacao(ctrb, pacote, regs, leit, grupos=None):
@@ -836,7 +892,8 @@ def situacao(ctrb, pacote, regs, leit, grupos=None):
     if not c:
         g = 'fora_bi'
         return {'geral': g, 'nivel': GERAL[g][0], 'texto': 'CTRB ainda fora do 073 do BI — sem a lista de CT-e',
-                'ctes': [], 'n': 0, 'exigidos': 0, 'ok': 0, 'faltam': 0}
+                'ctes': [], 'n': 0, 'exigidos': 0, 'ok': 0, 'faltam': 0,
+                'estado': 'processando', 'cods': {}, 'n_ok': 0}
     itens = []
     for ce in c.get('ctes') or []:
         e = pacote['ctes'].get(ce) or {'cte': ce}
@@ -908,7 +965,12 @@ def situacao(ctrb, pacote, regs, leit, grupos=None):
         if n_man:
             txt += (f" — {n_man} pelo {man['texto']}"
                     + (f" ({n_sb} sem baixa no SSW)" if n_sb else ''))
+    for i in itens:
+        i['estado'], i['cod'], i['curto'] = estado_cte(i)
+    est = next((e for e in ESTADO_ORDEM if any(i['estado'] == e for i in itens)), 'ok')
+    cods = Counter(i['cod'] for i in itens if i['estado'] == est and i['cod'])
     return {'geral': g, 'nivel': GERAL[g][0], 'texto': txt, 'ctes': itens, 'n': len(itens), 'exigidos': len(exig),
+            'estado': est, 'cods': dict(cods), 'n_ok': sum(1 for i in itens if i['estado'] == 'ok'),
             'ok': ok, 'faltam': falta, 'regras': sorted({i['exige'] for i in exig}),
             'manifesto': man['texto'] if man else None, 'sem_baixa': n_sb,
             'primeira_perna': sum(1 for i in itens if i['status'] == 'primeira_perna'),
@@ -968,7 +1030,11 @@ def painel(pacote, regs, leit, hist, grupos=None, hoje=None, quinta=None, cl=Non
                        # CT-e deste CTRB com alguma foto já lida pela IA (o filtro "Lidos pela IA", 03/12/2026)
                        'ia': sum(1 for i in s['ctes'] if (i.get('leitura') or {}).get('ia_lidas')),
                        # regra dos 7 dias: programado para uma quinta antes da permitida
-                       'cedo': bool(f.get('lote') and s.get('pode_sair') and f['lote'] < s['pode_sair'])})
+                       'cedo': bool(f.get('lote') and s.get('pode_sair') and f['lote'] < s['pode_sair']),
+                       # 07/12/2026 — o funil da aba nova: o estado do CTRB e os CT-e em uma linha cada
+                       'estado': s['estado'], 'cods': s['cods'], 'n_ok': s['n_ok'],
+                       'ctes': [{'c': i['ctrc'], 'cl': (i.get('cliente') or '')[:40], 'e': i['estado'], 'm': i['cod'],
+                                 't': (i['curto'] or '')[:160]} for i in s['ctes']]})
     ordem = {g: i for i, g in enumerate(ORDEM_GERAL)}
     saldos.sort(key=lambda x: (x['lote'] or '0000', ordem[x['geral']], -x['valor']))
     cl = cl if cl is not None else clientes(pacote, grupos)
@@ -1009,6 +1075,7 @@ def painel(pacote, regs, leit, hist, grupos=None, hoje=None, quinta=None, cl=Non
                                 'valor': round(sum(s['valor'] for s in lote
                                                    if s['primeira_perna'] and s['geral'] == 'nao_exige'), 2)}
     return {'saldos': saldos, 'clientes': lista, 'resumo': resumo, 'exige': EXIGE, 'padrao': PADRAO,
+            'estados': ESTADOS, 'motivos': MOTIVOS,
             'status': {k: {'nivel': v[0], 'texto': v[1]} for k, v in STATUS.items()},
             'geral': {k: {'nivel': v[0], 'texto': v[1]} for k, v in GERAL.items()},
             'leituras': len(leit), 'robo_ligado': bool(leit),

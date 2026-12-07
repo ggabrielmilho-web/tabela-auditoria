@@ -367,6 +367,40 @@
   .cp-card .v { font-family: 'JetBrains Mono', monospace; font-size: 1.05rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .cp-card .s { font-size: .68rem; color: var(--text-dim); margin-top: 2px; line-height: 1.35; }
   .aviso-etapa { display: flex; gap: 10px; align-items: flex-start; font-size: .78rem; line-height: 1.45; color: var(--accent2-txt); background: rgba(var(--accent2-rgb),.06); border: 1px solid rgba(var(--accent2-rgb),.25); border-radius: 10px; padding: 9px 12px; margin-bottom: 12px; }
+  /* comprovantes — o funil do saldo pendente (07/12/2026): linha que expande, sem cor cravada */
+  .cx-card .v small { font: 600 .6rem 'DM Sans'; color: var(--text-faint); }
+  .cx-card.incompleto { border-top: 3px solid rgba(var(--yellow-rgb),.6); }
+  .cx-card.segurado, .cx-card.nao_chegou { border-top: 3px solid rgba(var(--red-rgb),.55); }
+  .cx-card.processando { border-top: 3px solid var(--border2); }
+  .cx-card.ok { border-top: 3px solid rgba(var(--green-rgb),.55); }
+  .cx-lista { overflow-x: auto; border: 1px solid var(--border); border-radius: 11px; }
+  .cx-cab, .cx-c { display: grid; grid-template-columns: 16px minmax(150px,1fr) minmax(150px,1.1fr) 92px minmax(260px,2.4fr) 100px 128px; gap: 12px; align-items: center; min-width: 1000px; }
+  .cx-cab { font-size: .6rem; text-transform: uppercase; letter-spacing: .08em; color: var(--text-faint); padding: 8px 12px; border-bottom: 1px solid var(--border); }
+  .cx-c { width: 100%; background: none; border: 0; border-bottom: 1px solid var(--border); padding: 9px 12px; color: var(--text); font: .78rem 'DM Sans'; text-align: left; cursor: pointer; }
+  .cx-c:hover, .cx-e:hover, .cx-oks:hover { background: rgba(var(--text-dim-rgb),.05); }
+  .cx-c small, .cx-e small { display: block; font: .68rem 'DM Sans'; color: var(--text-dim); margin-top: 2px; }
+  .cx-cw.aberto > .cx-c { background: rgba(var(--accent-rgb),.05); }
+  .car { color: var(--text-faint); display: inline-block; transition: transform .15s; }
+  .cx-cw.aberto > .cx-c .car, .car.gira { transform: rotate(90deg); }
+  .cx-cli { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .cx-bar { display: block; height: 6px; border-radius: 3px; background: var(--border2); overflow: hidden; }
+  .cx-bar i { display: block; height: 100%; background: var(--green); }
+  .cx-t { line-height: 1.45; min-width: 0; }
+  .cx-dt { font-family: 'JetBrains Mono', monospace; font-size: .74rem; }
+  .cx-dt small { font-family: 'DM Sans'; }
+  .cx-dt.antecipa small { color: var(--green-txt); }
+  .cx-dt.adia small { color: var(--orange-txt); }
+  .cx-dt.mantem small { color: var(--text-faint); }
+  .cx-dt.reprograma small { color: var(--accent2-txt); }
+  .cx-es { min-width: 1000px; padding: 4px 12px 10px 40px; border-bottom: 1px solid var(--border); background: rgba(var(--text-dim-rgb),.03); }
+  .cx-e { width: 100%; display: grid; grid-template-columns: 16px 110px minmax(140px,1fr) 200px minmax(240px,2.4fr); gap: 10px; align-items: center; background: none; border: 0; border-bottom: 1px dashed var(--border); padding: 7px 4px; color: var(--text); font: .76rem 'DM Sans'; text-align: left; cursor: pointer; }
+  .cx-oks { background: none; border: 0; padding: 7px 4px; cursor: pointer; color: var(--text); font: .76rem 'DM Sans'; display: flex; gap: 8px; align-items: center; }
+  .cx-det { padding: 6px 4px 10px 30px; font-size: .74rem; color: var(--text); display: grid; gap: 4px; line-height: 1.45; }
+  .nf-ok { color: var(--green-txt); }
+  .nf-nao { color: var(--red-txt); font-weight: 600; }
+  .cx-pe { font-size: .72rem; color: var(--text-faint); padding: 8px 4px 0; }
+  .cx-pe a { color: var(--accent-txt); cursor: pointer; }
+  .cx-mots { margin-bottom: 8px; }
   .cp-busca { display: flex; gap: 10px 16px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
   .cp-busca input { background: var(--surface2); border: 1px solid var(--border); border-radius: 9px; color: var(--text); font: .8rem 'DM Sans'; padding: 7px 11px; width: 300px; max-width: 100%; outline: 0; }
   .cp-busca input:focus { border-color: var(--accent); }
@@ -835,10 +869,135 @@ function carregarComprov(forcar) {
 function contadorComprov() {
   const d = S.comp.dados, el = $('#nComp');
   if (!d) { el.textContent = '·'; el.className = ''; return; }
-  el.textContent = d.resumo.lote.n; el.className = d.resumo.falta.n ? 'quente' : '';
+  // 07/12/2026: os saldos pendentes que ainda não estão liberados (a aba nova)
+  el.textContent = d.saldos.filter(s => (S.painel ? cxEstado(s) : s.estado) !== 'ok').length; el.className = d.saldos.some(s => s.estado === 'incompleto') ? 'quente' : '';
   $('#nRegras').textContent = d.clientes.length;
 }
+// ── comprovantes: o funil do saldo pendente no 477 (07/12/2026, aprovado pelo usuário) ──
+// Todo saldo programado e não pago, de qualquer data. Cada CTRB fica no PIOR estado dos seus CT-e; só o Liberado vai para
+// a quinta, o resto para a seguinte (e continua sendo verificado). Cards só informativos (filtram); a lista é linha que
+// expande: CTRB → CT-e → NF e fotos.
+const CX_ORD = ['incompleto', 'segurado', 'nao_chegou', 'processando', 'ok'];
+const CX_TXT = { incompleto: 'Incompleto', segurado: 'Segurado · caso aberto', nao_chegou: 'Não chegou', processando: 'Processando', ok: 'Liberado' };
+const CX_NIV = { incompleto: 'amarelo', segurado: 'vermelho', nao_chegou: 'vermelho', processando: 'cinza', ok: 'verde' };
+const CX_EST_CTE = { ok: 'verde', incompleto: 'amarelo', nao_chegou: 'vermelho', processando: 'cinza' };
+function cxSegurado(s) { const f = (S.painel.fila || []).find(x => x.lanc === s.lanc); return !!f && f.sinal === 'vermelho'; }
+function cxEstado(s) { return s.estado === 'ok' && cxSegurado(s) ? 'segurado' : s.estado; }
+function cxNova(s, est) {         // a data que a programação automática poria (ainda não mexe no SSW)
+  const base = est === 'ok' ? S.painel.quinta : addDias(S.painel.quinta, 7);
+  return s.pode_sair && s.pode_sair > base ? s.pode_sair : base;
+}
+function cxDataHtml(s, est) {
+  const at = s.lote || s.data || '', nv = cxNova(s, est);
+  // data no SSW já passada (parado, nunca remarcado) = a automação reprograma
+  const cls = !at || at < S.painel.hoje ? 'reprograma' : (nv === at ? 'mantem' : (nv < at ? 'antecipa' : 'adia'));
+  const base = est === 'ok' ? S.painel.quinta : addDias(S.painel.quinta, 7);
+  const t = { mantem: 'mantém', antecipa: 'antecipa', adia: 'adia', reprograma: at ? 'estava vencido · reprograma' : 'sem data · programa' }[cls]
+    + (s.pode_sair && s.pode_sair > base ? ' · regra dos 7 dias' : '');
+  const tit = `No SSW hoje: ${at ? diaAno(at) + (s.lote ? '' : ' (já passou, não remarcado)') : 'sem data'} · a programação automática poria ${diaSem(nv)}${s.pode_sair && s.pode_sair >= nv ? ' (regra dos 7 dias: emitido ' + dia(s.emissao) + ')' : ''}`;
+  return `<span class="cx-dt ${cls}" title="${esc(tit)}">${at ? dia(at) : '—'} → ${diaSem(nv)}<small>${t}</small></span>`;
+}
 async function renderComprov() {
+  const box = $('#v-comprov');
+  if (!S.comp.dados) {
+    box.innerHTML = `<div class="bloco"><span class="sk" style="width:100%;height:160px"></span></div>`;
+    try { await carregarComprov(); } catch (e) { box.innerHTML = `<div class="vazio-v">Não consegui abrir os comprovantes: ${esc(e.message)}</div>`; return; }
+    if (S.v !== 'comprov') return;
+  }
+  if (S.comp.antiga) return renderComprovAntigo();
+  const d = S.comp.dados;
+  S.comp.ab = S.comp.ab || { c: new Set(), e: new Set(), ok: new Set() };
+  const rod = d.robo_ligado ? `SSW lido ${ha(d.ultima_leitura)}${d.fotos_ia ? ` · ${d.fotos_ia} fotos lidas pela IA` : ''}` : 'robô do SSW desligado';
+  box.innerHTML = `<div class="bloco"><div class="bloco-h"><h2>Saldos pendentes no 477</h2><span class="nota">Todo saldo programado e ainda não pago, de qualquer data. Cada CTRB fica no pior estado dos seus CT-e: só o <b>Liberado</b> vai para a quinta; o resto vai para a seguinte e continua sendo verificado. À direita, a data que a programação automática poria — ainda não mexe no SSW. <a data-cp-antiga="1">ver a visão antiga</a></span></div>
+    <div id="cxRes"></div>
+    <div class="cp-busca"><input id="cxQ" type="search" placeholder="Buscar CTRB, CT-e, favorecido ou cliente" value="${esc(S.comp.cxq || '')}"><span class="faint" style="font-size:.72rem">${esc(rod)}</span></div>
+    <div id="cxLista"></div></div>`;
+  renderCxLista();
+}
+function renderCxLista() {
+  const d = S.comp.dados, F = S.comp, q = semAcento((F.cxq || '').trim());
+  const bate = s => !q || [s.ctrb, s.favorecido, ...(s.clientes || []), ...s.ctes.map(e => e.c)].some(x => semAcento(x).includes(q));
+  const todos = d.saldos.filter(bate).map(s => ({ s, g: cxEstado(s) }));
+  const por = {}; CX_ORD.forEach(g => por[g] = todos.filter(x => x.g === g));
+  const f = F.cxf || 'todos';
+  const dest = g => g === 'ok' ? `vão para ${diaSem(S.painel.quinta)}` : `vão para ${diaSem(addDias(S.painel.quinta, 7))}`;
+  $('#cxRes').innerHTML = `<div class="cp-res cx-res">${CX_ORD.map(g => {
+    const v = por[g].reduce((t, x) => t + x.s.valor, 0);
+    return `<button class="cp-card cx-card ${g} ${f === g ? 'on' : ''}" data-cxf="${g}"><b>${CX_TXT[g]}</b><div class="v">${por[g].length} <small>CTRB</small></div><div class="s">${brlT(v, 0)} · ${dest(g)}</div></button>`;
+  }).join('')}</div>`;
+  let lista = f === 'todos' ? todos : por[f];
+  const mots = {};
+  if (f !== 'todos') lista.forEach(x => Object.keys(x.s.cods || {}).forEach(k => mots[k] = (mots[k] || 0) + 1));
+  if (F.cxm && !mots[F.cxm]) F.cxm = null;
+  if (F.cxm) lista = lista.filter(x => (x.s.cods || {})[F.cxm]);
+  const ord = Object.fromEntries(CX_ORD.map((g, i) => [g, i]));
+  lista = lista.slice().sort((a, b) => (ord[a.g] - ord[b.g]) || (b.s.valor - a.s.valor));
+  const lim = F.cxlim || 150;
+  const motHtml = Object.keys(mots).length ? `<div class="filtros cx-mots"><div class="filtro-g"><b>Motivo</b>${Object.entries(mots).sort((a, b) => b[1] - a[1]).map(([k, n]) => `<button class="fchip ${F.cxm === k ? 'on' : ''}" data-cxm="${esc(k)}">${esc(d.motivos[k] || k)} <span class="q">${n}</span></button>`).join('')}</div></div>` : '';
+  const soma = lista.reduce((t, x) => t + x.s.valor, 0);
+  $('#cxLista').innerHTML = `${motHtml}
+    <p class="resumo-linha"><b>${lista.length}</b> ${f === 'todos' ? 'saldos pendentes' : 'saldos · ' + CX_TXT[f].toLowerCase()} · <b>${brlT(soma, 0)}</b> · clique na linha para abrir os CT-e</p>
+    ${lista.length ? `<div class="cx-lista"><div class="cx-cab"><span></span><span>CTRB</span><span>Cliente</span><span>CT-e ok</span><span>Situação</span><span class="n">Saldo</span><span>SSW → automação</span></div>
+      ${lista.slice(0, lim).map(x => cxLinha(x.s, x.g)).join('')}</div>
+      ${lista.length > lim ? `<button class="btn-sm ver-mais" data-cxmais="1">Mostrar mais ${Math.min(200, lista.length - lim)}</button>` : ''}`
+      : '<div class="vazio-v">Nenhum saldo com esse filtro.</div>'}`;
+}
+function cxLinha(s, g) {
+  const k = s.ctrb + '|' + (s.lanc || ''), ab = S.comp.ab.c.has(k);
+  const n = s.ctes.length, pct = n ? 100 * s.n_ok / n : 100;
+  const piores = s.ctes.filter(e => e.e === s.estado && e.e !== 'ok');
+  const man = s.ctes.find(e => e.e === 'ok' && /^manifesto/.test(e.t || ''));
+  const semBaixa = s.ctes.filter(e => e.m === 'sem_baixa').length;
+  const txt = g === 'segurado' ? 'comprovantes ok — caso aberto no Pagamentos CTRB'
+    : (piores.length ? piores[0].t : (man ? man.t + (semBaixa ? ` · ${semBaixa} sem baixa no SSW` : '') : (n ? 'todos os CT-e ok' : 'sem CT-e a cobrar')));
+  return `<div class="cx-cw ${ab ? 'aberto' : ''}"><button class="cx-c" data-cxc="${esc(k)}" aria-expanded="${ab}"><span class="car">▸</span>
+    <span class="mono">${esc(s.ctrb)} ${tipoChip(s.tipo)}<small>${esc(s.favorecido || '—')}</small></span>
+    <span class="cx-cli">${esc(s.clientes[0] || '—')}${s.n_clientes > 1 ? `<small>+${s.n_clientes - 1} cliente(s)</small>` : ''}</span>
+    <span class="cx-ok"><span class="cx-bar"><i style="width:${pct.toFixed(0)}%"></i></span><small>${s.n_ok} de ${n}</small></span>
+    <span class="cx-t">${cpsHtml(CX_NIV[g], CX_TXT[g])} ${esc(txt)}${piores.length > 1 ? `<small>+${piores.length - 1} CT-e ${piores.length > 2 ? 'assim' : 'assim'}</small>` : ''}</span>
+    <span class="n mono">${brlT(s.valor)}</span>
+    ${cxDataHtml(s, g)}</button>
+    ${ab ? cxCtes(s, k) : ''}</div>`;
+}
+function cxCtes(s, k) {
+  const ord = { nao_chegou: 0, incompleto: 1, processando: 2, ok: 3 };
+  const nok = s.ctes.filter(e => e.e !== 'ok').sort((a, b) => ord[a.e] - ord[b.e]);
+  const oks = s.ctes.filter(e => e.e === 'ok');
+  const verOk = S.comp.ab.ok.has(k) || oks.length <= 5;
+  const linhaE = e => {
+    const ke = k + '|' + e.c, ab = S.comp.ab.e.has(ke);
+    const rot = e.m ? (S.comp.dados.motivos[e.m] || e.m) : (e.e === 'ok' ? 'OK' : CX_TXT[e.e]);
+    return `<button class="cx-e" data-cxe="${esc(ke)}" aria-expanded="${ab}"><span class="car ${ab ? 'gira' : ''}">▸</span><span class="mono">${esc(e.c)}</span><span class="cx-cli">${esc(e.cl || '—')}</span><span>${cpsHtml(CX_EST_CTE[e.e], rot)}</span><span class="cx-t">${esc(e.t)}</span></button>
+      ${ab ? `<div class="cx-det">${cxDetalhe(s.ctrb, e.c)}</div>` : ''}`;
+  };
+  return `<div class="cx-es">${nok.map(linhaE).join('')}${verOk ? oks.map(linhaE).join('') : `<button class="cx-oks" data-cxok="${esc(k)}"><span class="car">▸</span>${cpsHtml('verde', `${oks.length} CT-e ok`)} <span class="faint">mostrar</span></button>`}
+    <div class="cx-pe"><a data-ctrb="${esc(s.ctrb)}">abrir o dossiê completo do CTRB</a>${s.pode_sair && s.pode_sair > S.painel.quinta ? ` · regra dos 7 dias: emitido ${dia(s.emissao)}, só pode sair a partir de ${diaSem(s.pode_sair)}` : ''}</div></div>`;
+}
+function cxDetalhe(ctrb, ctrc) {
+  S.comp.dos = S.comp.dos || {}; S.comp.dosP = S.comp.dosP || {};
+  const dz = S.comp.dos[ctrb];
+  if (!dz) {
+    if (!S.comp.dosP[ctrb]) S.comp.dosP[ctrb] = api('/api/pagamentos-ctrb/ctrb/' + encodeURIComponent(ctrb))
+      .then(j => { S.comp.dos[ctrb] = j.ctrb; }).catch(e => { S.comp.dos[ctrb] = { erro: e.message }; })
+      .then(() => { if (S.v === 'comprov' && !S.comp.antiga) renderCxLista(); });
+    return '<span class="sk" style="width:60%;height:14px"></span>';
+  }
+  if (dz.erro) return `<span class="erro-f">${esc(dz.erro)}</span>`;
+  const i = ((dz.comprovante || {}).ctes || []).find(x => x.ctrc === ctrc);
+  if (!i) return '<span class="faint">sem detalhe deste CT-e</span>';
+  const l = i.leitura || {};
+  const cobra = ['nf_cte', 'nf'].includes(i.exige);
+  const so = x => String(+String(x || '').replace(/\D/g, '') || '');
+  const lidas = new Set((l.ia || []).filter(Boolean).flatMap(x => (x.canhotos || []).map(so)));
+  const nfs = (l.nfs || []).filter(x => x.tipo !== 'outros');
+  const nfHtml = nfs.length ? nfs.map(x => { const ok = lidas.has(so(x.numero)); return `<span class="${!cobra ? '' : (ok ? 'nf-ok' : 'nf-nao')}">NF ${esc(x.numero)}${cobra ? (ok ? ' ✓ canhoto' : ' ✗ sem canhoto') : ''}</span>`; }).join(' · ')
+    : `NF ${esc(i.nf || '—')}${l.nfs ? '' : ' <span class="faint">(lista de NFs do XML ainda não lida)</span>'}`;
+  const fotos = (l.imagens || []).map((sh, n) => `<div><a href="/api/pagamentos-ctrb/comprovantes/imagem/${esc(sh)}" target="_blank" rel="noopener">foto ${n + 1}</a>${iaFoto((l.ia || [])[n])}</div>`).join('');
+  const quem = ((l.autoria || {}).linhas || []).filter(x => x.tipo !== 'baixa' || !x.na_lista).slice(0, 4).map(x => `${esc(x.usuario || '?')}${x.tipo === 'app' ? ' (app)' : (x.na_lista ? ' ✓' : ' ✗ fora da lista')}`).join(' · ');
+  return `<div>${nfHtml}</div><div class="faint">regra do cliente: ${esc(i.exige_texto || '—')}</div>
+    ${fotos || '<div class="faint">sem foto no SSW</div>'}${quem ? `<div class="faint">quem lançou: ${quem}</div>` : ''}`;
+}
+async function renderComprovAntigo() {
   const box = $('#v-comprov');
   if (!S.comp.dados) {
     box.innerHTML = `<div class="bloco"><span class="sk" style="width:100%;height:160px"></span></div>`;
@@ -866,7 +1025,7 @@ async function renderComprov() {
       <td class="n">${brlT(s.valor)}<small>${s.lote ? diaSem(s.lote) : `parado · venc ${dia(s.venc)}`}</small>${s.cedo ? `<small class="cp-cedo" title="Regra dos 7 dias: o saldo só sai na 1ª quinta a 7 dias ou mais da emissão do CTRB (${dia(s.emissao)})">antes dos 7 dias · pode sair ${diaSem(s.pode_sair)}</small>` : ''}</td></tr>`;
   const SITS = ['falta', 'divergente', 'aguardando', 'completo', 'nao_exige', 'sem_cte', 'fora_bi'];
   box.innerHTML = `
-    <div class="bloco"><div class="bloco-h"><h2>O saldo e o comprovante de entrega</h2><span class="nota">O saldo só sai com o comprovante de todos os CT-e do CTRB, conforme a <a data-ir="regras">regra de cada cliente</a>. Um CTRB com CT-e de vários clientes segue a regra de cada um; complemento de frete não tem entrega e não conta.</span></div>
+    <div class="bloco"><div class="bloco-h"><h2>O saldo e o comprovante de entrega</h2><span class="nota">O saldo só sai com o comprovante de todos os CT-e do CTRB, conforme a <a data-ir="regras">regra de cada cliente</a>. Um CTRB com CT-e de vários clientes segue a regra de cada um; complemento de frete não tem entrega e não conta. <a data-cp-antiga="0">voltar à visão nova</a></span></div>
       ${d.robo_ligado ? `<p class="resumo-linha" style="margin:0 2px 10px">O robô leu o SSW pela última vez em <b>${quandoUtc(d.ultima_leitura)}</b> (${ha(d.ultima_leitura)}) · ${d.leituras} CT-e lidos · ${d.com_imagem} com foto, ${d.fotos_ia ? `${d.fotos_ia} fotos lidas pela IA, ` : ''}${d.conferidos_ia} CT-e já conferidos pela IA (DACTE e canhoto da NF, comparados com o CT-e e a NF${d.com_imagem > d.conferidos_ia ? '; o resto aparece como "falta conferir a imagem"' : ''}).</p>`
         : `<div class="aviso-etapa"><span>ⓘ</span><span>O robô que lê o comprovante no SSW ainda não está ligado. Por enquanto a tela mostra <b>o que cada saldo vai exigir</b>, pela regra de cada cliente; quando ele rodar, cada CT-e passa a mostrar se o comprovante está lá e se bate com o CT-e e a NF.</span></div>`}
       <div class="cp-res">
@@ -1276,6 +1435,14 @@ document.addEventListener('click', ev => {
   const cpsel = t.closest('[data-cps]'); if (cpsel) { S.comp.sit = cpsel.dataset.cps; renderComprov(); return; }
   const cpc = t.closest('[data-cpc]'); if (cpc) { S.comp.lote = 'quinta'; S.comp.sit = cpc.dataset.cpc; renderComprov(); return; }
   const cpe = t.closest('[data-cpe]'); if (cpe) { S.comp.exige = cpe.dataset.cpe; S.comp.lim = 40; renderRegras(); return; }
+  const cxf = t.closest('[data-cxf]'); if (cxf) { S.comp.cxf = S.comp.cxf === cxf.dataset.cxf ? 'todos' : cxf.dataset.cxf; S.comp.cxm = null; S.comp.cxlim = 150; renderCxLista(); return; }
+  const cxm = t.closest('[data-cxm]'); if (cxm) { S.comp.cxm = S.comp.cxm === cxm.dataset.cxm ? null : cxm.dataset.cxm; renderCxLista(); return; }
+  const cxTog = (st, k) => st.has(k) ? st.delete(k) : st.add(k);
+  const cxc = t.closest('[data-cxc]'); if (cxc) { cxTog(S.comp.ab.c, cxc.dataset.cxc); renderCxLista(); return; }
+  const cxe = t.closest('[data-cxe]'); if (cxe) { cxTog(S.comp.ab.e, cxe.dataset.cxe); renderCxLista(); return; }
+  const cxo = t.closest('[data-cxok]'); if (cxo) { S.comp.ab.ok.add(cxo.dataset.cxok); renderCxLista(); return; }
+  if (t.closest('[data-cxmais]')) { S.comp.cxlim = (S.comp.cxlim || 150) + 200; renderCxLista(); return; }
+  const cpa = t.closest('[data-cp-antiga]'); if (cpa) { S.comp.antiga = cpa.dataset.cpAntiga === '1'; renderComprov(); return; }
   const ir = t.closest('[data-ir]'); if (ir) { ev.preventDefault(); trocarVista(ir.dataset.ir); return; }
   if (t.closest('[data-cp-mais]')) { S.comp.lim = 100000; renderClientes(); return; }
   const rg = t.closest('[data-rg]');
@@ -1305,7 +1472,7 @@ document.addEventListener('click', ev => {
   if (!t.closest('.ctrl')) $('#buscaRes').classList.remove('on');
 });
 $('#q').addEventListener('input', e => { clearTimeout(_bt); _bt = setTimeout(() => buscar(e.target.value), 250); });
-document.addEventListener('input', e => { if (e.target.id === 'cpQ') { S.comp.q = e.target.value; S.comp.lim = 40; renderClientes(); } });
+document.addEventListener('input', e => { if (e.target.id === 'cxQ') { S.comp.cxq = e.target.value; S.comp.cxlim = 150; renderCxLista(); return; } if (e.target.id === 'cpQ') { S.comp.q = e.target.value; S.comp.lim = 40; renderClientes(); } });
 document.addEventListener('keydown', e => {
   if (e.target.id === 'rgObs' && e.key === 'Enter') { e.preventDefault(); salvarRegra(); }
   if (e.target.id === 'usNovo' && e.key === 'Enter') { e.preventDefault(); salvarUsuarios({ logins: e.target.value }); }
