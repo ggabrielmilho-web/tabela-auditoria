@@ -31,6 +31,7 @@ EXIGE = {
     'nf_cte': 'Canhoto da NF + DACTE',
     'nf': 'Só o canhoto da NF',
     'cte': 'Só o DACTE assinado/carimbado',     # 07/12/2026: decisão da diretoria (§13 #1)
+    'form_nf': 'Formulário de entrega do cliente, um por NF',   # 07/12/2026: §13 #6 — canhoto e DACTE não valem
     'nenhum': 'Não exige',
 }
 PADRAO = 'nf_cte'
@@ -105,7 +106,8 @@ ESTADOS = {'nao_chegou': 'Não chegou', 'incompleto': 'Incompleto', 'sem_cte': '
 ESTADO_ORDEM = ('nao_chegou', 'incompleto', 'processando', 'ok')          # o pior primeiro
 MOTIVOS = {
     # incompleto: o comprovante chegou, mas não serve como está
-    'falta_canhoto': 'Falta canhoto da NF', 'falta_dacte': 'Falta o DACTE', 'doc_errado': 'Documento errado',
+    'falta_canhoto': 'Falta canhoto da NF', 'falta_formulario': 'Falta formulário da NF', 'falta_dacte': 'Falta o DACTE',
+    'doc_errado': 'Documento errado',
     'sem_assinatura': 'Sem assinatura nem carimbo', 'duvidoso': 'Leitura duvidosa', 'fora_lista': 'Lançado fora da lista',
     # não chegou
     'sem_foto': 'Entregue, sem foto', 'nao_entregue': 'Não entregue no SSW', 'so_app': 'Só baixa pelo app',
@@ -182,7 +184,7 @@ DDL = """
 CREATE TABLE IF NOT EXISTS comprov_regras (
     raiz            TEXT PRIMARY KEY,           -- raiz do CNPJ do tomador (já no grupo econômico) ou 'nome::…'
     nome            TEXT,
-    exige           TEXT NOT NULL,              -- nf_cte | nf | cte | nenhum
+    exige           TEXT NOT NULL,              -- nf_cte | nf | cte | form_nf | nenhum
     obs             TEXT,
     criado_em       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     criado_por      TEXT,
@@ -739,6 +741,7 @@ def _resumo_ia(l, em=None):
             'obs': (l.get('observacao') or '')[:200], 'em': em.isoformat() if em else None,
             # 07/12/2026 (leitura v3): só no manifesto — os CTRC da folha e o nº do MDF-e
             'listados': [str(x).strip() for x in l.get('ctrcs_listados') or [] if str(x).strip()],
+            'formularios': num(l.get('formularios_nf')),       # v4: o formulário de entrega do cliente (form_nf)
             'mdfe': (l.get('manifesto_numero') or '').strip()[:30], 'mdfe_qtd': (l.get('manifesto_qtd_ctes') or '').strip()[:10]}
 
 
@@ -874,12 +877,15 @@ def estado_cte(i):
         return 'nao_chegou', 'nao_entregue', 'não entregue no SSW' + (f' ({sit})' if sit else '')
     if st == 'baixa_app':
         return 'nao_chegou', 'so_app', 'baixa só pelo app do motorista, sem o físico'
+    if st == 'canhoto_pendente' and 'falta o formulário da NF' in mot:
+        return 'incompleto', 'falta_formulario', mot[mot.index('falta o formulário'):]
     if st == 'canhoto_pendente':
         m = re.search(r'falta o da NF (.+)$', mot)
         return 'incompleto', 'falta_canhoto', f'falta o canhoto da NF {m.group(1)}' if m else 'falta o canhoto da NF'
     if st == 'divergente':
         b = mot.lower()
-        cod = ('falta_dacte' if 'falta o dacte' in b else 'sem_assinatura' if 'sem assinatura nem carimbo' in b
+        cod = ('falta_dacte' if 'falta o dacte' in b else 'falta_formulario' if 'falta o formulário' in b
+               else 'sem_assinatura' if 'sem assinatura nem carimbo' in b
                else 'duvidoso' if 'difere 1 dígito' in b else 'doc_errado')
         return 'incompleto', cod, mot or STATUS[st][1]
     if st in ('ok_ressalva', 'ilegivel'):

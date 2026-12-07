@@ -30,6 +30,12 @@ Leitura v3 (07/12/2026, regra 4 da diretoria — carga consolidada): no MANIFEST
 de cada CTRC da lista (`ctrcs_listados`), o nº do MDF-e e o "QTDE CT-e". O DAMDFE não traz o código do manifesto do
 SSW (só o nº fiscal), então é a lista de CT-e que amarra a folha ao CTRB. Só as imagens já lidas como manifesto são
 relidas (as outras ficam na v2: o pedido não mudou para elas).
+
+Leitura v4 (07/12/2026, regra 6 da diretoria): o FORMULÁRIO de comprovante de entrega do próprio cliente (um por NF,
+ex.: "Comprovante de Entrega — Dados de Transportes e Volumes Transportados") vai num campo separado
+(`formularios_nf`), não mais misturado com o canhoto destacável da NF. Na regra `form_nf` só o formulário vale (um
+para cada NF do CT-e, assinado ou carimbado); nas outras regras ele conta como canhoto, como antes. Só as imagens dos
+CT-e de cliente `form_nf` são relidas; até a releitura, o veredito fica vazio (o CT-e aparece "processando").
 """
 import base64
 import io
@@ -40,7 +46,8 @@ from datetime import datetime, timezone
 
 MODELO = os.getenv('COMPROV_IA_MODELO', 'claude-sonnet-5-5')
 ESFORCO = os.getenv('COMPROV_IA_ESFORCO', 'medium')          # o que os testes usaram (Sonnet + faixas: 10/10)
-VERSAO = 3                                   # versão do pedido (gravada em `_v` de cada leitura)
+VERSAO = 4                                   # versão do pedido (gravada em `_v` de cada leitura)
+VERSAO_MANIFESTO = 3                         # a v3 mudou o manifesto; a v4, o formulário do cliente (form_nf)
 RELER_TUDO_ABAIXO = 2                        # leitura < v2 é relida sempre; a v3 só mudou o manifesto
 
 PROMPT = """Você lê comprovantes de entrega de uma transportadora. A primeira imagem é o comprovante inteiro; as outras
@@ -63,6 +70,9 @@ Transcreva SÓ o que está escrito. Não deduza nada. Campo de texto que não d�
   houver a chave de 44 dígitos, copie a chave inteira.
 - canhotos_nf: TODO canhoto de NF que aparece na imagem (o canhoto destacável da nota, não o DACTE), com o nº de
   cada um; se o número não der para ler, numero = "" (o canhoto conta mesmo assim).
+- formularios_nf: quando a imagem é um FORMULÁRIO próprio do cliente de comprovante de entrega (ex.: "Comprovante de
+  Entrega — Dados de Transportes e Volumes Transportados", com os dados da NF-e, data de entrega, nome e carimbo do
+  recebedor), o nº e a série da NF de cada formulário. Não ponha esse nº em canhotos_nf. Sem formulário, lista vazia.
 - datas_escritas: as datas escritas à mão ou carimbadas (chegada, saída, recebimento).
 - Só no MANIFESTO (DAMDFE); em qualquer outro documento deixe vazio:
   - ctrcs_listados: o código de CADA linha da coluna "CTRC" da tabela do manifesto (ex.: "ABC 123456-7"), na ordem,
@@ -83,6 +93,9 @@ ESQUEMA = {
         'canhotos_nf': {'type': 'array', 'items': {
             'type': 'object', 'properties': {'serie': {'type': 'string'}, 'numero': {'type': 'string'}},
             'required': ['serie', 'numero'], 'additionalProperties': False}},
+        'formularios_nf': {'type': 'array', 'items': {
+            'type': 'object', 'properties': {'serie': {'type': 'string'}, 'numero': {'type': 'string'}},
+            'required': ['serie', 'numero'], 'additionalProperties': False}},
         'tem_assinatura': {'type': 'boolean'},
         'tem_carimbo': {'type': 'boolean'},
         'nome_recebedor': {'type': 'string'},
@@ -95,7 +108,7 @@ ESQUEMA = {
     },
     'required': ['documento', 'ctes', 'chaves_cte', 'ctrcs_impressos', 'nfs_documentos_originarios', 'canhotos_nf', 'tem_assinatura', 'tem_carimbo',
                  'nome_recebedor', 'datas_escritas', 'legivel', 'observacao', 'ctrcs_listados', 'manifesto_numero',
-                 'manifesto_qtd_ctes'],
+                 'manifesto_qtd_ctes', 'formularios_nf'],
     'additionalProperties': False,
 }
 
@@ -212,14 +225,20 @@ def _tem_o_dacte(l, num, codigo):
 def conferir(leituras, cte, exige):
     """As leituras de todas as imagens do CT-e × o CT-e do sistema (`cte`: nf, num do DACTE, cte = código do SSW).
     → (veredito, motivo): ok · ok_ressalva · canhoto_pendente · divergente · ilegivel.
-    `exige`: nf_cte (canhoto da NF + DACTE), nf (só o canhoto) ou cte (só o DACTE deste CT-e, assinado/carimbado — o
-    canhoto não é cobrado). `ok_ressalva` não libera: conferir à mão."""
+    `exige`: nf_cte (canhoto da NF + DACTE), nf (só o canhoto), cte (só o DACTE deste CT-e, assinado/carimbado — o
+    canhoto não é cobrado) ou form_nf (o formulário de entrega do cliente, um por NF; canhoto e DACTE não valem).
+    `ok_ressalva` não libera: conferir à mão."""
     ls = [l for l in leituras if l and not l.get('_recusa') and not l.get('_erro')]
     if not ls:
         return 'ilegivel', 'a IA não leu nenhuma imagem deste CT-e — conferir à mão'
     if not any(l.get('legivel') for l in ls):
         return 'ilegivel', 'imagem ilegível — conferir à mão'
     docs = {l.get('documento') for l in ls}
+    if exige == 'form_nf':
+        return _conferir_formulario(ls, cte)
+    # 07/12/2026 (v4): fora da regra form_nf, o formulário do cliente conta como canhoto (como antes da v4)
+    ls = [{**l, 'canhotos_nf': (l.get('canhotos_nf') or []) + (l.get('formularios_nf') or [])} if l.get('formularios_nf')
+          else l for l in ls]
     # manifesto nunca vale (ele lista as chaves e os códigos dos CT-e); "outro" só se tiver canhoto de NF
     validos = [l for l in ls if l.get('documento') in DOCS or (l.get('documento') == 'outro' and l.get('canhotos_nf'))]
     if not validos:
@@ -303,25 +322,68 @@ def conferir(leituras, cte, exige):
                   else f"canhoto da NF {', '.join(sorted(bate))}")
 
 
+def _conferir_formulario(ls, cte):
+    """Regra form_nf (07/12/2026, regra 6 da diretoria): um formulário de entrega do cliente para CADA NF do CT-e
+    (lista do XML), assinado ou carimbado. Canhoto comum e DACTE não valem."""
+    xml = cte.get('nfs_xml')
+    nfs = set(xml) if xml else ({nf_de(cte.get('nf'))} - {None})
+    form = {}                                       # nº da NF → o formulário dela está assinado/carimbado?
+    for l in ls:
+        ass = bool(l.get('tem_assinatura') or l.get('tem_carimbo'))
+        for x in l.get('formularios_nf') or []:
+            n = nf_de(x.get('numero'))
+            if n:
+                form[n] = form.get(n, False) or ass
+    if not form:
+        outros = [d for l in ls for d in (['canhoto'] if l.get('canhotos_nf') else []) + (['DACTE'] if l.get('ctes') else [])]
+        return 'divergente', ('falta o formulário de entrega do cliente (um por NF) — ' +
+                              (f"{' e '.join(sorted(set(outros)))} sozinho não vale para este cliente" if outros
+                               else 'a imagem não é o formulário'))
+    ok = {n for n, a in form.items() if a and n in nfs}
+    if not ok and not (set(form) & nfs):
+        perto = sorted({f for f in form for n in nfs if _um_digito(f, n)})
+        if perto:
+            return 'divergente', (f"o formulário da NF {', '.join(perto)} difere 1 dígito da NF do CT-e "
+                                  f"({', '.join(sorted(nfs))}) — provável erro de leitura, conferir à mão")
+        return 'divergente', (f"o formulário é da NF {', '.join(sorted(form))}, que não é deste CT-e "
+                              f"(NF {', '.join(sorted(nfs))})")
+    sem_ass = sorted(n for n, a in form.items() if not a and n in nfs)
+    falta = nfs - ok
+    if sem_ass and set(sem_ass) >= falta:
+        return 'divergente', f"formulário da NF {', '.join(sem_ass)} sem assinatura nem carimbo"
+    if falta:
+        return 'canhoto_pendente', (f"formulário da NF {', '.join(sorted(ok)) or '—'}; falta o formulário da NF "
+                                    f"{', '.join(sorted(falta))}")
+    if xml is None:
+        return 'ok_ressalva', (f"formulário da NF {', '.join(sorted(ok))}; a lista de NFs do CT-e ainda não foi lida "
+                               "(XML) — conferir à mão")
+    return 'ok', f"formulário de entrega da NF {', '.join(sorted(ok))}"
+
+
 # ── banco ────────────────────────────────────────────────────────────────────────────────────────────
-def imagens_a_ler(cur, limite, ctrcs):
+def imagens_a_ler(cur, limite, ctrcs, reler_form=()):
     """As imagens a ler dos CT-e em `ctrcs` (os dos saldos programados): as não lidas e, depois, as lidas por um
     pedido mais antigo (`_v` < RELER_TUDO_ABAIXO; manifesto: < VERSAO) de CT-e que ainda não deu ok. Foto de saldo que já foi pago não é lida: não
     serve para nada (03/12/2026 — a 1ª rodada leu o acumulado desde 17/11)."""
     if not ctrcs:
         return []
+    # `reler_form`: CT-e de cliente form_nf — as imagens deles são relidas na v4 (o formulário ganhou campo próprio),
+    # mesmo as de CT-e que já deram ok pela regra antiga
     cur.execute("""SELECT i.sha256, i.arquivo FROM comprov_imagem i
-                    WHERE i.sha256 IN (SELECT unnest(imagens) FROM comprov_cte
-                                        WHERE ctrc = ANY(%s) AND (veredito IS NULL OR veredito <> 'ok'))
-                      AND (i.leitura IS NULL OR COALESCE(i.leitura->>'_v', '1')::int < %s
-                           OR (i.leitura->>'documento' = 'manifesto' AND COALESCE(i.leitura->>'_v', '1')::int < %s))
+                    WHERE (i.sha256 IN (SELECT unnest(imagens) FROM comprov_cte
+                                         WHERE ctrc = ANY(%s) AND (veredito IS NULL OR veredito <> 'ok'))
+                           AND (i.leitura IS NULL OR COALESCE(i.leitura->>'_v', '1')::int < %s
+                                OR (i.leitura->>'documento' = 'manifesto' AND COALESCE(i.leitura->>'_v', '1')::int < %s)))
+                       OR (i.sha256 IN (SELECT unnest(imagens) FROM comprov_cte WHERE ctrc = ANY(%s))
+                           AND COALESCE(i.leitura->>'_v', '1')::int < %s)
                     ORDER BY (i.leitura IS NOT NULL), i.recebida_em LIMIT %s""",
-                (sorted(ctrcs), RELER_TUDO_ABAIXO, VERSAO, limite))
+                (sorted(ctrcs), RELER_TUDO_ABAIXO, VERSAO_MANIFESTO, sorted(set(reler_form) & set(ctrcs)), VERSAO, limite))
     return cur.fetchall()
 
 
-def ctes_da_fila(pacote, regs, grupos):
-    """Os CT-e (sem pontuação) que pedem comprovante a algum saldo programado — o que vale a pena a IA ler."""
+def ctes_da_fila(pacote, regs, grupos, so_exige=None):
+    """Os CT-e (sem pontuação) que pedem comprovante a algum saldo programado — o que vale a pena a IA ler.
+    `so_exige`: só os de cliente com essa regra."""
     import comprovantes as cp
     out = set()
     for f in pacote['fila']:
@@ -332,7 +394,8 @@ def ctes_da_fila(pacote, regs, grupos):
             e = pacote['ctes'].get(ce) or {}
             if (e.get('tipo') or '').upper() in cp.SEM_ENTREGA or cp.primeira_perna(c, e):
                 continue
-            if cp._exige_de(cp.chave_cliente(e.get('cnpj'), e.get('pag'), grupos), regs) == 'nenhum':
+            ex = cp._exige_de(cp.chave_cliente(e.get('cnpj'), e.get('pag'), grupos), regs)
+            if ex == 'nenhum' or (so_exige and ex != so_exige):
                 continue
             out.add(cp._doc(e.get('cte') or ce))
     return out
@@ -374,7 +437,12 @@ def conferir_cur(cur, pacote, regs, grupos, ctrcs=None):
         exige = cp._exige_de(cp.chave_cliente(e.get('cnpj'), e.get('pag'), grupos), regs)
         if exige == 'nenhum':
             continue
-        v, mot = conferir(leituras, {**e, 'nfs_xml': cp.nfs_canhoto(nfs) if nfs is not None else None}, exige)
+        if exige == 'form_nf' and any(int(l.get('_v') or 1) < VERSAO for l in leituras if l and not l.get('_recusa')):
+            # leitura de antes do campo do formulário: sem veredito até a releitura (aparece "processando") — a leitura
+            # antiga misturava formulário e canhoto e poderia liberar com um canhoto comum
+            v, mot = None, 'aguardando a releitura da IA (formulário por NF)'
+        else:
+            v, mot = conferir(leituras, {**e, 'nfs_xml': cp.nfs_canhoto(nfs) if nfs is not None else None}, exige)
         if (v, (mot or '')[:300]) != (v_atual, mot_atual):
             gravar_veredito(cur, ctrc, v, mot)
             out[v] = out.get(v, 0) + 1
@@ -404,7 +472,8 @@ def rodar(get_db, pacote, regs, grupos, limite=40, client=None, log=print):
     tot = {'imagens': 0, 'recusas': 0, 'erros': 0, 'entrada': 0, 'saida': 0, 'vereditos': {}}
     try:
         with conn.cursor() as cur:
-            pendentes = imagens_a_ler(cur, limite, ctes_da_fila(pacote, regs, grupos))
+            pendentes = imagens_a_ler(cur, limite, ctes_da_fila(pacote, regs, grupos),
+                                      ctes_da_fila(pacote, regs, grupos, 'form_nf'))
         if pendentes and client is None:
             import anthropic
             client = anthropic.Anthropic()

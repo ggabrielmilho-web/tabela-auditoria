@@ -346,14 +346,14 @@
   .rg-chip { font-size: .64rem; font-weight: 700; border-radius: 6px; padding: 2px 7px; border: 1px solid var(--border2); white-space: nowrap; color: var(--text-dim); }
   .rg-chip.nf_cte { color: var(--accent-txt); border-color: rgba(var(--accent-rgb),.35); }
   .rg-chip.nf { color: var(--accent2-txt); border-color: rgba(var(--accent2-rgb),.35); }
-  .rg-chip.cte { color: var(--accent2-txt); border-color: rgba(var(--accent2-rgb),.35); }
+  .rg-chip.cte, .rg-chip.form_nf { color: var(--accent2-txt); border-color: rgba(var(--accent2-rgb),.35); }
   .seg { display: inline-flex; border: 1px solid var(--border2); border-radius: 9px; overflow: hidden; }
   .seg button { background: var(--surface2); border: 0; border-right: 1px solid var(--border); color: var(--text-faint); font: 600 .7rem 'DM Sans'; padding: 6px 10px; cursor: pointer; white-space: nowrap; }
   .seg button:last-child { border-right: 0; }
   .seg button:hover { color: var(--text); }
   .seg button.on.nf_cte { background: rgba(var(--accent-rgb),.14); color: var(--accent-txt); }
   .seg button.on.nf { background: rgba(var(--accent2-rgb),.16); color: var(--accent2-txt); }
-  .seg button.on.cte { background: rgba(var(--accent2-rgb),.16); color: var(--accent2-txt); }
+  .seg button.on.cte, .seg button.on.form_nf { background: rgba(var(--accent2-rgb),.16); color: var(--accent2-txt); }
   .rg-man { margin-top: 5px; display: inline-flex; align-items: center; gap: 5px; font: 600 .66rem 'DM Sans'; color: var(--text-faint); background: none; border: 1px dashed var(--border2); border-radius: 7px; padding: 3px 8px; cursor: pointer; }
   .rg-man:hover { color: var(--text); }
   .rg-man.on { color: var(--green-txt); border: 1px solid rgba(var(--green-rgb),.4); background: rgba(var(--green-rgb),.07); }
@@ -892,7 +892,7 @@ function cardCaso(x, i) {
 }
 
 // ── comprovantes ─────────────────────────────────────────────────────────
-const RG_CURTO = { nf_cte: 'NF + DACTE', nf: 'Só NF', cte: 'Só DACTE', nenhum: 'Não exige' };
+const RG_CURTO = { nf_cte: 'NF + DACTE', nf: 'Só NF', cte: 'Só DACTE', form_nf: 'Formulário/NF', nenhum: 'Não exige' };
 const HIST_TXT = { ...RG_CURTO, manifesto_sim: 'manifesto vale', manifesto_nao: 'manifesto não vale' };
 const cpsHtml = (nivel, txt) => `<span class="cps ${esc(nivel)}">${esc(txt)}</span>`;
 const semAcento = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase();
@@ -1026,11 +1026,11 @@ function cxDetalhe(ctrb, ctrc) {
   const i = ((dz.comprovante || {}).ctes || []).find(x => x.ctrc === ctrc);
   if (!i) return '<span class="faint">sem detalhe deste CT-e</span>';
   const l = i.leitura || {};
-  const cobra = ['nf_cte', 'nf'].includes(i.exige);
+  const cobra = ['nf_cte', 'nf', 'form_nf'].includes(i.exige), form = i.exige === 'form_nf';
   const so = x => String(+String(x || '').replace(/\D/g, '') || '');
-  const lidas = new Set((l.ia || []).filter(Boolean).flatMap(x => (x.canhotos || []).map(so)));
+  const lidas = new Set((l.ia || []).filter(Boolean).flatMap(x => (form ? (x.formularios || []) : [...(x.canhotos || []), ...(x.formularios || [])]).map(so)));
   const nfs = (l.nfs || []).filter(x => x.tipo !== 'outros');
-  const nfHtml = nfs.length ? nfs.map(x => { const ok = lidas.has(so(x.numero)); return `<span class="${!cobra ? '' : (ok ? 'nf-ok' : 'nf-nao')}">NF ${esc(x.numero)}${cobra ? (ok ? ' ✓ canhoto' : ' ✗ sem canhoto') : ''}</span>`; }).join(' · ')
+  const nfHtml = nfs.length ? nfs.map(x => { const ok = lidas.has(so(x.numero)); const doc = form ? 'formulário' : 'canhoto'; return `<span class="${!cobra ? '' : (ok ? 'nf-ok' : 'nf-nao')}">NF ${esc(x.numero)}${cobra ? (ok ? ` ✓ ${doc}` : ` ✗ sem ${doc}`) : ''}</span>`; }).join(' · ')
     : `NF ${esc(i.nf || '—')}${l.nfs ? '' : ' <span class="faint">(lista de NFs do XML ainda não lida)</span>'}`;
   const fotos = (l.imagens || []).map((sh, n) => `<div><a href="/api/pagamentos-ctrb/comprovantes/imagem/${esc(sh)}" target="_blank" rel="noopener">foto ${n + 1}</a>${iaFoto((l.ia || [])[n])}</div>`).join('');
   const quem = ((l.autoria || {}).linhas || []).filter(x => x.tipo !== 'baixa' || !x.na_lista).slice(0, 4).map(x => `${esc(x.usuario || '?')}${x.tipo === 'app' ? ' (app)' : (x.na_lista ? ' ✓' : ' ✗ fora da lista')}`).join(' · ');
@@ -1198,6 +1198,7 @@ function iaFoto(x) {
   if (x.ctes.length) p.push(`DACTE ${x.ctes.map(esc).join(', ')}`);
   if ((x.codigos || []).length) p.push(`código ${x.codigos.map(esc).join(', ')}`);
   if (x.canhotos.length) p.push(`canhoto NF ${x.canhotos.map(esc).join(', ')}`);
+  if ((x.formularios || []).length) p.push(`formulário de entrega NF ${x.formularios.map(esc).join(', ')}`);
   if (x.mdfe) p.push(`MDF-e ${esc(x.mdfe)}${x.mdfe_qtd ? ` · ${esc(x.mdfe_qtd)} CT-e` : ''}`);
   if ((x.listados || []).length) p.push(`${x.listados.length} CTRC listados`);
   if (x.canhotos_sem_n) p.push(`${x.canhotos_sem_n} canhoto${x.canhotos_sem_n > 1 ? 's' : ''} sem nº legível`);
