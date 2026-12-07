@@ -373,8 +373,9 @@
   .cx-card.segurado, .cx-card.nao_chegou { border-top: 3px solid rgba(var(--red-rgb),.55); }
   .cx-card.processando { border-top: 3px solid var(--border2); }
   .cx-card.sem_cte { border-top: 3px solid rgba(var(--yellow-rgb),.35); }
-  .cx-res { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .cx-res { grid-template-columns: repeat(7, minmax(0, 1fr)); }
   .cx-card.ok { border-top: 3px solid rgba(var(--green-rgb),.55); }
+  .cx-card.ok7 { border-top: 3px solid rgba(var(--green-rgb),.3); }
   .cx-lista { overflow-x: auto; border: 1px solid var(--border); border-radius: 11px; }
   .cx-cab, .cx-c { display: grid; grid-template-columns: 16px minmax(150px,1fr) minmax(150px,1.1fr) 92px minmax(260px,2.4fr) 100px 128px; gap: 12px; align-items: center; min-width: 1000px; }
   .cx-cab { font-size: .6rem; text-transform: uppercase; letter-spacing: .08em; color: var(--text-faint); padding: 8px 12px; border-bottom: 1px solid var(--border); }
@@ -662,8 +663,8 @@ function renderKpis() {
   const sal = S.painel.fila.filter(f => f.tipo_pag === 'saldo');
   let lib = null;
   if (d && d.saldos) {
-    const ls = d.saldos.filter(x => cxEstado(x) === 'ok'), ja = ls.filter(x => !(x.pode_sair && x.pode_sair > S.painel.quinta));
-    lib = { n: ja.length, v: ja.reduce((t, x) => t + x.valor, 0), n7: ls.length - ja.length };
+    const ja = d.saldos.filter(x => cxEstado(x) === 'ok');
+    lib = { n: ja.length, v: ja.reduce((t, x) => t + x.valor, 0), n7: d.saldos.filter(x => cxEstado(x) === 'ok7').length };
   }
   $('#kpis').innerHTML = [
     card('', 'Saldo pendente no 477', brl(sal.reduce((t, f) => t + f.valor, 0), 0), `${sal.length} saldos não pagos`, 'saldos',
@@ -911,19 +912,25 @@ function contadorComprov() {
   const d = S.comp.dados, el = $('#nComp');
   if (!d) { el.textContent = '·'; el.className = ''; return; }
   // 07/12/2026: os saldos pendentes que ainda não estão liberados (a aba nova)
-  el.textContent = d.saldos.filter(s => (S.painel ? cxEstado(s) : s.estado) !== 'ok').length; el.className = d.saldos.some(s => s.estado === 'incompleto') ? 'quente' : '';
+  el.textContent = d.saldos.filter(s => !cxLib(S.painel ? cxEstado(s) : s.estado)).length; el.className = d.saldos.some(s => s.estado === 'incompleto') ? 'quente' : '';
   $('#nRegras').textContent = d.clientes.length;
 }
 // ── comprovantes: o funil do saldo pendente no 477 (07/12/2026, aprovado pelo usuário) ──
 // Todo saldo programado e não pago, de qualquer data. Cada CTRB fica no PIOR estado dos seus CT-e; só o Liberado vai para
 // a quinta, o resto para a seguinte (e continua sendo verificado). Cards só informativos (filtram); a lista é linha que
 // expande: CTRB → CT-e → NF e fotos.
-const CX_ORD = ['incompleto', 'segurado', 'nao_chegou', 'sem_cte', 'processando', 'ok'];
-const CX_TXT = { incompleto: 'Incompleto', segurado: 'Segurado · caso aberto', nao_chegou: 'Não chegou', sem_cte: 'Sem CT-e · conferir', processando: 'Processando', ok: 'Liberado' };
-const CX_NIV = { incompleto: 'amarelo', segurado: 'vermelho', nao_chegou: 'vermelho', sem_cte: 'amarelo', processando: 'cinza', ok: 'verde' };
+// 'ok' = liberado que sai na próxima quinta; 'ok7' = liberado que a regra dos 7 dias segura para a seguinte (card próprio)
+const CX_ORD = ['incompleto', 'segurado', 'nao_chegou', 'sem_cte', 'processando', 'ok', 'ok7'];
+const CX_TXT = { incompleto: 'Incompleto', segurado: 'Segurado · caso aberto', nao_chegou: 'Não chegou', sem_cte: 'Sem CT-e · conferir', processando: 'Processando', ok: 'Liberado', ok7: 'Liberado · 7 dias' };
+const CX_NIV = { incompleto: 'amarelo', segurado: 'vermelho', nao_chegou: 'vermelho', sem_cte: 'amarelo', processando: 'cinza', ok: 'verde', ok7: 'verde' };
+const cxLib = g => g === 'ok' || g === 'ok7';
 const CX_EST_CTE = { ok: 'verde', incompleto: 'amarelo', nao_chegou: 'vermelho', processando: 'cinza' };
 function cxSegurado(s) { const f = (S.painel.fila || []).find(x => x.lanc === s.lanc); return !!f && f.sinal === 'vermelho'; }
-function cxEstado(s) { return s.estado === 'ok' && cxSegurado(s) ? 'segurado' : s.estado; }
+function cxEstado(s) {
+  if (s.estado !== 'ok') return s.estado;
+  if (cxSegurado(s)) return 'segurado';
+  return s.pode_sair && s.pode_sair > S.painel.quinta ? 'ok7' : 'ok';
+}
 function cxNova(s, est) {         // a data que a programação automática poria (ainda não mexe no SSW)
   const base = est === 'ok' ? S.painel.quinta : addDias(S.painel.quinta, 7);
   return s.pode_sair && s.pode_sair > base ? s.pode_sair : base;
@@ -961,29 +968,25 @@ function renderCxLista() {
   const todos = d.saldos.filter(bate).map(s => ({ s, g: cxEstado(s) }));
   const por = {}; CX_ORD.forEach(g => por[g] = todos.filter(x => x.g === g));
   const f = F.cxf || 'todos';
-  const dest = g => g === 'ok' ? `vão para ${diaSem(S.painel.quinta)}` : `vão para ${diaSem(addDias(S.painel.quinta, 7))}`;
-  const so7 = x => !!x.s.pode_sair && x.s.pode_sair > S.painel.quinta;      // liberado, mas a regra dos 7 dias segura
+  const q2 = addDias(S.painel.quinta, 7);
+  const dest = g => g === 'ok' ? `vão para ${diaSem(S.painel.quinta)}` : (g === 'ok7' ? 'regra dos 7 dias' : `vão para ${diaSem(q2)}`);
+  const tit = g => g === 'ok' ? `Liberado · ${diaSem(S.painel.quinta)}` : (g === 'ok7' ? `Liberado · ${diaSem(q2)}` : CX_TXT[g]);
   $('#cxRes').innerHTML = `<div class="cp-res cx-res">${CX_ORD.map(g => {
     const v = por[g].reduce((t, x) => t + x.s.valor, 0);
-    if (g === 'ok') {             // só o que sai nesta quinta; o resto da regra dos 7 dias à parte
-      const ja = por[g].filter(x => !so7(x)), d7 = por[g].filter(so7);
-      return `<button class="cp-card cx-card ${g} ${f === g ? 'on' : ''}" data-cxf="${g}"><b>${CX_TXT[g]}</b><div class="v">${ja.length} <small>CTRB · ${diaSem(S.painel.quinta)}</small></div><div class="s">${brlT(ja.reduce((t, x) => t + x.s.valor, 0), 0)}${d7.length ? ` · + ${d7.length} pela regra dos 7 dias (${brlT(d7.reduce((t, x) => t + x.s.valor, 0), 0)})` : ''}</div></button>`;
-    }
-    return `<button class="cp-card cx-card ${g} ${f === g ? 'on' : ''}" data-cxf="${g}"><b>${CX_TXT[g]}</b><div class="v">${por[g].length} <small>CTRB</small></div><div class="s">${brlT(v, 0)} · ${dest(g)}</div></button>`;
+    return `<button class="cp-card cx-card ${g} ${f === g ? 'on' : ''}" data-cxf="${g}"><b>${tit(g)}</b><div class="v">${por[g].length} <small>CTRB</small></div><div class="s">${brlT(v, 0)} · ${dest(g)}</div></button>`;
   }).join('')}</div>`;
   let lista = f === 'todos' ? todos : por[f];
   const mots = {};
   if (f !== 'todos') lista.forEach(x => Object.keys(x.s.cods || {}).forEach(k => mots[k] = (mots[k] || 0) + 1));
-  if (f === 'ok' && lista.some(so7)) mots._7dias = lista.filter(so7).length;
   if (F.cxm && !mots[F.cxm]) F.cxm = null;
-  if (F.cxm) lista = lista.filter(x => F.cxm === '_7dias' ? so7(x) : (x.s.cods || {})[F.cxm]);
+  if (F.cxm) lista = lista.filter(x => (x.s.cods || {})[F.cxm]);
   const ord = Object.fromEntries(CX_ORD.map((g, i) => [g, i]));
   lista = lista.slice().sort((a, b) => (ord[a.g] - ord[b.g]) || (b.s.valor - a.s.valor));
   const lim = F.cxlim || 150;
-  const motHtml = Object.keys(mots).length ? `<div class="filtros cx-mots"><div class="filtro-g"><b>Motivo</b>${Object.entries(mots).sort((a, b) => b[1] - a[1]).map(([k, n]) => `<button class="fchip ${F.cxm === k ? 'on' : ''}" data-cxm="${esc(k)}">${esc(k === '_7dias' ? `Regra dos 7 dias (só em ${diaSem(addDias(S.painel.quinta, 7))} ou depois)` : (d.motivos[k] || k))} <span class="q">${n}</span></button>`).join('')}</div></div>` : '';
+  const motHtml = Object.keys(mots).length ? `<div class="filtros cx-mots"><div class="filtro-g"><b>Motivo</b>${Object.entries(mots).sort((a, b) => b[1] - a[1]).map(([k, n]) => `<button class="fchip ${F.cxm === k ? 'on' : ''}" data-cxm="${esc(k)}">${esc(d.motivos[k] || k)} <span class="q">${n}</span></button>`).join('')}</div></div>` : '';
   const soma = lista.reduce((t, x) => t + x.s.valor, 0);
   $('#cxLista').innerHTML = `${motHtml}
-    <p class="resumo-linha"><b>${lista.length}</b> ${f === 'todos' ? (lista.length === 1 ? 'saldo pendente' : 'saldos pendentes') : (lista.length === 1 ? 'saldo · ' : 'saldos · ') + CX_TXT[f].toLowerCase()} · <b>${brlT(soma, 0)}</b> · clique na linha para abrir os CT-e</p>
+    <p class="resumo-linha"><b>${lista.length}</b> ${f === 'todos' ? (lista.length === 1 ? 'saldo pendente' : 'saldos pendentes') : (lista.length === 1 ? 'saldo · ' : 'saldos · ') + tit(f).toLowerCase()} · <b>${brlT(soma, 0)}</b> · clique na linha para abrir os CT-e</p>
     ${lista.length ? `<div class="cx-lista"><div class="cx-cab"><span></span><span>CTRB</span><span>Cliente</span><span>CT-e ok</span><span>Situação</span><span class="n">Saldo</span><span>SSW → automação</span></div>
       ${lista.slice(0, lim).map(x => cxLinha(x.s, x.g)).join('')}</div>
       ${lista.length > lim ? `<button class="btn-sm ver-mais" data-cxmais="1">Mostrar mais ${Math.min(200, lista.length - lim)}</button>` : ''}`
@@ -1005,7 +1008,7 @@ function cxLinha(s, g) {
     <span class="cx-ok"><span class="cx-bar"><i style="width:${pct.toFixed(0)}%"></i></span><small>${n ? `${s.n_ok} de ${n}` : 'nenhum CT-e'}</small></span>
     <span class="cx-t">${cpsHtml(CX_NIV[g], CX_TXT[g])} ${esc(txt)}${piores.length > 1 ? `<small>+${piores.length - 1} CT-e ${piores.length > 2 ? 'assim' : 'assim'}</small>` : ''}</span>
     <span class="n mono">${brlT(s.valor)}</span>
-    ${cxDataHtml(s, g)}</button>
+    ${cxDataHtml(s, cxLib(g) ? 'ok' : g)}</button>
     ${ab ? cxCtes(s, k) : ''}</div>`;
 }
 function cxCtes(s, k) {
