@@ -2714,17 +2714,18 @@ def _comprov_painel(pacote, hoje):
     regs, leit, hist, bloq, lote = _comprov_db(ler)
     p = cp.painel(pacote, regs, leit, hist, GRUPOS_ECONOMICOS, hoje.isoformat(), quinta.isoformat(), cl=clientes, bloq=bloq)
     p['lote'], p['corte'] = lote, cp.corte_do_lote(quinta).isoformat()
+    p['fechamento'] = cp.fechamento_do_lote(quinta).isoformat()
     return p
 
 
 def _comprov_fechar_lote():
-    """08/12/2026: o corte da terça às 17:00 — grava o que está liberado para a quinta (uma vez por quinta). Depois do
-    corte o card da quinta só mostra essa lista; o que liberar depois vai para a quinta seguinte."""
+    """08/12/2026: o lote da quinta — entra o que estava ok com o comprovante lançado no SSW até terça 17:00; a lista
+    é gravada na quarta 08:00 (depois da rodada da noite do robô e da IA), uma vez por quinta."""
     import comprovantes as cp
     import pagamentos_ctrb as pc
     agora = _dtm.datetime.utcnow() - pc.BRT
     quinta = pc.proxima_quinta(agora.date())
-    if agora < cp.corte_do_lote(quinta) or _comprov_db(lambda cur: cp.lote(cur, quinta)):
+    if agora < cp.fechamento_do_lote(quinta) or _comprov_db(lambda cur: cp.lote(cur, quinta)):
         return None
     _, pacote = _pag_ctrb_pacote()
     if not pacote:

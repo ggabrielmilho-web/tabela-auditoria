@@ -946,8 +946,9 @@ function cxEstado(s) {
   if (s.estado !== 'ok') return s.estado;
   if (cxSegurado(s)) return 'segurado';
   if (s.pode_sair && s.pode_sair > S.painel.quinta) return 'ok7';
-  const l = cxLote();
-  if (l && !l._set.has(cxChave(s))) { s._corte = true; return 'ok7'; }   // liberou depois do corte
+  const l = cxLote(), d = S.comp.dados;
+  if (l) { if (!l._set.has(cxChave(s))) { s._corte = true; return 'ok7'; } return 'ok'; }   // lista gravada (quarta 08:00)
+  if (d.corte && s.comp_em && s.comp_em > d.corte) { s._corte = true; return 'ok7'; }        // lançado no SSW depois do corte
   return 'ok';
 }
 function cxNova(s, est) {         // a data que a programação automática poria (ainda não mexe no SSW)
@@ -960,7 +961,7 @@ function cxDataHtml(s, est) {
   const cls = !at || at < S.painel.hoje ? 'reprograma' : (nv === at ? 'mantem' : (nv < at ? 'antecipa' : 'adia'));
   const base = est === 'ok' ? S.painel.quinta : addDias(S.painel.quinta, 7);
   const t = { mantem: 'mantém', antecipa: 'antecipa', adia: 'adia', reprograma: at ? 'estava vencido · reprograma' : 'sem data · programa' }[cls]
-    + (s.pode_sair && s.pode_sair > base ? ' · regra dos 7 dias' : '') + (est === 'corte' ? ' · liberado depois do corte' : '');
+    + (s.pode_sair && s.pode_sair > base ? ' · regra dos 7 dias' : '') + (est === 'corte' ? ' · lançado no SSW depois do corte' : '');
   const tit = `No SSW hoje: ${at ? diaAno(at) + (s.lote ? '' : ' (já passou, não remarcado)') : 'sem data'} · a programação automática poria ${diaSem(nv)}${s.pode_sair && s.pode_sair >= nv ? ' (regra dos 7 dias: emitido ' + dia(s.emissao) + ')' : ''}`;
   return `<span class="cx-dt ${cls}" title="${esc(tit)}">${at ? dia(at) : '—'} → ${diaSem(nv)}<small>${t}</small></span>`;
 }
@@ -975,8 +976,9 @@ async function renderComprov() {
   const d = S.comp.dados;
   S.comp.ab = S.comp.ab || { c: new Set(), e: new Set(), ok: new Set() };
   const lt = d.lote, ct = d.corte ? `${diaSem(d.corte)} às ${d.corte.slice(11, 16)}` : '';
+  const fx = d.fechamento ? `${diaSem(d.fechamento)} às ${d.fechamento.slice(11, 16)}` : '';
   const rod = (lt ? `lote de ${diaSem(S.painel.quinta)} fechado ${quandoUtc(lt.fechado_em)}: ${lt.n} saldos, ${brlT(lt.valor, 0)} · `
-                  : (ct ? `o lote de ${diaSem(S.painel.quinta)} fecha ${ct} · ` : ''))
+                  : (ct ? `lote de ${diaSem(S.painel.quinta)}: vale o comprovante lançado no SSW até ${ct}; a lista é gravada ${fx} · ` : ''))
     + (d.robo_ligado ? `SSW lido ${ha(d.ultima_leitura)}${d.fotos_ia ? ` · ${d.fotos_ia} fotos lidas pela IA` : ''}` : 'robô do SSW desligado');
   box.innerHTML = `<div class="bloco"><div class="bloco-h"><h2>Saldos pendentes no 477</h2></div>
     <div id="cxRes"></div>

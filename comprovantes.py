@@ -1019,11 +1019,13 @@ def situacao(ctrb, pacote, regs, leit, grupos=None):
     for i in itens:
         i['estado'], i['cod'], i['curto'] = estado_cte(i)
     est = next((e for e in ESTADO_ORDEM if any(i['estado'] == e for i in itens)), 'ok')
+    # 08/12/2026: quando entrou no SSW o último comprovante que deixou o CTRB ok (o corte da terça é por essa hora)
+    comp_em = max((t for t in (lancado_em(i.get('leitura')) for i in itens if i['estado'] == 'ok') if t), default=None)
     cods = Counter(i['cod'] for i in itens if i['estado'] == est and i['cod'])
     if not itens:                                   # sem CT-e: conferir (não libera)
         est, cods = 'sem_cte', Counter({'manifesto_sem_cte' if c.get('manifestos') else 'sem_manifesto': 1})
     return {'geral': g, 'nivel': GERAL[g][0], 'texto': txt, 'ctes': itens, 'n': len(itens), 'exigidos': len(exig),
-            'estado': est, 'cods': dict(cods), 'n_ok': sum(1 for i in itens if i['estado'] == 'ok'),
+            'estado': est, 'cods': dict(cods), 'n_ok': sum(1 for i in itens if i['estado'] == 'ok'), 'comp_em': comp_em,
             'ok': ok, 'faltam': falta, 'regras': sorted({i['exige'] for i in exig}),
             'manifesto': man['texto'] if man else None, 'sem_baixa': n_sb,
             'primeira_perna': sum(1 for i in itens if i['status'] == 'primeira_perna'),
@@ -1085,7 +1087,7 @@ def painel(pacote, regs, leit, hist, grupos=None, hoje=None, quinta=None, cl=Non
                        # regra dos 7 dias: programado para uma quinta antes da permitida
                        'cedo': bool(f.get('lote') and s.get('pode_sair') and f['lote'] < s['pode_sair']),
                        # 07/12/2026 — o funil da aba nova: o estado do CTRB e os CT-e em uma linha cada
-                       'estado': s['estado'], 'cods': s['cods'], 'n_ok': s['n_ok'],
+                       'estado': s['estado'], 'cods': s['cods'], 'n_ok': s['n_ok'], 'comp_em': s.get('comp_em'),
                        'bloqueio': (bloq or {}).get(_doc(f['ctrb'])),          # 08/12/2026: bloqueio manual
                        'ctes': [{'c': i['ctrc'], 'cl': (i.get('cliente') or '')[:40], 'e': i['estado'], 'm': i['cod'],
                                  't': (i['curto'] or '')[:160]} for i in s['ctes']]})
@@ -1208,22 +1210,60 @@ def desbloquear(cur, ctrb, obs, usuario):
 # 17:00 (horário de Brasília) o painel grava a lista do que está liberado para a quinta; depois disso o card da quinta
 # mostra SÓ essa lista (o que liberar depois vai para a quinta seguinte). Um saldo do lote ainda pode SAIR dele (bloqueio,
 # comprovante que deixou de valer) — nunca entrar.
+# O corte é pela HORA EM QUE O COMPROVANTE FOI LANÇADO NO SSW (a ocorrência), não pela hora em que o robô leu
+# (usuário, 08/12/2026: "entra canhoto até as 17h; o script que roda depois tem de saber quais entraram antes").
+# A lista é gravada na quarta às 08:00 — depois da rodada da noite do robô e da IA.
 CORTE_DIAS_ANTES = 2           # terça
 CORTE_HORA = 17
+FECHAMENTO_DIAS_ANTES = 1      # quarta
+FECHAMENTO_HORA = 8
+
+
+def _quinta(q):
+    return q if isinstance(q, date) else date.fromisoformat(str(q)[:10])
 
 
 def corte_do_lote(quinta):
     """A hora do corte do lote da `quinta` (date ou ISO): a terça anterior às 17:00, horário de Brasília (sem fuso)."""
-    q = quinta if isinstance(quinta, date) else date.fromisoformat(str(quinta)[:10])
-    return datetime.combine(q - timedelta(days=CORTE_DIAS_ANTES), datetime.min.time()).replace(hour=CORTE_HORA)
+    return datetime.combine(_quinta(quinta) - timedelta(days=CORTE_DIAS_ANTES), datetime.min.time()).replace(hour=CORTE_HORA)
+
+
+def fechamento_do_lote(quinta):
+    """Quando a lista do lote é gravada: a quarta anterior às 08:00 (Brasília)."""
+    return datetime.combine(_quinta(quinta) - timedelta(days=FECHAMENTO_DIAS_ANTES), datetime.min.time()).replace(hour=FECHAMENTO_HORA)
+
+
+def lancado_em(lt):
+    """Quando o comprovante deste CT-e entrou no SSW (horário de Brasília, ISO sem fuso) — a ocorrência da foto, ou o
+    scan do link "Comprovante" ("escaneado pelo SSWScan"); sem nenhuma das duas, a leitura do robô (a mais recente:
+    conservador — na dúvida empurra para a quinta seguinte). None sem foto."""
+    if not (lt or {}).get('n_imagens'):
+        return None
+    ts = []
+    info = [i for i in (lt.get('imagens_info') or []) if isinstance(i, dict)]
+    for i in info:
+        if i.get('origem') == 'ocorrencia' and _quando(i.get('em')):
+            ts.append(_quando(i.get('em')))
+    if not info or any(i.get('origem') == 'comprovante' for i in info):
+        ts += [_quando(l.get('em')) for l in (lt.get('autoria') or {}).get('linhas') or []
+               if l.get('tipo') == 'comprovante' and _quando(l.get('em'))]
+    if ts:
+        a, m, d, h, mi = max(ts)
+        return f'{a:04d}-{m:02d}-{d:02d}T{h:02d}:{mi:02d}:00'
+    try:
+        return (datetime.fromisoformat(lt['lido_em']) - timedelta(hours=3)).strftime('%Y-%m-%dT%H:%M:%S')
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 def liberados_do_lote(saldos, quinta, segurados_lanc=()):
     """O que vai para a quinta — a mesma conta do card "Liberado" da tela: comprovante ok, sem bloqueio manual, sem
-    caso aberto (o lançamento não está "segurar" na fila) e a regra dos 7 dias deixa sair nesta quinta."""
-    seg = set(segurados_lanc or ())
+    caso aberto (o lançamento não está "segurar" na fila), a regra dos 7 dias deixa sair nesta quinta e o comprovante
+    foi lançado no SSW até o corte (terça 17:00)."""
+    seg, corte = set(segurados_lanc or ()), corte_do_lote(quinta).isoformat()
     return [s for s in saldos if s.get('estado') == 'ok' and not s.get('bloqueio') and (s.get('lanc') or '') not in seg
-            and not (s.get('pode_sair') and s['pode_sair'] > str(quinta)[:10])]
+            and not (s.get('pode_sair') and s['pode_sair'] > str(quinta)[:10])
+            and not (s.get('comp_em') and s['comp_em'] > corte)]
 
 
 def fechar_lote(cur, quinta, itens, por='automático'):
