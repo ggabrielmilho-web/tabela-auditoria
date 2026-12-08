@@ -251,10 +251,16 @@ def _dacte_do_contratante(l, cnpj_tomador, nfs, canh_n):
         return None
     if not (nfs_citadas(l.get('nfs_documentos_originarios') or []) & nfs or canh_n & nfs):
         return None
+    cab = {nf_de(x.get('numero')) for x in (l.get('ctes') or [])} - {None}
     for x in l.get('chaves_cte') or []:
         d = re.sub(r'\D', '', str(x or ''))
-        if dv_ok(d) and d[20:22] == '57' and d[6:20] == tom:
-            return str(int(d[25:34]))
+        if len(d) != 44 or d[20:22] != '57' or d[6:20] != tom:
+            continue
+        n = str(int(d[25:34]))
+        # 08/12/2026: a IA pode errar um dígito no fim da chave (o código e o DV) — CAR043505-8 veio "...7911105292800"
+        # lido "...7911110529280". Com o CNPJ do tomador exato, vale se o nº dentro da chave = o do cabeçalho da mesma foto
+        if dv_ok(d) or n in cab:
+            return n
     return None
 
 
