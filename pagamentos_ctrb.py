@@ -282,8 +282,12 @@ def _sel(tab, pares):
 
 
 OPCIONAIS = ('m200', 'd5100')       # consulta que, se falhar, não derruba a conferência
-# 08/12/2026: a NF de palete que viaja fora do CT-e vem citada na observação ("NFE PALLET 123456", "NF DE PALETE 12345")
-RE_NF_PALETE = re.compile(r'(?:NFE?|NDF|NF-E|NOTA)\s*(?:DE\s*)?(?:PALLETS?|PALETS?|PALETES?)\s*(?:N[º°O.]?\s*)?-?\s*(\d{3,9})', re.I)
+# 08/12/2026: a NF de palete que viaja fora do CT-e vem citada na observação ("NFE PALLET 123456", "NF DE PALETE 12345",
+# "NF PALLET: 0012345", "NOTA DE PALLETE 1234", "NFE PALLET NF 1234" e erros de digitação como "PALELTS"/"PALLETSD").
+# Conferido em 571 observações do BI (out–dez/26): "B… - PALLETS", "VENDA DE PALLET", "PALETIZAÇÃO" e "INDENIZADOS X
+# PALLETS" sem NF de palete ficam de fora.
+RE_NF_PALETE = re.compile(r'(?:NFE?|NDF|NF-E|NOTA)\s*(?:DE\s*)?PAL[EL]{1,3}T{1,2}[A-Z]{0,3}\s*(?:(?:NF-?E?|N[º°O.]?)\s*)?'
+                          r'[:=\-]?\s*(\d{3,9})(?!\d)', re.I)
 
 
 def nf_palete(obs):

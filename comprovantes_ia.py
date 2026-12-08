@@ -250,7 +250,7 @@ def conferir(leituras, cte, exige):
         return v, mot
     ls = [l for l in leituras if l and not l.get('_recusa') and not l.get('_erro')]
     pal, nfp = cte.get('palete'), nf_de(cte.get('nf_palete'))
-    if pal and nfp:
+    if pal and nfp and exige != 'cte':     # só o CT-e (destino próprio, Só DACTE): o canhoto de palete não é cobrado
         canh = {nf_de(x.get('numero')) for l in ls for x in (l.get('canhotos_nf') or []) + (l.get('formularios_nf') or [])}
         vale = any(l.get('vales_palete') for l in ls)
         if nfp not in canh and not (pal == 'canhoto_ou_vale' and vale):
