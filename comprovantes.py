@@ -1377,6 +1377,41 @@ def liberados_do_lote(saldos, quinta, segurados_lanc=()):
             and not (s.get('comp_em') and s['comp_em'] > corte)]
 
 
+# ── a programação na 475 (08/12/2026) ─────────────────────────────────────────────────────────────────
+# O robô da 475 (Rizza/ssw_relatorio 475 lote.py) pede ao painel o CARD de cada saldo — o mesmo da tela (`cxEstado` em
+# pagamentos-ctrb.html) — e decide com a data de pagamento que a 475 mostra na hora. Regra do usuário (08/12/2026):
+# liberado da quinta → a quinta (de qualquer data: "o painel manda"); bloqueado com data vencida → não mexe; o resto
+# (bloqueado inclusive) com data antes da quinta seguinte → a quinta seguinte; na quinta seguinte ou depois → não mexe.
+def card_do_saldo(s, quinta, segurados_lanc=(), lote_chaves=None, corte=None):
+    """'ok' (liberado na quinta) · 'ok7' (liberado só na seguinte: regra dos 7 dias / depois do corte / fora do lote
+    gravado) · 'bloqueado' · 'segurado' · o estado do comprovante (incompleto, nao_chegou, processando, sem_cte)."""
+    if s.get('bloqueio'):
+        return 'bloqueado'
+    if s.get('estado') != 'ok':
+        return s.get('estado') or 'processando'
+    if (s.get('lanc') or '') in set(segurados_lanc or ()):
+        return 'segurado'
+    q = str(quinta)[:10]
+    if s.get('pode_sair') and s['pode_sair'] > q:
+        return 'ok7'
+    if lote_chaves is not None:
+        return 'ok' if f"{_doc(s.get('ctrb'))}|{s.get('lanc') or ''}" in set(lote_chaves) else 'ok7'
+    if corte and s.get('comp_em') and s['comp_em'] > str(corte):
+        return 'ok7'
+    return 'ok'
+
+
+def programacao(saldos, quinta, hoje, segurados_lanc=(), lote=None, corte=None):
+    """O que o robô da 475 precisa: as datas e, por saldo da aba Saldos, o lançamento do 477 e o card."""
+    q = date.fromisoformat(str(quinta)[:10])
+    chaves = (lote or {}).get('chaves') if lote else None
+    itens = [{'ctrb': s.get('ctrb'), 'lanc': s.get('lanc'), 'valor': s.get('valor'), 'favorecido': s.get('favorecido'),
+              'card': card_do_saldo(s, quinta, segurados_lanc, chaves, corte)}
+             for s in saldos if s.get('lanc')]
+    return {'hoje': str(hoje)[:10], 'quinta': q.isoformat(), 'seguinte': (q + timedelta(days=7)).isoformat(),
+            'lote_fechado': bool(lote), 'saldos': itens}
+
+
 def fechar_lote(cur, quinta, itens, por='automático'):
     """Grava o lote da quinta (uma vez só: o 1º que fechar vale). → True se fechou agora."""
     q = str(quinta)[:10]

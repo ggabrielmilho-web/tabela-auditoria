@@ -2940,6 +2940,24 @@ def api_comprovantes_robo_pendentes():
     return jsonify({'ok': True, 'ctrbs': lista, 'n_ctes': sum(len(x['ctrcs']) for x in lista)})
 
 
+# 08/12/2026: o robô da 475 (data de pagamento) pede o card de cada saldo da aba Saldos — mesma chave do robô
+@app.route('/api/comprovantes/robo/programacao')
+def api_comprovantes_robo_programacao():
+    import comprovantes as cp
+    import pagamentos_ctrb as pc
+    neg = _comprov_robo_autorizado()
+    if neg:
+        return neg
+    _, pacote = _pag_ctrb_pacote()
+    if not pacote:
+        return jsonify({'ok': False, 'error': 'A conferência do Pagamentos CTRB ainda não rodou.'}), 503
+    hoje = (_dtm.datetime.utcnow() - pc.BRT).date()
+    p = _comprov_painel(pacote, hoje)
+    decis = _pag_ctrb_db(pc.decisoes)
+    seg = {f.get('lanc') for f in pc.ler_painel(pacote, decis)['fila'] if f.get('sinal') == 'vermelho'}
+    return jsonify({'ok': True, **cp.programacao(p['saldos'], pc.proxima_quinta(hoje), hoje, seg, p.get('lote'), p.get('corte'))})
+
+
 @app.route('/api/comprovantes/robo/leitura', methods=['POST'])
 def api_comprovantes_robo_leitura():
     import comprovantes as cp
