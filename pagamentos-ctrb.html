@@ -373,7 +373,13 @@
   .cx-card.segurado, .cx-card.nao_chegou { border-top: 3px solid rgba(var(--red-rgb),.55); }
   .cx-card.processando { border-top: 3px solid var(--border2); }
   .cx-card.sem_cte { border-top: 3px solid rgba(var(--yellow-rgb),.35); }
-  .cx-res { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+  .cx-res { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+  .cx-card.bloqueado { border-top: 3px solid rgba(var(--red-rgb),.8); }
+  .blq-ativo { color: var(--red-txt); font-size: .76rem; padding: 8px 4px 2px; line-height: 1.45; }
+  .blq-form { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 4px 2px; }
+  .blq-form select, .blq-form input { background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; color: var(--text); font: .78rem 'DM Sans'; padding: 6px 9px; outline: 0; }
+  .blq-form input { width: 380px; max-width: 100%; }
+  .blq-form select:focus, .blq-form input:focus { border-color: var(--accent); }
   .cx-card.ok { border-top: 3px solid rgba(var(--green-rgb),.55); }
   .cx-card.ok7 { border-top: 3px solid rgba(var(--green-rgb),.3); }
   .cx-lista { overflow-x: auto; border: 1px solid var(--border); border-radius: 11px; }
@@ -920,13 +926,14 @@ function contadorComprov() {
 // a quinta, o resto para a seguinte (e continua sendo verificado). Cards só informativos (filtram); a lista é linha que
 // expande: CTRB → CT-e → NF e fotos.
 // 'ok' = liberado que sai na próxima quinta; 'ok7' = liberado que a regra dos 7 dias segura para a seguinte (card próprio)
-const CX_ORD = ['incompleto', 'segurado', 'nao_chegou', 'sem_cte', 'processando', 'ok', 'ok7'];
-const CX_TXT = { incompleto: 'Incompleto', segurado: 'Segurado · caso aberto', nao_chegou: 'Não chegou', sem_cte: 'Sem CT-e · conferir', processando: 'Processando', ok: 'Liberado', ok7: 'Liberado · 7 dias' };
-const CX_NIV = { incompleto: 'amarelo', segurado: 'vermelho', nao_chegou: 'vermelho', sem_cte: 'amarelo', processando: 'cinza', ok: 'verde', ok7: 'verde' };
+const CX_ORD = ['incompleto', 'segurado', 'bloqueado', 'nao_chegou', 'sem_cte', 'processando', 'ok', 'ok7'];
+const CX_TXT = { incompleto: 'Incompleto', segurado: 'Segurado · caso aberto', bloqueado: 'Bloqueado', nao_chegou: 'Não chegou', sem_cte: 'Sem CT-e · conferir', processando: 'Processando', ok: 'Liberado', ok7: 'Liberado · 7 dias' };
+const CX_NIV = { incompleto: 'amarelo', segurado: 'vermelho', bloqueado: 'vermelho', nao_chegou: 'vermelho', sem_cte: 'amarelo', processando: 'cinza', ok: 'verde', ok7: 'verde' };
 const cxLib = g => g === 'ok' || g === 'ok7';
 const CX_EST_CTE = { ok: 'verde', incompleto: 'amarelo', nao_chegou: 'vermelho', processando: 'cinza' };
 function cxSegurado(s) { const f = (S.painel.fila || []).find(x => x.lanc === s.lanc); return !!f && f.sinal === 'vermelho'; }
 function cxEstado(s) {
+  if (s.bloqueio) return 'bloqueado';                 // 08/12/2026: o bloqueio manual vale sobre tudo
   if (s.estado !== 'ok') return s.estado;
   if (cxSegurado(s)) return 'segurado';
   return s.pode_sair && s.pode_sair > S.painel.quinta ? 'ok7' : 'ok';
@@ -977,14 +984,16 @@ function renderCxLista() {
   }).join('')}</div>`;
   let lista = f === 'todos' ? todos : por[f];
   const mots = {};
-  if (f !== 'todos') lista.forEach(x => Object.keys(x.s.cods || {}).forEach(k => mots[k] = (mots[k] || 0) + 1));
+  // no Bloqueado os chips são os motivos do bloqueio (b_…), não os do comprovante
+  if (f === 'bloqueado') lista.forEach(x => { const k = 'b_' + ((x.s.bloqueio || {}).motivo || 'outro'); mots[k] = (mots[k] || 0) + 1; });
+  else if (f !== 'todos') lista.forEach(x => Object.keys(x.s.cods || {}).forEach(k => mots[k] = (mots[k] || 0) + 1));
   if (F.cxm && !mots[F.cxm]) F.cxm = null;
-  if (F.cxm) lista = lista.filter(x => (x.s.cods || {})[F.cxm]);
+  if (F.cxm) lista = lista.filter(x => F.cxm.startsWith('b_') ? 'b_' + ((x.s.bloqueio || {}).motivo || 'outro') === F.cxm : (x.s.cods || {})[F.cxm]);
   const ord = Object.fromEntries(CX_ORD.map((g, i) => [g, i]));
   lista = lista.slice().sort((a, b) => (ord[a.g] - ord[b.g]) || (b.s.valor - a.s.valor));
-  F._cxLista = lista; F._cxRot = [f === 'todos' ? 'todos' : cxTitulo(f), F.cxm ? (d.motivos[F.cxm] || F.cxm) : '', F.cxq ? `busca ${F.cxq}` : ''].filter(Boolean).join(' - ');
+  F._cxLista = lista; F._cxRot = [f === 'todos' ? 'todos' : cxTitulo(f), F.cxm ? (F.cxm.startsWith('b_') ? ((d.bloqueio_motivos || {})[F.cxm.slice(2)] || '') : (d.motivos[F.cxm] || F.cxm)) : '', F.cxq ? `busca ${F.cxq}` : ''].filter(Boolean).join(' - ');
   const lim = F.cxlim || 150;
-  const motHtml = Object.keys(mots).length ? `<div class="filtros cx-mots"><div class="filtro-g"><b>Motivo</b>${Object.entries(mots).sort((a, b) => b[1] - a[1]).map(([k, n]) => `<button class="fchip ${F.cxm === k ? 'on' : ''}" data-cxm="${esc(k)}">${esc(d.motivos[k] || k)} <span class="q">${n}</span></button>`).join('')}</div></div>` : '';
+  const motHtml = Object.keys(mots).length ? `<div class="filtros cx-mots"><div class="filtro-g"><b>Motivo</b>${Object.entries(mots).sort((a, b) => b[1] - a[1]).map(([k, n]) => `<button class="fchip ${F.cxm === k ? 'on' : ''}" data-cxm="${esc(k)}">${esc(k.startsWith('b_') ? ((d.bloqueio_motivos || {})[k.slice(2)] || k.slice(2)) : (d.motivos[k] || k))} <span class="q">${n}</span></button>`).join('')}</div></div>` : '';
   const soma = lista.reduce((t, x) => t + x.s.valor, 0);
   $('#cxLista').innerHTML = `${motHtml}
     <p class="resumo-linha"><b>${lista.length}</b> ${f === 'todos' ? (lista.length === 1 ? 'saldo pendente' : 'saldos pendentes') : (lista.length === 1 ? 'saldo · ' : 'saldos · ') + tit(f).toLowerCase()} · <b>${brlT(soma, 0)}</b> · clique na linha para abrir os CT-e</p>
@@ -998,6 +1007,8 @@ function cxTexto(s, g) {
   const man = s.ctes.find(e => e.e === 'ok' && /^manifesto/.test(e.t || ''));
   const semBaixa = s.ctes.filter(e => e.m === 'sem_baixa').length;
   const semCte = Object.keys(s.cods || {})[0];
+  const b = s.bloqueio;
+  if (g === 'bloqueado' && b) return `🔒 ${b.motivo_texto}: ${b.obs || ''} — ${b.por || ''} · ${quandoUtc(b.em)}`;
   return g === 'segurado' ? 'comprovantes ok — caso aberto no Pagamentos CTRB'
     : g === 'sem_cte' ? `${(S.comp.dados.motivos[semCte] || 'sem CT-e').toLowerCase()} — sem receita ligada: conferir no dossiê (diária, complemento ou vínculo que falta)`
     : (piores.length ? piores[0].t : (man ? man.t + (semBaixa ? ` · ${semBaixa} sem baixa no SSW` : '') : (n ? 'todos os CT-e ok' : 'sem CT-e a cobrar')));
@@ -1018,6 +1029,27 @@ function cxLinha(s, g) {
     <span class="n mono">${brlT(s.valor)}</span>
     ${cxDataHtml(s, cxLib(g) ? 'ok' : g)}</button>
     ${ab ? cxCtes(s, k) : ''}</div>`;
+}
+// 08/12/2026: bloqueio manual do saldo — o botão e o formulário no CTRB aberto
+function cxBloqueioHtml(s, k) {
+  const b = s.bloqueio, ed = S.comp.blq && S.comp.blq.k === k ? S.comp.blq : null, mot = S.comp.dados.bloqueio_motivos || {};
+  const ativo = b ? `<div class="blq-ativo">🔒 Saldo bloqueado por <b>${esc(b.por || '—')}</b> em ${quandoUtc(b.em)} · ${esc(b.motivo_texto)}: ${esc(b.obs || '')}</div>` : '';
+  if (!ed) return `${ativo}<div class="blq-form"><button class="btn-sm" data-blq="${esc(k)}" data-blq-acao="${b ? 'desbloquear' : 'bloquear'}">${b ? '🔓 Desbloquear saldo' : '🔒 Bloquear saldo'}</button></div>`;
+  return `${ativo}<div class="blq-form">${ed.acao === 'bloquear' ? `<select id="blqMot"><option value="">Motivo…</option>${Object.entries(mot).filter(([c]) => c !== 'planilha').map(([c, t]) => `<option value="${esc(c)}">${esc(t)}</option>`).join('')}</select>` : ''}
+    <input id="blqObs" maxlength="400" autocomplete="off" placeholder="${ed.acao === 'bloquear' ? 'Por que o saldo está bloqueado? (obrigatório)' : 'O que foi tratado? (obrigatório)'}">
+    <button class="btn-pri" data-blq-salvar="${esc(k)}">${ed.acao === 'bloquear' ? 'Bloquear' : 'Desbloquear'}</button><button class="btn-sm" data-blq-cancelar>Cancelar</button><span class="erro-f" id="blqErro"></span></div>`;
+}
+async function cxBloqueioSalvar(k) {
+  const ed = S.comp.blq; if (!ed || ed.k !== k) return;
+  const err = $('#blqErro'), mot = $('#blqMot'), obs = $('#blqObs');
+  try {
+    await api('/api/pagamentos-ctrb/comprovantes/bloqueio', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ctrb: k.split('|')[0], acao: ed.acao, motivo: mot ? mot.value : null, obs: obs ? obs.value : '' }) });
+    toast(ed.acao === 'bloquear' ? `${k.split('|')[0]}: saldo bloqueado` : `${k.split('|')[0]}: saldo desbloqueado`);
+    S.comp.blq = null;
+    await carregarComprov(true);
+    renderVista();
+  } catch (e) { if (err) err.textContent = e.message; }
 }
 // 08/12/2026: a planilha do que está filtrado — os saldos e os CT-e, com as mesmas colunas da tela
 async function cxExcel(bt) {
@@ -1060,6 +1092,7 @@ function cxCtes(s, k) {
       ${ab ? `<div class="cx-det">${cxDetalhe(s.ctrb, e.c)}</div>` : ''}`;
   };
   return `<div class="cx-es">${nok.map(linhaE).join('')}${verOk ? oks.map(linhaE).join('') : `<button class="cx-oks" data-cxok="${esc(k)}"><span class="car">▸</span>${cpsHtml('verde', `${oks.length} CT-e ok`)} <span class="faint">mostrar</span></button>`}
+    ${cxBloqueioHtml(s, k)}
     <div class="cx-pe"><a data-ctrb="${esc(s.ctrb)}">abrir o dossiê completo do CTRB</a>${s.pode_sair && s.pode_sair > S.painel.quinta ? ` · regra dos 7 dias: emitido ${dia(s.emissao)}, só pode sair a partir de ${diaSem(s.pode_sair)}` : ''}</div></div>`;
 }
 function cxDetalhe(ctrb, ctrc) {
@@ -1535,6 +1568,9 @@ document.addEventListener('click', ev => {
   const cxe = t.closest('[data-cxe]'); if (cxe) { cxTog(S.comp.ab.e, cxe.dataset.cxe); renderCxLista(); return; }
   const cxo = t.closest('[data-cxok]'); if (cxo) { S.comp.ab.ok.add(cxo.dataset.cxok); renderCxLista(); return; }
   const cxx = t.closest('[data-cx-excel]'); if (cxx) { cxExcel(cxx); return; }
+  const blq = t.closest('[data-blq]'); if (blq) { S.comp.blq = { k: blq.dataset.blq, acao: blq.dataset.blqAcao }; renderCxLista(); const i = $('#blqMot') || $('#blqObs'); if (i) i.focus(); return; }
+  const blqs = t.closest('[data-blq-salvar]'); if (blqs) { cxBloqueioSalvar(blqs.dataset.blqSalvar); return; }
+  if (t.closest('[data-blq-cancelar]')) { S.comp.blq = null; renderCxLista(); return; }
   if (t.closest('[data-cxmais]')) { S.comp.cxlim = (S.comp.cxlim || 150) + 200; renderCxLista(); return; }
   const cpa = t.closest('[data-cp-antiga]'); if (cpa) { S.comp.antiga = cpa.dataset.cpAntiga === '1'; renderComprov(); return; }
   const ir = t.closest('[data-ir]'); if (ir) { ev.preventDefault(); trocarVista(ir.dataset.ir); return; }
@@ -1569,6 +1605,7 @@ $('#q').addEventListener('input', e => { clearTimeout(_bt); _bt = setTimeout(() 
 document.addEventListener('input', e => { if (e.target.id === 'cxQ') { S.comp.cxq = e.target.value; S.comp.cxlim = 150; renderCxLista(); return; } if (e.target.id === 'cpQ') { S.comp.q = e.target.value; S.comp.lim = 40; renderClientes(); } });
 document.addEventListener('keydown', e => {
   if (e.target.id === 'rgObs' && e.key === 'Enter') { e.preventDefault(); salvarRegra(); }
+  if (e.target.id === 'blqObs' && e.key === 'Enter' && S.comp.blq) { e.preventDefault(); cxBloqueioSalvar(S.comp.blq.k); }
   if (e.target.id === 'usNovo' && e.key === 'Enter') { e.preventDefault(); salvarUsuarios({ logins: e.target.value }); }
 });
 $('#q').addEventListener('keydown', e => {

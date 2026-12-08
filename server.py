@@ -2702,11 +2702,41 @@ def api_pagamentos_ctrb_comprovantes():
         regs = cp.regras(cur)
         if cp.sincronizar(cur, clientes, regs):
             regs = cp.regras(cur)
-        return regs, cp.leituras(cur, ctrcs), cp.historico(cur)
-    regs, leit, hist = _comprov_db(ler)
+        return regs, cp.leituras(cur, ctrcs), cp.historico(cur), cp.bloqueios(cur)
+    regs, leit, hist, bloq = _comprov_db(ler)
     hoje = (_dtm.datetime.utcnow() - pc.BRT).date()
     return jsonify({'ok': True, 'comprovantes': cp.painel(pacote, regs, leit, hist, GRUPOS_ECONOMICOS, hoje.isoformat(),
-                                                          pc.proxima_quinta(hoje).isoformat(), cl=clientes)})
+                                                          pc.proxima_quinta(hoje).isoformat(), cl=clientes, bloq=bloq)})
+
+
+# Bloqueio manual do saldo (08/12/2026): por CTRB, com motivo; desbloquear pede o que foi tratado. Histórico no banco
+@app.route('/api/pagamentos-ctrb/comprovantes/bloqueio', methods=['POST'])
+@page_required('pagamentos_ctrb')
+def api_pagamentos_ctrb_comprovantes_bloqueio():
+    import comprovantes as cp
+    d = request.get_json(silent=True) or {}
+    quem = session.get('nome') or 'usuário'
+    try:
+        if d.get('acao') == 'desbloquear':
+            mudou = _comprov_db(lambda cur: cp.desbloquear(cur, d.get('ctrb'), d.get('obs'), quem))
+        elif d.get('acao') == 'bloquear':
+            mudou = _comprov_db(lambda cur: cp.bloquear(cur, d.get('ctrb'), d.get('motivo'), d.get('obs'), quem))
+        else:
+            return jsonify({'ok': False, 'error': 'Ação inválida.'}), 400
+        hist = _comprov_db(lambda cur: cp.historico_bloqueio(cur, d.get('ctrb')))
+    except ValueError as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+    return jsonify({'ok': True, 'mudou': mudou, 'historico': hist})
+
+
+@app.route('/api/pagamentos-ctrb/comprovantes/bloqueio/<ctrb>')
+@page_required('pagamentos_ctrb')
+def api_pagamentos_ctrb_comprovantes_bloqueio_hist(ctrb):
+    import comprovantes as cp
+    try:
+        return jsonify({'ok': True, 'historico': _comprov_db(lambda cur: cp.historico_bloqueio(cur, ctrb))})
+    except ValueError as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
 
 
 @app.route('/api/pagamentos-ctrb/comprovantes/regra', methods=['POST'])

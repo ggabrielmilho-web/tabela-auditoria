@@ -257,6 +257,20 @@ ALTER TABLE comprov_cte ADD COLUMN IF NOT EXISTS nfs JSONB;
 ALTER TABLE comprov_cte ADD COLUMN IF NOT EXISTS nfs_em TIMESTAMPTZ;
 -- 07/12/2026: regra 4 da diretoria — o manifesto assinado pelo operador logístico vale (além da regra `exige`)
 ALTER TABLE comprov_regras ADD COLUMN IF NOT EXISTS manifesto_vale BOOLEAN NOT NULL DEFAULT FALSE;
+-- 08/12/2026: bloqueio manual do saldo, por CTRB (sem pontuação); o registro nunca é apagado — desbloquear preenche
+-- o desbloqueio. No máximo um bloqueio em vigor por CTRB
+CREATE TABLE IF NOT EXISTS comprov_bloqueio (
+    id               SERIAL PRIMARY KEY,
+    ctrb             TEXT NOT NULL,
+    motivo           TEXT NOT NULL,
+    obs              TEXT,
+    bloqueado_por    TEXT,
+    bloqueado_em     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    desbloqueado_por TEXT,
+    desbloqueado_em  TIMESTAMPTZ,
+    desbloqueio_obs  TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_comprov_bloqueio_vigor ON comprov_bloqueio (ctrb) WHERE desbloqueado_em IS NULL;
 -- os logins do SSW que podem lançar comprovante (a lista é da empresa: fica no banco, não no código)
 CREATE TABLE IF NOT EXISTS comprov_usuarios (
     login         TEXT PRIMARY KEY,             -- login do SSW, minúsculo
@@ -1034,7 +1048,7 @@ def clientes(pacote, grupos=None):
                    for ch in ctes_de), key=lambda x: -x['ctes'])
 
 
-def painel(pacote, regs, leit, hist, grupos=None, hoje=None, quinta=None, cl=None):
+def painel(pacote, regs, leit, hist, grupos=None, hoje=None, quinta=None, cl=None, bloq=None):
     """A aba Comprovantes: os saldos programados com a situação do comprovante, e as regras por cliente.
     `cl`: o `clientes(pacote, grupos)` já calculado (a rota usa a lista antes para criar os clientes novos)."""
     saldos = []
@@ -1057,6 +1071,7 @@ def painel(pacote, regs, leit, hist, grupos=None, hoje=None, quinta=None, cl=Non
                        'cedo': bool(f.get('lote') and s.get('pode_sair') and f['lote'] < s['pode_sair']),
                        # 07/12/2026 — o funil da aba nova: o estado do CTRB e os CT-e em uma linha cada
                        'estado': s['estado'], 'cods': s['cods'], 'n_ok': s['n_ok'],
+                       'bloqueio': (bloq or {}).get(_doc(f['ctrb'])),          # 08/12/2026: bloqueio manual
                        'ctes': [{'c': i['ctrc'], 'cl': (i.get('cliente') or '')[:40], 'e': i['estado'], 'm': i['cod'],
                                  't': (i['curto'] or '')[:160]} for i in s['ctes']]})
     ordem = {g: i for i, g in enumerate(ORDEM_GERAL)}
@@ -1099,7 +1114,7 @@ def painel(pacote, regs, leit, hist, grupos=None, hoje=None, quinta=None, cl=Non
                                 'valor': round(sum(s['valor'] for s in lote
                                                    if s['primeira_perna'] and s['geral'] == 'nao_exige'), 2)}
     return {'saldos': saldos, 'clientes': lista, 'resumo': resumo, 'exige': EXIGE, 'padrao': PADRAO,
-            'estados': ESTADOS, 'motivos': MOTIVOS,
+            'estados': ESTADOS, 'motivos': MOTIVOS, 'bloqueio_motivos': BLOQUEIO_MOTIVOS,
             'status': {k: {'nivel': v[0], 'texto': v[1]} for k, v in STATUS.items()},
             'geral': {k: {'nivel': v[0], 'texto': v[1]} for k, v in GERAL.items()},
             'leituras': len(leit), 'robo_ligado': bool(leit),
@@ -1108,6 +1123,70 @@ def painel(pacote, regs, leit, hist, grupos=None, hoje=None, quinta=None, cl=Non
             'fotos_ia': sum(l.get('ia_lidas') or 0 for l in leit.values()),
             'com_imagem': sum(1 for l in leit.values() if l.get('n_imagens'))}
 
+
+# ── bloqueio manual do saldo (08/12/2026) ────────────────────────────────────────────────────────────
+# Pedido do usuário: "algum lugar pra eles poderem travar o saldo de forma manual" — e importar os "SALDO BLOQUEADO"
+# da planilha manual (o automático não sabia deles e liberava). Por CTRB inteiro; qualquer um com acesso à tela
+# bloqueia e desbloqueia, sempre com uma linha de motivo; nada se apaga (o histórico fica). Bloqueado NUNCA conta como
+# liberado (a tela põe o CTRB no card "Bloqueado"); o robô e a IA continuam lendo o comprovante dele.
+BLOQUEIO_MOTIVOS = {
+    'avaria': 'Avaria ou falta na entrega',
+    'multa': 'Multa ou infração',
+    'documentacao': 'Documentação pendente',
+    'desconto': 'Desconto a fazer',
+    'planilha': 'Bloqueado na planilha manual',
+    'outro': 'Outro',
+}
+
+
+def _ctrb_doc(ctrb):
+    d = _doc(ctrb)
+    if not re.fullmatch(r'[A-Z]{3}\d{7}', d):
+        raise ValueError('CTRB inválido.')
+    return d
+
+
+def bloqueios(cur):
+    """Os bloqueios em vigor: {CTRB sem pontuação: {...}}."""
+    cur.execute("""SELECT ctrb, motivo, obs, bloqueado_por, bloqueado_em FROM comprov_bloqueio
+                    WHERE desbloqueado_em IS NULL""")
+    return {r[0]: {'motivo': r[1], 'motivo_texto': BLOQUEIO_MOTIVOS.get(r[1], r[1]), 'obs': r[2], 'por': r[3],
+                   'em': r[4].isoformat() if r[4] else None} for r in cur.fetchall()}
+
+
+def historico_bloqueio(cur, ctrb):
+    cur.execute("""SELECT motivo, obs, bloqueado_por, bloqueado_em, desbloqueado_por, desbloqueado_em, desbloqueio_obs
+                     FROM comprov_bloqueio WHERE ctrb = %s ORDER BY bloqueado_em DESC, id DESC""", (_ctrb_doc(ctrb),))
+    return [{'motivo': r[0], 'motivo_texto': BLOQUEIO_MOTIVOS.get(r[0], r[0]), 'obs': r[1], 'por': r[2],
+             'em': r[3].isoformat() if r[3] else None, 'desbloqueado_por': r[4],
+             'desbloqueado_em': r[5].isoformat() if r[5] else None, 'desbloqueio_obs': r[6]} for r in cur.fetchall()]
+
+
+def bloquear(cur, ctrb, motivo, obs, usuario):
+    """Bloqueia o saldo do CTRB. → False se já estava bloqueado."""
+    d = _ctrb_doc(ctrb)
+    if motivo not in BLOQUEIO_MOTIVOS:
+        raise ValueError('Escolha o motivo do bloqueio.')
+    obs = (obs or '').strip()[:400]
+    if not obs:
+        raise ValueError('Escreva em uma linha por que o saldo está bloqueado (fica no histórico).')
+    cur.execute("SELECT 1 FROM comprov_bloqueio WHERE ctrb = %s AND desbloqueado_em IS NULL", (d,))
+    if cur.fetchone():
+        return False
+    cur.execute("INSERT INTO comprov_bloqueio (ctrb, motivo, obs, bloqueado_por) VALUES (%s, %s, %s, %s)",
+                (d, motivo, obs, (usuario or '')[:80] or None))
+    return True
+
+
+def desbloquear(cur, ctrb, obs, usuario):
+    """Tira o bloqueio em vigor (o registro fica, com quem desbloqueou e o que foi tratado). → False se não havia."""
+    d = _ctrb_doc(ctrb)
+    obs = (obs or '').strip()[:400]
+    if not obs:
+        raise ValueError('Escreva em uma linha o que foi tratado (fica no histórico).')
+    cur.execute("""UPDATE comprov_bloqueio SET desbloqueado_por = %s, desbloqueado_em = NOW(), desbloqueio_obs = %s
+                    WHERE ctrb = %s AND desbloqueado_em IS NULL""", ((usuario or '')[:80] or None, obs, d))
+    return cur.rowcount > 0
 
 # ── a planilha da aba Saldos (08/12/2026) ────────────────────────────────────────────────────────────
 XLSX_MAX_LINHAS = 50000
