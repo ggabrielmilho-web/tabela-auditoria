@@ -2787,7 +2787,10 @@ def api_pagamentos_ctrb_comprovantes_regra():
     d = request.get_json(silent=True) or {}
     raiz = str(d.get('raiz') or '').strip()
     try:
-        if 'manifesto_vale' in d:       # 07/12/2026: regra 4 — o manifesto assinado pelo operador logístico vale
+        if isinstance(d.get('opcoes'), dict):    # 08/12/2026: palete, palete por local de descarga, destino próprio
+            mudou = _comprov_db(lambda cur: cp.definir_opcoes(cur, raiz, d['opcoes'], session.get('nome') or 'usuário',
+                                                              d.get('nome')))
+        elif 'manifesto_vale' in d:       # 07/12/2026: regra 4 — o manifesto assinado pelo operador logístico vale
             mudou = _comprov_db(lambda cur: cp.definir_manifesto(cur, raiz, bool(d.get('manifesto_vale')),
                                                                  session.get('nome') or 'usuário', d.get('nome')))
         else:

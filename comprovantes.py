@@ -33,6 +33,7 @@ EXIGE = {
     'nf': 'Só o canhoto da NF',
     'cte': 'Só o DACTE assinado/carimbado',     # 07/12/2026: decisão da diretoria (§13 #1)
     'form_nf': 'Formulário de entrega do cliente, um por NF',   # 07/12/2026: §13 #6 — canhoto e DACTE não valem
+    'nf_ou_cte': 'Canhoto da NF ou o DACTE assinado',          # 08/12/2026: planilha COMPROVANTES ("canhotos OU CT-e")
     'nenhum': 'Não exige',
 }
 PADRAO = 'nf_cte'
@@ -108,12 +109,13 @@ ESTADO_ORDEM = ('nao_chegou', 'incompleto', 'processando', 'ok')          # o pi
 MOTIVOS = {
     # incompleto: o comprovante chegou, mas não serve como está
     'falta_canhoto': 'Falta canhoto da NF', 'falta_formulario': 'Falta formulário da NF', 'falta_dacte': 'Falta o DACTE',
+    'falta_palete': 'Falta canhoto/vale de palete', 'falta_recibo': 'Falta recibo de descarga',
     'doc_errado': 'Documento errado',
     'sem_assinatura': 'Sem assinatura nem carimbo', 'duvidoso': 'Leitura duvidosa', 'fora_lista': 'Lançado fora da lista',
     # não chegou
     'sem_foto': 'Entregue, sem foto', 'nao_entregue': 'Não entregue no SSW', 'so_app': 'Só baixa pelo app',
     # liberado, com aviso para a operação
-    'sem_baixa': 'Pelo manifesto, sem baixa no SSW',
+    'sem_baixa': 'Pelo manifesto, sem baixa no SSW', 'palete_dispensada': 'NF de palete dispensada (local)',
     # sem CT-e
     'sem_manifesto': 'Sem manifesto', 'manifesto_sem_cte': 'Manifesto sem CT-e',
 }
@@ -194,7 +196,7 @@ DDL = """
 CREATE TABLE IF NOT EXISTS comprov_regras (
     raiz            TEXT PRIMARY KEY,           -- raiz do CNPJ do tomador (já no grupo econômico) ou 'nome::…'
     nome            TEXT,
-    exige           TEXT NOT NULL,              -- nf_cte | nf | cte | form_nf | nenhum
+    exige           TEXT NOT NULL,              -- nf_cte | nf | cte | form_nf | nf_ou_cte | nenhum
     obs             TEXT,
     criado_em       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     criado_por      TEXT,
@@ -257,6 +259,16 @@ ALTER TABLE comprov_cte ADD COLUMN IF NOT EXISTS nfs JSONB;
 ALTER TABLE comprov_cte ADD COLUMN IF NOT EXISTS nfs_em TIMESTAMPTZ;
 -- 07/12/2026: regra 4 da diretoria — o manifesto assinado pelo operador logístico vale (além da regra `exige`)
 ALTER TABLE comprov_regras ADD COLUMN IF NOT EXISTS manifesto_vale BOOLEAN NOT NULL DEFAULT FALSE;
+-- 08/12/2026: palete e destino por cliente (planilha COMPROVANTES) e o palete por local de descarga (planilha de paletes)
+ALTER TABLE comprov_regras ADD COLUMN IF NOT EXISTS palete TEXT NOT NULL DEFAULT 'nao';
+ALTER TABLE comprov_regras ADD COLUMN IF NOT EXISTS palete_local BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE comprov_regras ADD COLUMN IF NOT EXISTS destino_proprio_cte BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE TABLE IF NOT EXISTS comprov_palete_local (
+    cnpj          TEXT PRIMARY KEY,         -- CNPJ do local de descarga (14 dígitos)
+    regra         TEXT NOT NULL,            -- fica_canhoto | fica_vale | devolve
+    nome          TEXT,
+    importado_em  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 -- 08/12/2026: bloqueio manual do saldo, por CTRB (sem pontuação); o registro nunca é apagado — desbloquear preenche
 -- o desbloqueio. No máximo um bloqueio em vigor por CTRB
 CREATE TABLE IF NOT EXISTS comprov_bloqueio (
@@ -490,7 +502,7 @@ def pendentes(pacote, regs, leit, grupos=None, quinta=None, agora=None):
         ler, so, com = [], [], []
         for ce in c.get('ctes') or []:
             e = pacote['ctes'].get(ce) or {}
-            if status_cte(e, _exige_de(chave_cliente(e.get('cnpj'), e.get('pag'), grupos), regs), None) != 'sem_leitura':
+            if status_cte(e, exige_do_cte(e, regs, grupos), None) != 'sem_leitura':
                 continue                        # não exige ou não tem entrega
             if primeira_perna(c, e):
                 continue                        # 1ª perna até o hub: este saldo não depende do comprovante
@@ -647,16 +659,22 @@ def garantir(cur):
 
 
 def regras(cur):
-    cur.execute("""SELECT raiz, nome, exige, obs, criado_em, criado_por, atualizado_em, atualizado_por, manifesto_vale
+    cur.execute("""SELECT raiz, nome, exige, obs, criado_em, criado_por, atualizado_em, atualizado_por, manifesto_vale,
+                          palete, palete_local, destino_proprio_cte
                      FROM comprov_regras""")
     return {r[0]: {'raiz': r[0], 'nome': r[1], 'exige': r[2], 'obs': r[3],
                    'criado_em': r[4].isoformat() if r[4] else None, 'criado_por': r[5],
                    'atualizado_em': r[6].isoformat() if r[6] else None, 'atualizado_por': r[7],
-                   'manifesto_vale': bool(r[8])}
+                   'manifesto_vale': bool(r[8]), 'palete': r[9] or 'nao', 'palete_local': bool(r[10]),
+                   'destino_proprio_cte': bool(r[11])}
             for r in cur.fetchall()}
 
 
-TEXTO_HIST = {**EXIGE, 'manifesto_sim': 'Manifesto assinado vale', 'manifesto_nao': 'Manifesto não vale'}
+TEXTO_HIST = {**EXIGE, 'manifesto_sim': 'Manifesto assinado vale', 'manifesto_nao': 'Manifesto não vale',
+              **{f'palete:{k}': f'Palete: {v}' for k, v in {'nao': 'não tem', 'canhoto': 'canhoto da NF de palete',
+                                                         'canhoto_ou_vale': 'canhoto ou vale'}.items()},
+              'palete_local:True': 'Palete por local de descarga', 'palete_local:False': 'Palete sem local de descarga',
+              'destino_proprio_cte:True': 'Destino próprio: só o CT-e', 'destino_proprio_cte:False': 'Destino próprio: regra normal'}
 
 
 def historico(cur, raiz=None, limite=400):
@@ -781,6 +799,10 @@ def _resumo_ia(l, em=None):
             # 07/12/2026 (leitura v3): só no manifesto — os CTRC da folha e o nº do MDF-e
             'listados': [str(x).strip() for x in l.get('ctrcs_listados') or [] if str(x).strip()],
             'formularios': num(l.get('formularios_nf')),       # v4: o formulário de entrega do cliente (form_nf)
+            # v5 (08/12/2026): recibo de descarga, vale palete, recebimento eletrônico
+            'recibos': len(l.get('recibos_descarga') or []), 'vales': [str(v.get('nf_ref') or v.get('numero') or '')
+                                                                     for v in l.get('vales_palete') or []],
+            'eletronico': bool(l.get('recebimento_eletronico')),
             'mdfe': (l.get('manifesto_numero') or '').strip()[:30], 'mdfe_qtd': (l.get('manifesto_qtd_ctes') or '').strip()[:10]}
 
 
@@ -905,7 +927,7 @@ def estado_cte(i):
     if st in OK_MANIFESTO:
         return 'ok', 'sem_baixa' if st == 'ok_manifesto_sem_baixa' else None, i.get('manifesto') or STATUS[st][1]
     if st == 'ok':
-        return 'ok', None, mot or STATUS[st][1]
+        return 'ok', 'palete_dispensada' if 'dispensada' in mot else None, mot or STATUS[st][1]
     if st in NAO_COBRA:
         return 'ok', None, STATUS[st][1]
     if st == 'sem_comprovante':
@@ -916,6 +938,10 @@ def estado_cte(i):
         return 'nao_chegou', 'nao_entregue', 'não entregue no SSW' + (f' ({sit})' if sit else '')
     if st == 'baixa_app':
         return 'nao_chegou', 'so_app', 'baixa só pelo app do motorista, sem o físico'
+    if st == 'canhoto_pendente' and 'falta o canhoto da NF de palete' in mot:
+        return 'incompleto', 'falta_palete', mot
+    if st == 'canhoto_pendente' and 'falta o recibo de descarga' in mot:
+        return 'incompleto', 'falta_recibo', mot
     if st == 'canhoto_pendente' and 'falta o formulário da NF' in mot:
         return 'incompleto', 'falta_formulario', mot[mot.index('falta o formulário'):]
     if st == 'canhoto_pendente':
@@ -949,7 +975,7 @@ def situacao(ctrb, pacote, regs, leit, grupos=None):
     for ce in c.get('ctes') or []:
         e = pacote['ctes'].get(ce) or {'cte': ce}
         ch = chave_cliente(e.get('cnpj'), e.get('pag'), grupos)
-        ex = _exige_de(ch, regs)
+        ex = exige_do_cte(e, regs, grupos)
         lt = leit.get(_doc(e.get('cte') or ce))
         st = status_cte(e, ex, lt)
         if st not in ('sem_entrega', 'nao_exige') and primeira_perna(c, e):
@@ -1103,7 +1129,8 @@ def painel(pacote, regs, leit, hist, grupos=None, hoje=None, quinta=None, cl=Non
         r = regs.get(c['raiz']) or {}
         vistos.add(c['raiz'])
         lista.append({**c, 'exige': _exige_de(c['raiz'], regs), 'raiz_fmt': raiz_fmt(c['raiz']), 'obs': r.get('obs'),
-                      'manifesto_vale': bool(r.get('manifesto_vale')),
+                      'manifesto_vale': bool(r.get('manifesto_vale')), 'palete': r.get('palete') or 'nao',
+                      'palete_local': bool(r.get('palete_local')), 'destino_proprio_cte': bool(r.get('destino_proprio_cte')),
                       'criado_em': r.get('criado_em'), 'criado_por': r.get('criado_por'),
                       'atualizado_em': r.get('atualizado_em'), 'atualizado_por': r.get('atualizado_por'),
                       'ultima': ult.get(c['raiz'])})
@@ -1131,7 +1158,7 @@ def painel(pacote, regs, leit, hist, grupos=None, hoje=None, quinta=None, cl=Non
                                 'valor': round(sum(s['valor'] for s in lote
                                                    if s['primeira_perna'] and s['geral'] == 'nao_exige'), 2)}
     return {'saldos': saldos, 'clientes': lista, 'resumo': resumo, 'exige': EXIGE, 'padrao': PADRAO,
-            'estados': ESTADOS, 'motivos': MOTIVOS, 'bloqueio_motivos': BLOQUEIO_MOTIVOS,
+            'estados': ESTADOS, 'motivos': MOTIVOS, 'bloqueio_motivos': BLOQUEIO_MOTIVOS, 'palete': PALETE,
             'status': {k: {'nivel': v[0], 'texto': v[1]} for k, v in STATUS.items()},
             'geral': {k: {'nivel': v[0], 'texto': v[1]} for k, v in GERAL.items()},
             'leituras': len(leit), 'robo_ligado': bool(leit),
@@ -1140,6 +1167,82 @@ def painel(pacote, regs, leit, hist, grupos=None, hoje=None, quinta=None, cl=Non
             'fotos_ia': sum(l.get('ia_lidas') or 0 for l in leit.values()),
             'com_imagem': sum(1 for l in leit.values() if l.get('n_imagens'))}
 
+
+# ── palete, recibo de descarga e destino (08/12/2026, a planilha COMPROVANTES do usuário) ─────────────────────────
+# Por cliente, além da regra `exige`:
+#   palete       'nao' | 'canhoto' | 'canhoto_ou_vale' — a NF de palete que viaja FORA do CT-e vem citada na observação
+#                do CT-e (BI); quando citada, exige o canhoto dela (ou o vale palete);
+#   palete_local o palete vai DENTRO do CT-e (uma das NFs): a regra é a do local de descarga (`comprov_palete_local`):
+#                'fica_canhoto' = canhoto de todas as NFs (como sempre); 'devolve' / 'fica_vale' = o comprovante do
+#                palete fica no físico (carimbo de devolução no verso / vale) — aceita o CT-e com UMA NF a menos;
+#   destino_proprio_cte  destino com a mesma raiz do pagador (transferência, retorno de pallets) = só o CT-e assinado.
+# Recibo de descarga: se houve descarga paga a terceiro (477, evento 5100) para o CT-e, o recibo tem de vir — para
+# qualquer cliente que exija comprovante.
+PALETE = {'nao': 'Não tem', 'canhoto': 'Canhoto da NF de palete', 'canhoto_ou_vale': 'Canhoto da NF de palete ou vale'}
+LOCAL_PALETE = {'fica_canhoto': 'Fica com os pallets: canhoto assinado e carimbado',
+                'fica_vale': 'Fica com os pallets: emite vale', 'devolve': 'Devolve os pallets no ato'}
+
+
+def definir_opcoes(cur, raiz, opcoes, usuario, nome=None):
+    """Muda as opções de palete/destino de um cliente, com histórico (uma linha por opção mudada)."""
+    raiz = str(raiz or '').strip()
+    if not (re.fullmatch(r'\d{8}', raiz) or raiz.startswith('nome::')):
+        raise ValueError('Cliente inválido.')
+    novo = {}
+    if 'palete' in opcoes:
+        if opcoes['palete'] not in PALETE:
+            raise ValueError('Opção de palete inválida.')
+        novo['palete'] = opcoes['palete']
+    for k in ('palete_local', 'destino_proprio_cte'):
+        if k in opcoes:
+            novo[k] = bool(opcoes[k])
+    if not novo:
+        return False
+    cur.execute("SELECT palete, palete_local, destino_proprio_cte FROM comprov_regras WHERE raiz = %s", (raiz,))
+    r = cur.fetchone()
+    if not r:
+        cur.execute("""INSERT INTO comprov_regras (raiz, nome, exige, criado_por, atualizado_em, atualizado_por)
+                       VALUES (%s, %s, %s, %s, NOW(), %s)""", (raiz, nome, PADRAO, usuario, usuario))
+        r = ('nao', False, False)
+    atual = dict(zip(('palete', 'palete_local', 'destino_proprio_cte'), r))
+    mud = {k: v for k, v in novo.items() if atual.get(k) != v}
+    if not mud:
+        return False
+    for k, v in mud.items():
+        cur.execute(f"UPDATE comprov_regras SET {k} = %s, atualizado_em = NOW(), atualizado_por = %s WHERE raiz = %s",
+                    (v, usuario, raiz))
+        cur.execute("INSERT INTO comprov_regras_hist (raiz, de, para, obs, usuario) VALUES (%s, %s, %s, %s, %s)",
+                    (raiz, f'{k}:{atual.get(k)}', f'{k}:{v}', None, usuario))
+    return True
+
+
+def palete_locais(cur):
+    """{CNPJ do local de descarga (14 dígitos): regra} — a planilha de paletes por local de descarga."""
+    cur.execute("SELECT cnpj, regra FROM comprov_palete_local")
+    return {r[0]: r[1] for r in cur.fetchall()}
+
+
+def exige_do_cte(e, regs, grupos=None):
+    """A regra que vale para ESTE CT-e: a do cliente pagador; com `destino_proprio_cte`, o CT-e cujo destinatário tem a
+    mesma raiz do pagador (transferência, retorno de pallets) só precisa do CT-e assinado."""
+    ch = chave_cliente(e.get('cnpj'), e.get('pag'), grupos)
+    ex = _exige_de(ch, regs)
+    r = regs.get(ch) or {}
+    pag, dest = re.sub(r'\D', '', str(e.get('cnpj') or ''))[:8], str(e.get('dest') or '')[:8]
+    if ex != 'nenhum' and r.get('destino_proprio_cte') and pag and dest and (grupos or {}).get(dest, dest) == (grupos or {}).get(pag, pag):
+        return 'cte'
+    return ex
+
+
+def contexto_conferencia(e, regs, grupos=None, locais=None):
+    """O que a conferência da imagem precisa saber do CT-e além da NF e do DACTE: palete, local de descarga e
+    descarga paga."""
+    r = regs.get(chave_cliente(e.get('cnpj'), e.get('pag'), grupos)) or {}
+    pal = r.get('palete') or 'nao'
+    return {'palete': pal if pal != 'nao' and e.get('nf_palete') else None,
+            'nf_palete': e.get('nf_palete'),
+            'local_palete': (locais or {}).get(str(e.get('dest') or '')) if r.get('palete_local') else None,
+            'descarga': e.get('descarga')}
 
 # ── bloqueio manual do saldo (08/12/2026) ────────────────────────────────────────────────────────────
 # Pedido do usuário: "algum lugar pra eles poderem travar o saldo de forma manual" — e importar os "SALDO BLOQUEADO"

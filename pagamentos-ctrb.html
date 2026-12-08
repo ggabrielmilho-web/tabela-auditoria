@@ -346,16 +346,19 @@
   .rg-chip { font-size: .64rem; font-weight: 700; border-radius: 6px; padding: 2px 7px; border: 1px solid var(--border2); white-space: nowrap; color: var(--text-dim); }
   .rg-chip.nf_cte { color: var(--accent-txt); border-color: rgba(var(--accent-rgb),.35); }
   .rg-chip.nf { color: var(--accent2-txt); border-color: rgba(var(--accent2-rgb),.35); }
-  .rg-chip.cte, .rg-chip.form_nf { color: var(--accent2-txt); border-color: rgba(var(--accent2-rgb),.35); }
+  .rg-chip.cte, .rg-chip.form_nf, .rg-chip.nf_ou_cte { color: var(--accent2-txt); border-color: rgba(var(--accent2-rgb),.35); }
   .seg { display: inline-flex; border: 1px solid var(--border2); border-radius: 9px; overflow: hidden; }
   .seg button { background: var(--surface2); border: 0; border-right: 1px solid var(--border); color: var(--text-faint); font: 600 .7rem 'DM Sans'; padding: 6px 10px; cursor: pointer; white-space: nowrap; }
   .seg button:last-child { border-right: 0; }
   .seg button:hover { color: var(--text); }
   .seg button.on.nf_cte { background: rgba(var(--accent-rgb),.14); color: var(--accent-txt); }
   .seg button.on.nf { background: rgba(var(--accent2-rgb),.16); color: var(--accent2-txt); }
-  .seg button.on.cte, .seg button.on.form_nf { background: rgba(var(--accent2-rgb),.16); color: var(--accent2-txt); }
+  .seg button.on.cte, .seg button.on.form_nf, .seg button.on.nf_ou_cte { background: rgba(var(--accent2-rgb),.16); color: var(--accent2-txt); }
   .rg-man { margin-top: 5px; display: inline-flex; align-items: center; gap: 5px; font: 600 .66rem 'DM Sans'; color: var(--text-faint); background: none; border: 1px dashed var(--border2); border-radius: 7px; padding: 3px 8px; cursor: pointer; }
   .rg-man:hover { color: var(--text); }
+  .rg-ops { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 5px; }
+  .rg-ops select { background: var(--surface2); border: 1px solid var(--border2); border-radius: 7px; color: var(--text); font: 600 .66rem 'DM Sans'; padding: 3px 6px; }
+  .rg-ops .rg-man { margin-top: 0; }
   .rg-man.on { color: var(--green-txt); border: 1px solid rgba(var(--green-rgb),.4); background: rgba(var(--green-rgb),.07); }
   .seg button.on.nenhum { background: rgba(var(--text-dim-rgb),.16); color: var(--text); }
   .cp-res { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
@@ -902,7 +905,7 @@ function cardCaso(x, i) {
 }
 
 // ── comprovantes ─────────────────────────────────────────────────────────
-const RG_CURTO = { nf_cte: 'NF + DACTE', nf: 'Só NF', cte: 'Só DACTE', form_nf: 'Formulário/NF', nenhum: 'Não exige' };
+const RG_CURTO = { nf_cte: 'NF + DACTE', nf: 'Só NF', cte: 'Só DACTE', nf_ou_cte: 'NF ou CT-e', form_nf: 'Formulário/NF', nenhum: 'Não exige' };
 const HIST_TXT = { ...RG_CURTO, manifesto_sim: 'manifesto vale', manifesto_nao: 'manifesto não vale' };
 const cpsHtml = (nivel, txt) => `<span class="cps ${esc(nivel)}">${esc(txt)}</span>`;
 const semAcento = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase();
@@ -1243,7 +1246,7 @@ function renderClientes() {
   const alterna = `<p class="resumo-linha">${q ? `<b>${lista.length}</b> clientes com essa busca` : (F.todosCli ? `Todos os <b>${d.clientes.length}</b> clientes` : `<b>${nSal}</b> clientes com saldo pendente agora`)} · <a data-cli-todos>${F.todosCli ? 'só os com saldo pendente' : `ver todos os ${d.clientes.length}`}</a></p>`;
   const quem = c => {
     const u = c.ultima;
-    if (u) return `<span class="rg-quem"><b>${esc(u.usuario || '')}</b> · ${quandoUtc(u.em)}${u.de ? `<br>era ${esc(HIST_TXT[u.de] || u.de)}` : ''}${u.obs ? `<br>${esc(u.obs)}` : ''}</span>`;
+    if (u) return `<span class="rg-quem"><b>${esc(u.usuario || '')}</b> · ${quandoUtc(u.em)}${u.de ? `<br>era ${esc(u.de_texto || HIST_TXT[u.de] || u.de)}` : ''}${u.obs ? `<br>${esc(u.obs)}` : ''}</span>`;
     if (c.criado_por === 'implantação') return `<span class="rg-quem">definido na implantação${c.obs ? `<br>${esc(c.obs)}` : ''}</span>`;
     if (c.criado_em) return `<span class="rg-quem">padrão · entrou ${diaAno(c.criado_em)}</span>`;
     return '<span class="rg-quem">padrão</span>';
@@ -1257,7 +1260,10 @@ function renderClientes() {
       <td class="n">${c.ctes || '—'}${c.ctes ? `<small>${num(c.pct, 1)}% · acum. ${num(c.pct_acum, 0)}%</small>` : '<small>fora dos CTRBs do período</small>'}</td>
       <td class="n">${c.saldos || '—'}${c.saldos ? `<small>${brlT(c.saldos_valor, 0)}</small>` : ''}</td>
       <td><div class="seg" role="radiogroup" aria-label="Regra de ${esc(c.nome)}">${Object.keys(RG_CURTO).map(k => `<button type="button" role="radio" aria-checked="${(ed && ed.raiz === c.raiz ? ed.exige : c.exige) === k}" data-rg="${k}" data-raiz="${esc(c.raiz)}" class="${k} ${(ed && ed.raiz === c.raiz ? ed.exige : c.exige) === k ? 'on' : ''}" title="${esc(d.exige[k])}">${RG_CURTO[k]}</button>`).join('')}</div>
-        <br><button type="button" class="rg-man ${c.manifesto_vale ? 'on' : ''}" data-rg-man="${esc(c.raiz)}" aria-pressed="${!!c.manifesto_vale}" title="Regra da diretoria: só na carga com CIF e FOB juntos (CT-e deste cliente e de outro pagador no mesmo CTRB), descarregada no operador logístico, o manifesto (DAMDFE) assinado/carimbado vale como comprovante de todos os CT-e dele. Carga normal deste cliente segue a regra de cima.">${c.manifesto_vale ? '✓ Manifesto assinado vale' : '+ Manifesto assinado vale'}</button></td>
+        <br><button type="button" class="rg-man ${c.manifesto_vale ? 'on' : ''}" data-rg-man="${esc(c.raiz)}" aria-pressed="${!!c.manifesto_vale}" title="Regra da diretoria: só na carga com CIF e FOB juntos (CT-e deste cliente e de outro pagador no mesmo CTRB), descarregada no operador logístico, o manifesto (DAMDFE) assinado/carimbado vale como comprovante de todos os CT-e dele. Carga normal deste cliente segue a regra de cima.">${c.manifesto_vale ? '✓ Manifesto assinado vale' : '+ Manifesto assinado vale'}</button>
+        <div class="rg-ops"><select data-rg-pal="${esc(c.raiz)}" title="A NF de palete que viaja fora do CT-e, citada na observação do CT-e (BI): o que exigir quando ela existe">${Object.entries(d.palete || {}).map(([k, t]) => `<option value="${esc(k)}" ${(c.palete || 'nao') === k ? 'selected' : ''}>Palete: ${esc(t)}</option>`).join('')}</select>
+          <button type="button" class="rg-man ${c.palete_local ? 'on' : ''}" data-rg-op="palete_local" data-raiz="${esc(c.raiz)}" title="O palete vai DENTRO do CT-e: segue a regra do local de descarga (fica com os pallets = canhoto de todas as NFs; devolve no ato / emite vale = aceita uma NF a menos)">${c.palete_local ? '✓' : '+'} Palete por local de descarga</button>
+          <button type="button" class="rg-man ${c.destino_proprio_cte ? 'on' : ''}" data-rg-op="destino_proprio_cte" data-raiz="${esc(c.raiz)}" title="Quando o destinatário é a própria empresa (transferência, retorno de pallets), basta o CT-e assinado">${c.destino_proprio_cte ? '✓' : '+'} Destino próprio: só o CT-e</button></div></td>
       <td>${quem(c)}</td></tr>${ed && ed.raiz === c.raiz ? editor(c) : ''}`;
   $('#cpCli').innerHTML = alterna + (lista.length ? `<div class="tabela-wrap"><table class="t t-cli"><thead><tr><th>Cliente</th><th class="n" title="CT-e deste cliente nos CTRBs de agregado/terceiro do período, e a fatia no total">CT-e em CTRB</th><th class="n" title="Saldos programados agora com CT-e deste cliente">Saldos agora</th><th>Exige</th><th>Última mudança</th></tr></thead><tbody>
       ${lista.slice(0, F.lim).map(linha).join('')}</tbody></table></div>
@@ -1277,6 +1283,17 @@ async function salvarRegra() {
     await carregarComprov(true);
     renderVista();
   } catch (e) { err.textContent = e.message; bt.disabled = false; }
+}
+// 08/12/2026: palete, palete por local de descarga e destino próprio (planilha COMPROVANTES)
+async function salvarOpcao(raiz, opcoes) {
+  const c = S.comp.dados.clientes.find(x => x.raiz === raiz); if (!c) return;
+  try {
+    await api('/api/pagamentos-ctrb/comprovantes/regra', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ raiz, opcoes, nome: c.nome }) });
+    toast(`${c.nome}: regra atualizada`);
+    await carregarComprov(true);
+    renderVista();
+  } catch (e) { toast(e.message); }
 }
 // 07/12/2026: regra 4 da diretoria — o manifesto assinado pelo operador logístico vale (liga/desliga por cliente)
 async function salvarManifesto(bt) {
@@ -1302,6 +1319,9 @@ function iaFoto(x) {
   if ((x.codigos || []).length) p.push(`código ${x.codigos.map(esc).join(', ')}`);
   if (x.canhotos.length) p.push(`canhoto NF ${x.canhotos.map(esc).join(', ')}`);
   if ((x.formularios || []).length) p.push(`formulário de entrega NF ${x.formularios.map(esc).join(', ')}`);
+  if (x.recibos) p.push(`recibo de descarga ✓`);
+  if ((x.vales || []).length) p.push(`vale palete ${x.vales.map(esc).join(', ')}`);
+  if (x.eletronico) p.push('recebimento eletrônico');
   if (x.mdfe) p.push(`MDF-e ${esc(x.mdfe)}${x.mdfe_qtd ? ` · ${esc(x.mdfe_qtd)} CT-e` : ''}`);
   if ((x.listados || []).length) p.push(`${x.listados.length} CTRC listados`);
   if (x.canhotos_sem_n) p.push(`${x.canhotos_sem_n} canhoto${x.canhotos_sem_n > 1 ? 's' : ''} sem nº legível`);
@@ -1603,6 +1623,7 @@ document.addEventListener('click', ev => {
     renderClientes(); const i = $('#rgObs'); if (i) i.focus(); return;
   }
   const rgm = t.closest('[data-rg-man]'); if (rgm) { salvarManifesto(rgm); return; }
+  const rgo = t.closest('[data-rg-op]'); if (rgo) { const c = S.comp.dados.clientes.find(x => x.raiz === rgo.dataset.raiz); if (c) salvarOpcao(c.raiz, { [rgo.dataset.rgOp]: !c[rgo.dataset.rgOp] }); return; }
   if (t.closest('[data-rg-cancelar]')) { S.comp.edit = null; renderClientes(); return; }
   if (t.closest('[data-rg-salvar]')) { salvarRegra(); return; }
   if (t.closest('[data-us-add]')) { salvarUsuarios({ logins: $('#usNovo').value }); return; }
@@ -1623,6 +1644,7 @@ document.addEventListener('click', ev => {
   if (!t.closest('.ctrl')) $('#buscaRes').classList.remove('on');
 });
 $('#q').addEventListener('input', e => { clearTimeout(_bt); _bt = setTimeout(() => buscar(e.target.value), 250); });
+document.addEventListener('change', e => { const p = e.target.closest && e.target.closest('[data-rg-pal]'); if (p) salvarOpcao(p.dataset.rgPal, { palete: p.value }); });
 document.addEventListener('input', e => { if (e.target.id === 'cxQ') { S.comp.cxq = e.target.value; S.comp.cxlim = 150; renderCxLista(); return; } if (e.target.id === 'cpQ') { S.comp.q = e.target.value; S.comp.lim = 40; renderClientes(); } });
 document.addEventListener('keydown', e => {
   if (e.target.id === 'rgObs' && e.key === 'Enter') { e.preventDefault(); salvarRegra(); }

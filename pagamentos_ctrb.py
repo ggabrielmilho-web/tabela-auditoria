@@ -281,7 +281,32 @@ def _sel(tab, pares):
     return ', '.join(f'"{al}", {tab}[{col}]' for al, col in pares)
 
 
-OPCIONAIS = ('m200',)       # consulta que, se falhar, não derruba a conferência
+OPCIONAIS = ('m200', 'd5100')       # consulta que, se falhar, não derruba a conferência
+# 08/12/2026: a NF de palete que viaja fora do CT-e vem citada na observação ("NFE PALLET 123456", "NF DE PALETE 12345")
+RE_NF_PALETE = re.compile(r'(?:NFE?|NDF|NF-E|NOTA)\s*(?:DE\s*)?(?:PALLETS?|PALETS?|PALETES?)\s*(?:N[º°O.]?\s*)?-?\s*(\d{3,9})', re.I)
+
+
+def nf_palete(obs):
+    """O nº da NF de palete citada na observação do CT-e, ou None."""
+    m = RE_NF_PALETE.search(str(obs or ''))
+    return str(int(m.group(1))) if m else None
+
+
+def descarga_por_cte(despesas, ctes):
+    """{CT-e sem pontuação: valor da descarga paga} — cada lançamento do evento 5100 ligado ao CT-e pela NF do
+    histórico (a régua do relatório da segunda, `relatorio_5100.escolher_cte`)."""
+    import relatorio_5100 as r5
+    idx = r5.indexar_ctes([{'ctrc': k, 'nf': e.get('nf'), 'emissao': str(e.get('em') or '')[:10]}
+                           for k, e in ctes.items() if e.get('em')])
+    out = defaultdict(float)
+    for d in despesas or []:
+        try:
+            esc = r5.escolher_cte(d.get('h'), str(d.get('em') or '')[:10], idx)
+        except (ValueError, TypeError):
+            continue
+        if esc.get('cte'):
+            out[esc['cte']] += n(d.get('v'))
+    return dict(out)
 
 
 def mdfe_txt(serie, numero):
@@ -324,7 +349,8 @@ def coletar(dax_op, dax_cont, desde=None, hoje=None, log=print):
                                                     ('fs', 'valor_frete_sem_icms'), ('pag', 'cliente_pagador'),
                                                     ('pm', 'primeiro_manifesto'), ('peso', 'peso_real_kg'),
                                                     ('cnpj', 'cnpj_pagador'), ('nf', 'numero_nota_fiscal'),
-                                                    ('chave', 'chave_cte')]) + ')'))
+                                                    ('chave', 'chave_cte'), ('obs', 'observacao'),
+                                                    ('dc', 'cnpj_destinatario')]) + ')'))
     for a, m in _meses(desde - timedelta(days=31), fim):
         tarefas.append(('p477', dax_op, f"EVALUATE SELECTCOLUMNS(FILTER({DZ}, {DZ}[evento] IN {{\"5101\",\"5102\"}} && {DZ}[mes_competencia] = \"{m:02d}/{a % 100:02d}\"), "
                                         + _sel(DZ, [('uni', 'uni'), ('lanc', 'numlancto'), ('parc', 'parcela'), ('ev', 'evento'),
@@ -346,6 +372,12 @@ def coletar(dax_op, dax_cont, desde=None, hoje=None, log=print):
     d2 = max(desde - timedelta(days=15), date(2026, 10, 1))
     tarefas.append(('m200', dax_op, f"EVALUATE SELECTCOLUMNS(FILTER({M2}, {M2}[emissao] >= DATE({d2.year},{d2.month},{d2.day})), "
                                     + _sel(M2, [('man', 'num_manif'), ('ms', 'mdfe_serie'), ('mn', 'mdfe_numero')]) + ')'))
+    # 08/12/2026: a descarga paga a terceiro (477, evento 5100) — quando houve, o recibo da descarga tem de vir junto
+    # com o comprovante (regra do usuário, para qualquer cliente). Ligada ao CT-e pela NF do histórico (relatorio_5100)
+    d5 = desde - timedelta(days=60)
+    tarefas.append(('d5100', dax_op, f"EVALUATE SELECTCOLUMNS(FILTER({DZ}, {DZ}[evento] = \"5100\" && {DZ}[emissao] >= "
+                                     f"DATE({d5.year},{d5.month},{d5.day})), "
+                                     + _sel(DZ, [('h', 'historico_despesa'), ('em', 'emissao'), ('v', 'vlr_final')]) + ')'))
     tarefas.append(('veic', dax_op, "EVALUATE SELECTCOLUMNS('public veiculos_045', \"placa\", 'public veiculos_045'[placa], "
                                     "\"prop\", 'public veiculos_045'[proprietario])"))
     tarefas.append(('rotas', dax_op, "EVALUATE SELECTCOLUMNS('public rotas_km', \"o\", 'public rotas_km'[cidade_uf_origem], "
@@ -476,6 +508,7 @@ def analisar(raw, emb=None, hoje=None, desde=None):
         ctes_do_man[doc(p['man'])].add(doc(p['cte']))
         peso_no_man[(doc(p['man']), doc(p['cte']))] = n(p.get('peso'))
     cte = {doc(e['cte']): e for e in raw.get('ctes', []) if e.get('cte')}
+    descarga = descarga_por_cte(raw.get('d5100', []), cte)     # 08/12/2026: {CT-e: descarga paga a terceiro}
     ctes_do = {k: {ce for m in man_do.get(k, ()) for ce in ctes_do_man.get(m, ())} for k in ctrb}
     ctrbs_do_cte = defaultdict(set)
     for k, ces in ctes_do.items():
@@ -1347,6 +1380,10 @@ def analisar(raw, emb=None, hoje=None, desde=None):
                             # nº/série impressos no DACTE (da chave de 44 dígitos)
                             'cnpj': re.sub(r'\D', '', str(e.get('cnpj') or '')) or None,
                             'nf': _nf(e.get('nf')),
+                            # 08/12/2026: palete, destinatário e descarga (regras do comprovante)
+                            'nf_palete': nf_palete(e.get('obs')),
+                            'dest': re.sub(r'\D', '', str(e.get('dc') or '')) or None,
+                            'descarga': _r2(descarga.get(ce)) if descarga.get(ce) else None,
                             **_serie_num(e.get('chave'))}
 
     adiant_tot = sum(v['adiant'] for v in emissor.values())
