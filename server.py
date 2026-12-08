@@ -180,7 +180,8 @@ PAGINAS_VALIDAS = {'auditoria', 'tarifas', 'embarques', 'reuniao', 'dre',
                    'despesas', 'conhecimentos', 'faturamento', 'contratos', 'veiculos',
                    'pgr', 'contabil', 'verda', 'jornada', 'ciot', 'projecao', 'crm_documentos', 'cte_nestle',
                    'contas_receber', 'comissoes', 'canhotos', 'fechamento_autonomos', 'pagamentos_ctrb',
-                   'rh_admissoes', 'acompanhamento', 'consumo', 'cais'}
+                   'rh_admissoes', 'acompanhamento', 'consumo', 'cais',
+                   'pagamentos_ctrb_liberar'}   # 08/12/2026: não é aba — a flag dos botões de liberar exceção / 7 dias
 # O de-para aba → rota e a ordem de preferência viviam aqui para escolher em qual
 # aba o usuário caía no login. Não existem mais: quem escolhe é ele, na /inicio.
 # As rotas de cada aba são declaradas uma vez só, no `ABAS` do nav-perms.js.
@@ -2694,7 +2695,15 @@ def api_pagamentos_ctrb_comprovantes():
     _, pacote = _pag_ctrb_pacote()
     if not pacote:
         return jsonify({'ok': False, 'error': 'A conferência ainda não rodou.'}), 404
-    return jsonify({'ok': True, 'comprovantes': _comprov_painel(pacote, (_dtm.datetime.utcnow() - pc.BRT).date())})
+    p = _comprov_painel(pacote, (_dtm.datetime.utcnow() - pc.BRT).date())
+    p['pode_liberar'] = _comprov_pode_liberar()
+    return jsonify({'ok': True, 'comprovantes': p})
+
+
+def _comprov_pode_liberar():
+    """08/12/2026: liberar exceção / furar os 7 dias — admin ou quem tem a flag `pagamentos_ctrb_liberar` (Admin →
+    Acessos). A flag entra na sessão no login: quem acabou de ganhar precisa sair e entrar de novo."""
+    return session.get('role') == 'admin' or 'pagamentos_ctrb_liberar' in (session.get('paginas_permitidas') or [])
 
 
 def _comprov_painel(pacote, hoje):
@@ -2710,10 +2719,13 @@ def _comprov_painel(pacote, hoje):
         regs = cp.regras(cur)
         if cp.sincronizar(cur, clientes, regs):
             regs = cp.regras(cur)
-        return regs, cp.leituras(cur, ctrcs), cp.historico(cur), cp.bloqueios(cur), cp.lote(cur, quinta)
-    regs, leit, hist, bloq, lote = _comprov_db(ler)
-    p = cp.painel(pacote, regs, leit, hist, GRUPOS_ECONOMICOS, hoje.isoformat(), quinta.isoformat(), cl=clientes, bloq=bloq)
+        return (regs, cp.leituras(cur, ctrcs), cp.historico(cur), cp.bloqueios(cur), cp.lote(cur, quinta),
+                cp.liberacoes(cur))
+    regs, leit, hist, bloq, lote, lib = _comprov_db(ler)
+    p = cp.painel(pacote, regs, leit, hist, GRUPOS_ECONOMICOS, hoje.isoformat(), quinta.isoformat(), cl=clientes, bloq=bloq,
+                  lib=lib)
     p['lote'], p['corte'] = lote, cp.corte_do_lote(quinta).isoformat()
+    p['quinta_aberta'] = cp.primeira_quinta_aberta().isoformat()     # 08/12/2026: a data mínima da exceção
     p['fechamento'] = cp.fechamento_do_lote(quinta).isoformat()
     return p
 
@@ -2765,6 +2777,29 @@ def api_pagamentos_ctrb_comprovantes_bloqueio():
         else:
             return jsonify({'ok': False, 'error': 'Ação inválida.'}), 400
         hist = _comprov_db(lambda cur: cp.historico_bloqueio(cur, d.get('ctrb')))
+    except ValueError as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+    return jsonify({'ok': True, 'mudou': mudou, 'historico': hist})
+
+
+# 08/12/2026: liberação manual (exceção, com data) e "furar a regra dos 7 dias" — só com a flag pagamentos_ctrb_liberar
+@app.route('/api/pagamentos-ctrb/comprovantes/liberacao', methods=['POST'])
+@page_required('pagamentos_ctrb')
+def api_pagamentos_ctrb_comprovantes_liberacao():
+    import comprovantes as cp
+    if not _comprov_pode_liberar():
+        return jsonify({'ok': False, 'error': 'Você não tem acesso a liberar exceções (peça ao admin a permissão '
+                                              '"Pagamentos CTRB: liberar exceções").'}), 403
+    d = request.get_json(silent=True) or {}
+    quem = session.get('nome') or 'usuário'
+    try:
+        if d.get('acao') == 'liberar':
+            mudou = _comprov_db(lambda cur: cp.liberar(cur, d.get('ctrb'), d.get('tipo'), d.get('data'), d.get('obs'), quem))
+        elif d.get('acao') == 'desfazer':
+            mudou = _comprov_db(lambda cur: cp.desfazer_liberacao(cur, d.get('ctrb'), d.get('tipo'), d.get('obs'), quem))
+        else:
+            return jsonify({'ok': False, 'error': 'Ação inválida.'}), 400
+        hist = _comprov_db(lambda cur: cp.historico_liberacao(cur, d.get('ctrb')))
     except ValueError as e:
         return jsonify({'ok': False, 'error': str(e)}), 400
     return jsonify({'ok': True, 'mudou': mudou, 'historico': hist})

@@ -283,6 +283,22 @@ CREATE TABLE IF NOT EXISTS comprov_bloqueio (
     desbloqueio_obs  TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_comprov_bloqueio_vigor ON comprov_bloqueio (ctrb) WHERE desbloqueado_em IS NULL;
+-- 08/12/2026: liberação manual do saldo — 'manual' (exceção: passa por cima de tudo, até do bloqueio, com a data de
+-- pagamento escolhida) e '7dias' (só tira a espera da regra dos 7 dias; o comprovante continua tendo de estar ok).
+-- Por CTRB; o registro nunca é apagado — desfazer preenche o desfeito_*. No máximo uma de cada tipo em vigor
+CREATE TABLE IF NOT EXISTS comprov_liberacao (
+    id            SERIAL PRIMARY KEY,
+    ctrb          TEXT NOT NULL,
+    tipo          TEXT NOT NULL,
+    data_pgto     DATE,
+    obs           TEXT NOT NULL,
+    liberado_por  TEXT,
+    liberado_em   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    desfeito_por  TEXT,
+    desfeito_em   TIMESTAMPTZ,
+    desfeito_obs  TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_comprov_liberacao_vigor ON comprov_liberacao (ctrb, tipo) WHERE desfeito_em IS NULL;
 -- 08/12/2026: o lote da quinta, corte na terça às 18:00 (o que estava liberado no corte); uma linha por saldo
 CREATE TABLE IF NOT EXISTS comprov_lote_fechamento (
     quinta      DATE PRIMARY KEY,
@@ -1097,7 +1113,7 @@ def clientes(pacote, grupos=None):
                    for ch in ctes_de), key=lambda x: -x['ctes'])
 
 
-def painel(pacote, regs, leit, hist, grupos=None, hoje=None, quinta=None, cl=None, bloq=None):
+def painel(pacote, regs, leit, hist, grupos=None, hoje=None, quinta=None, cl=None, bloq=None, lib=None):
     """A aba Comprovantes: os saldos programados com a situação do comprovante, e as regras por cliente.
     `cl`: o `clientes(pacote, grupos)` já calculado (a rota usa a lista antes para criar os clientes novos)."""
     saldos = []
@@ -1121,6 +1137,7 @@ def painel(pacote, regs, leit, hist, grupos=None, hoje=None, quinta=None, cl=Non
                        # 07/12/2026 — o funil da aba nova: o estado do CTRB e os CT-e em uma linha cada
                        'estado': s['estado'], 'cods': s['cods'], 'n_ok': s['n_ok'], 'comp_em': s.get('comp_em'),
                        'bloqueio': (bloq or {}).get(_doc(f['ctrb'])),          # 08/12/2026: bloqueio manual
+                       'liberacao': (lib or {}).get(_doc(f['ctrb'])),          # 08/12/2026: liberação manual / 7 dias
                        'ctes': [{'c': i['ctrc'], 'cl': (i.get('cliente') or '')[:40], 'e': i['estado'], 'm': i['cod'],
                                  't': (i['curto'] or '')[:160]} for i in s['ctes']]})
     ordem = {g: i for i, g in enumerate(ORDEM_GERAL)}
@@ -1165,6 +1182,7 @@ def painel(pacote, regs, leit, hist, grupos=None, hoje=None, quinta=None, cl=Non
                                                    if s['primeira_perna'] and s['geral'] == 'nao_exige'), 2)}
     return {'saldos': saldos, 'clientes': lista, 'resumo': resumo, 'exige': EXIGE, 'padrao': PADRAO,
             'estados': ESTADOS, 'motivos': MOTIVOS, 'bloqueio_motivos': BLOQUEIO_MOTIVOS, 'palete': PALETE,
+            'liberacao_tipos': LIBERACAO_TIPOS,
             'status': {k: {'nivel': v[0], 'texto': v[1]} for k, v in STATUS.items()},
             'geral': {k: {'nivel': v[0], 'texto': v[1]} for k, v in GERAL.items()},
             'leituras': len(leit), 'robo_ligado': bool(leit),
@@ -1314,6 +1332,86 @@ def desbloquear(cur, ctrb, obs, usuario):
                     WHERE ctrb = %s AND desbloqueado_em IS NULL""", ((usuario or '')[:80] or None, obs, d))
     return cur.rowcount > 0
 
+
+# ── liberação manual (08/12/2026) ─────────────────────────────────────────────────────────────────────
+# Pedido do usuário: "botão de liberar programação manual para exceções e um botão que possa furar a regra dos 7 dias;
+# o liberador escolhe a data; uma flag dá o acesso ao usuário" (aba de permissão `pagamentos_ctrb_liberar`).
+# Decisões: a exceção vale para QUALQUER card, inclusive bloqueado; a data vem com a quinta e pode ser outra; depois
+# do corte de terça a quinta já fechou — a data mínima passa a ser a quinta seguinte (vale também para os 7 dias).
+LIBERACAO_TIPOS = {'manual': 'Liberação manual (exceção)', '7dias': 'Regra dos 7 dias liberada'}
+
+
+def agora_brasilia():
+    return datetime.now(timezone.utc).astimezone(BRASILIA).replace(tzinfo=None)
+
+
+def primeira_quinta_aberta(agora=None):
+    """A 1ª quinta que ainda aceita saldo: a próxima, se o corte dela (terça 18:00) não passou; senão a seguinte."""
+    agora = agora or agora_brasilia()
+    q = agora.date() + timedelta(days=(3 - agora.weekday()) % 7)
+    return q if agora < corte_do_lote(q) else q + timedelta(days=7)
+
+
+def liberacoes(cur):
+    """As liberações em vigor: {CTRB sem pontuação: {'manual': {...}, '7dias': {...}}}."""
+    cur.execute("""SELECT ctrb, tipo, data_pgto, obs, liberado_por, liberado_em FROM comprov_liberacao
+                    WHERE desfeito_em IS NULL""")
+    out = {}
+    for r in cur.fetchall():
+        out.setdefault(r[0], {})[r[1]] = {'tipo': r[1], 'tipo_texto': LIBERACAO_TIPOS.get(r[1], r[1]),
+                                          'data': r[2].isoformat() if r[2] else None, 'obs': r[3], 'por': r[4],
+                                          'em': r[5].isoformat() if r[5] else None}
+    return out
+
+
+def historico_liberacao(cur, ctrb):
+    cur.execute("""SELECT tipo, data_pgto, obs, liberado_por, liberado_em, desfeito_por, desfeito_em, desfeito_obs
+                     FROM comprov_liberacao WHERE ctrb = %s ORDER BY liberado_em DESC, id DESC""", (_ctrb_doc(ctrb),))
+    return [{'tipo': r[0], 'tipo_texto': LIBERACAO_TIPOS.get(r[0], r[0]), 'data': r[1].isoformat() if r[1] else None,
+             'obs': r[2], 'por': r[3], 'em': r[4].isoformat() if r[4] else None, 'desfeito_por': r[5],
+             'desfeito_em': r[6].isoformat() if r[6] else None, 'desfeito_obs': r[7]} for r in cur.fetchall()]
+
+
+def liberar(cur, ctrb, tipo, data, obs, usuario, agora=None):
+    """Libera o saldo do CTRB: 'manual' (na `data`, a partir da 1ª quinta aberta) ou '7dias'. → False se já havia."""
+    d = _ctrb_doc(ctrb)
+    if tipo not in LIBERACAO_TIPOS:
+        raise ValueError('Tipo de liberação inválido.')
+    obs = (obs or '').strip()[:400]
+    if not obs:
+        raise ValueError('Escreva em uma linha por que (fica no histórico).')
+    agora = agora or agora_brasilia()
+    minimo = primeira_quinta_aberta(agora)
+    fechou = minimo > agora.date() + timedelta(days=(3 - agora.weekday()) % 7)     # o corte desta quinta passou
+    dt = None
+    if tipo == 'manual':
+        try:
+            dt = date.fromisoformat(str(data or '')[:10])
+        except ValueError:
+            raise ValueError('Escolha a data de pagamento.')
+        if dt < minimo:
+            raise ValueError(f'A data tem de ser a partir de {minimo:%d/%m/%Y}'
+                             + (' — o corte de terça já passou e a quinta fechou.' if fechou else '.'))
+    elif fechou:
+        raise ValueError('O corte de terça já passou: o saldo já vai para a quinta seguinte (não há o que furar).')
+    cur.execute("SELECT 1 FROM comprov_liberacao WHERE ctrb = %s AND tipo = %s AND desfeito_em IS NULL", (d, tipo))
+    if cur.fetchone():
+        return False
+    cur.execute("""INSERT INTO comprov_liberacao (ctrb, tipo, data_pgto, obs, liberado_por) VALUES (%s, %s, %s, %s, %s)""",
+                (d, tipo, dt, obs, (usuario or '')[:80] or None))
+    return True
+
+
+def desfazer_liberacao(cur, ctrb, tipo, obs, usuario):
+    """Tira a liberação em vigor (o registro fica, com quem desfez e por quê). → False se não havia."""
+    d = _ctrb_doc(ctrb)
+    obs = (obs or '').strip()[:400]
+    if not obs:
+        raise ValueError('Escreva em uma linha por que está desfazendo (fica no histórico).')
+    cur.execute("""UPDATE comprov_liberacao SET desfeito_por = %s, desfeito_em = NOW(), desfeito_obs = %s
+                    WHERE ctrb = %s AND tipo = %s AND desfeito_em IS NULL""", ((usuario or '')[:80] or None, obs, d, tipo))
+    return cur.rowcount > 0
+
 # ── o lote da quinta: corte na terça às 18:00 (08/12/2026) ───────────────────────────────────────────
 # Pedido do usuário: "corte às 17 horas de terça — a partir desse horário não aceita mais nenhum saldo". No mesmo dia
 # virou 18:00: "pode chegar até as 17 e ficar um tempo pra subir" — o canhoto que chegou até as 17h tem até as 18h
@@ -1371,10 +1469,19 @@ def liberados_do_lote(saldos, quinta, segurados_lanc=()):
     """O que vai para a quinta — a mesma conta do card "Liberado" da tela: comprovante ok, sem bloqueio manual, sem
     caso aberto (o lançamento não está "segurar" na fila), a regra dos 7 dias deixa sair nesta quinta e o comprovante
     foi lançado no SSW até o corte (terça 18:00)."""
-    seg, corte = set(segurados_lanc or ()), corte_do_lote(quinta).isoformat()
-    return [s for s in saldos if s.get('estado') == 'ok' and not s.get('bloqueio') and (s.get('lanc') or '') not in seg
-            and not (s.get('pode_sair') and s['pode_sair'] > str(quinta)[:10])
-            and not (s.get('comp_em') and s['comp_em'] > corte)]
+    seg, corte, q = set(segurados_lanc or ()), corte_do_lote(quinta).isoformat(), str(quinta)[:10]
+    out = []
+    for s in saldos:
+        lib = s.get('liberacao') or {}
+        if 'manual' in lib:                      # 08/12/2026: a exceção entra se a data escolhida é esta quinta
+            if (lib['manual'] or {}).get('data') == q:
+                out.append(s)
+            continue
+        if (s.get('estado') == 'ok' and not s.get('bloqueio') and (s.get('lanc') or '') not in seg
+                and not (s.get('pode_sair') and s['pode_sair'] > q and '7dias' not in lib)
+                and not (s.get('comp_em') and s['comp_em'] > corte)):
+            out.append(s)
+    return out
 
 
 # ── a programação na 475 (08/12/2026) ─────────────────────────────────────────────────────────────────
@@ -1385,6 +1492,9 @@ def liberados_do_lote(saldos, quinta, segurados_lanc=()):
 def card_do_saldo(s, quinta, segurados_lanc=(), lote_chaves=None, corte=None):
     """'ok' (liberado na quinta) · 'ok7' (liberado só na seguinte: regra dos 7 dias / depois do corte / fora do lote
     gravado) · 'bloqueado' · 'segurado' · o estado do comprovante (incompleto, nao_chegou, processando, sem_cte)."""
+    lib = s.get('liberacao') or {}
+    if 'manual' in lib:
+        return 'manual'                              # 08/12/2026: a exceção passa por cima de tudo
     if s.get('bloqueio'):
         return 'bloqueado'
     if s.get('estado') != 'ok':
@@ -1392,7 +1502,7 @@ def card_do_saldo(s, quinta, segurados_lanc=(), lote_chaves=None, corte=None):
     if (s.get('lanc') or '') in set(segurados_lanc or ()):
         return 'segurado'
     q = str(quinta)[:10]
-    if s.get('pode_sair') and s['pode_sair'] > q:
+    if s.get('pode_sair') and s['pode_sair'] > q and '7dias' not in lib:
         return 'ok7'
     if lote_chaves is not None:
         return 'ok' if f"{_doc(s.get('ctrb'))}|{s.get('lanc') or ''}" in set(lote_chaves) else 'ok7'
@@ -1406,7 +1516,8 @@ def programacao(saldos, quinta, hoje, segurados_lanc=(), lote=None, corte=None):
     q = date.fromisoformat(str(quinta)[:10])
     chaves = (lote or {}).get('chaves') if lote else None
     itens = [{'ctrb': s.get('ctrb'), 'lanc': s.get('lanc'), 'valor': s.get('valor'), 'favorecido': s.get('favorecido'),
-              'card': card_do_saldo(s, quinta, segurados_lanc, chaves, corte)}
+              'card': card_do_saldo(s, quinta, segurados_lanc, chaves, corte),
+              'data': ((s.get('liberacao') or {}).get('manual') or {}).get('data')}      # a data da exceção
              for s in saldos if s.get('lanc')]
     return {'hoje': str(hoje)[:10], 'quinta': q.isoformat(), 'seguinte': (q + timedelta(days=7)).isoformat(),
             'lote_fechado': bool(lote), 'saldos': itens}

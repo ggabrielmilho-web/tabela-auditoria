@@ -385,6 +385,9 @@
   .blq-form select:focus, .blq-form input:focus { border-color: var(--accent); }
   .cx-card.ok { border-top: 3px solid rgba(var(--green-rgb),.55); }
   .cx-card.ok7 { border-top: 3px solid rgba(var(--green-rgb),.3); }
+  .cx-card.manual { border-top: 3px solid var(--accent); }
+  .lib-ativo { color: var(--green-txt); font-size: .76rem; padding: 8px 4px 2px; line-height: 1.45; }
+  .blq-form label input[type=date] { width: auto; margin-left: 4px; }
   .cx-lista { overflow-x: auto; border: 1px solid var(--border); border-radius: 11px; }
   .cx-cab, .cx-c { display: grid; grid-template-columns: 16px minmax(150px,1fr) minmax(150px,1.1fr) 92px minmax(260px,2.4fr) 100px 128px; gap: 12px; align-items: center; min-width: 1000px; }
   .cx-cab { font-size: .6rem; text-transform: uppercase; letter-spacing: .08em; color: var(--text-faint); padding: 8px 12px; border-bottom: 1px solid var(--border); }
@@ -929,10 +932,10 @@ function contadorComprov() {
 // a quinta, o resto para a seguinte (e continua sendo verificado). Cards só informativos (filtram); a lista é linha que
 // expande: CTRB → CT-e → NF e fotos.
 // 'ok' = liberado que sai na próxima quinta; 'ok7' = liberado que a regra dos 7 dias segura para a seguinte (card próprio)
-const CX_ORD = ['incompleto', 'segurado', 'bloqueado', 'nao_chegou', 'sem_cte', 'processando', 'ok', 'ok7'];
-const CX_TXT = { incompleto: 'Incompleto', segurado: 'Segurado · caso aberto', bloqueado: 'Bloqueado', nao_chegou: 'Não chegou', sem_cte: 'Sem CT-e · conferir', processando: 'Processando', ok: 'Liberado', ok7: 'Liberado · 7 dias' };
-const CX_NIV = { incompleto: 'amarelo', segurado: 'vermelho', bloqueado: 'vermelho', nao_chegou: 'vermelho', sem_cte: 'amarelo', processando: 'cinza', ok: 'verde', ok7: 'verde' };
-const cxLib = g => g === 'ok' || g === 'ok7';
+const CX_ORD = ['incompleto', 'segurado', 'bloqueado', 'nao_chegou', 'sem_cte', 'processando', 'ok', 'ok7', 'manual'];
+const CX_TXT = { incompleto: 'Incompleto', segurado: 'Segurado · caso aberto', bloqueado: 'Bloqueado', nao_chegou: 'Não chegou', sem_cte: 'Sem CT-e · conferir', processando: 'Processando', ok: 'Liberado', ok7: 'Liberado · 7 dias', manual: 'Liberado · exceção' };
+const CX_NIV = { incompleto: 'amarelo', segurado: 'vermelho', bloqueado: 'vermelho', nao_chegou: 'vermelho', sem_cte: 'amarelo', processando: 'cinza', ok: 'verde', ok7: 'verde', manual: 'verde' };
+const cxLib = g => g === 'ok' || g === 'ok7' || g === 'manual';
 const CX_EST_CTE = { ok: 'verde', incompleto: 'amarelo', nao_chegou: 'vermelho', processando: 'cinza' };
 function cxSegurado(s) { const f = (S.painel.fila || []).find(x => x.lanc === s.lanc); return !!f && f.sinal === 'vermelho'; }
 // 08/12/2026: o lote da quinta fecha na terça às 18:00 — depois disso só o que estava no lote vai para a quinta
@@ -945,16 +948,19 @@ function cxLote() {
 const cxChave = s => String(s.ctrb || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase() + '|' + (s.lanc || '');
 function cxEstado(s) {
   s._corte = false;
+  const lib = s.liberacao || {};
+  if (lib.manual) return 'manual';                    // 08/12/2026: a exceção liberada à mão passa por cima de tudo
   if (s.bloqueio) return 'bloqueado';                 // 08/12/2026: o bloqueio manual vale sobre tudo
   if (s.estado !== 'ok') return s.estado;
   if (cxSegurado(s)) return 'segurado';
-  if (s.pode_sair && s.pode_sair > S.painel.quinta) return 'ok7';
+  if (s.pode_sair && s.pode_sair > S.painel.quinta && !lib['7dias']) return 'ok7';
   const l = cxLote(), d = S.comp.dados;
   if (l) { if (!l._set.has(cxChave(s))) { s._corte = true; return 'ok7'; } return 'ok'; }   // lista gravada (quarta 08:00)
   if (d.corte && s.comp_em && s.comp_em > d.corte) { s._corte = true; return 'ok7'; }        // lançado no SSW depois do corte
   return 'ok';
 }
 function cxNova(s, est) {         // a data que a programação automática poria (ainda não mexe no SSW)
+  if (est === 'manual') return ((s.liberacao || {}).manual || {}).data;
   const base = est === 'ok' ? S.painel.quinta : addDias(S.painel.quinta, 7);
   return s.pode_sair && s.pode_sair > base ? s.pode_sair : base;
 }
@@ -962,9 +968,10 @@ function cxDataHtml(s, est) {
   const at = s.lote || s.data || '', nv = cxNova(s, est);
   // data no SSW já passada (parado, nunca remarcado) = a automação reprograma
   const cls = !at || at < S.painel.hoje ? 'reprograma' : (nv === at ? 'mantem' : (nv < at ? 'antecipa' : 'adia'));
-  const base = est === 'ok' ? S.painel.quinta : addDias(S.painel.quinta, 7);
+  const base = est === 'ok' ? S.painel.quinta : (est === 'manual' ? nv : addDias(S.painel.quinta, 7));
   const t = { mantem: 'mantém', antecipa: 'antecipa', adia: 'adia', reprograma: at ? 'estava vencido · reprograma' : 'sem data · programa' }[cls]
-    + (s.pode_sair && s.pode_sair > base ? ' · regra dos 7 dias' : '') + (est === 'corte' ? ' · lançado no SSW depois do corte' : '');
+    + (est !== 'manual' && s.pode_sair && s.pode_sair > base ? ' · regra dos 7 dias' : '') + (est === 'corte' ? ' · lançado no SSW depois do corte' : '')
+    + (est === 'manual' ? ' · exceção' : '');
   const tit = `No SSW hoje: ${at ? diaAno(at) + (s.lote ? '' : ' (já passou, não remarcado)') : 'sem data'} · a programação automática poria ${diaSem(nv)}${s.pode_sair && s.pode_sair >= nv ? ' (regra dos 7 dias: emitido ' + dia(s.emissao) + ')' : ''}`;
   return `<span class="cx-dt ${cls}" title="${esc(tit)}">${at ? dia(at) : '—'} → ${diaSem(nv)}<small>${t}</small></span>`;
 }
@@ -998,7 +1005,7 @@ function renderCxLista() {
   const q2 = addDias(S.painel.quinta, 7);
   const LT = cxLote(), corteTxt = d.corte ? `${diaSem(d.corte)} ${d.corte.slice(11, 16)}` : '';
   const dest = g => g === 'ok' ? (LT ? `lote fechado ${corteTxt}` : `vão para ${diaSem(S.painel.quinta)} · fecha ${corteTxt}`)
-    : (g === 'ok7' ? (LT ? 'regra dos 7 dias e depois do corte' : 'regra dos 7 dias') : `vão para ${diaSem(q2)}`);
+    : (g === 'ok7' ? (LT ? 'regra dos 7 dias e depois do corte' : 'regra dos 7 dias') : (g === 'manual' ? 'na data escolhida por quem liberou' : `vão para ${diaSem(q2)}`));
   const tit = g => g === 'ok' ? `Liberado · ${diaSem(S.painel.quinta)}${LT ? ' · lote fechado' : ''}` : (g === 'ok7' ? `Liberado · ${diaSem(q2)}` : CX_TXT[g]);
   $('#cxRes').innerHTML = `<div class="cp-res cx-res">${CX_ORD.map(g => {
     const v = por[g].reduce((t, x) => t + x.s.valor, 0);
@@ -1029,13 +1036,16 @@ function cxTexto(s, g) {
   const man = s.ctes.find(e => e.e === 'ok' && /^manifesto/.test(e.t || ''));
   const semBaixa = s.ctes.filter(e => e.m === 'sem_baixa').length;
   const semCte = Object.keys(s.cods || {})[0];
-  const b = s.bloqueio;
+  const b = s.bloqueio, lib = s.liberacao || {};
+  if (g === 'manual' && lib.manual) return `✋ exceção liberada por ${lib.manual.por || '—'} para ${diaSem(lib.manual.data)}: ${lib.manual.obs || ''}`;
   if (g === 'bloqueado' && b) return `🔒 ${b.motivo_texto}: ${b.obs || ''} — ${b.por || ''} · ${quandoUtc(b.em)}`;
+  if (g === 'ok' && lib['7dias']) return `⏩ regra dos 7 dias liberada por ${lib['7dias'].por || '—'}: ${lib['7dias'].obs || ''}`;
   return g === 'segurado' ? 'comprovantes ok — caso aberto no Pagamentos CTRB'
     : g === 'sem_cte' ? `${(S.comp.dados.motivos[semCte] || 'sem CT-e').toLowerCase()} — sem receita ligada: conferir no dossiê (diária, complemento ou vínculo que falta)`
     : (piores.length ? piores[0].t : (man ? man.t + (semBaixa ? ` · ${semBaixa} sem baixa no SSW` : '') : (n ? 'todos os CT-e ok' : 'sem CT-e a cobrar')));
 }
 function cxTitulo(g, s) {
+  if (g === 'manual') return `Liberado ${dia(((s && s.liberacao) || {}).manual ? s.liberacao.manual.data : '')} (exceção)`;
   if (g === 'ok') return `Liberado ${dia(S.painel.quinta)}${cxLote() ? ' (lote fechado)' : ''}`;
   if (g === 'ok7') return `Liberado ${dia(addDias(S.painel.quinta, 7))} (${s && s._corte ? 'depois do corte' : 'regra dos 7 dias'})`;
   return CX_TXT[g];
@@ -1049,9 +1059,9 @@ function cxLinha(s, g) {
     <span class="mono">${esc(s.ctrb)} ${tipoChip(s.tipo)}<small>${esc(s.favorecido || '—')}</small></span>
     <span class="cx-cli">${esc(s.clientes[0] || '—')}${s.n_clientes > 1 ? `<small>+${s.n_clientes - 1} cliente(s)</small>` : ''}</span>
     <span class="cx-ok"><span class="cx-bar"><i style="width:${pct.toFixed(0)}%"></i></span><small>${n ? `${s.n_ok} de ${n}` : 'nenhum CT-e'}</small></span>
-    <span class="cx-t">${cpsHtml(CX_NIV[g], g === 'ok7' && s._corte ? 'Liberado · depois do corte' : CX_TXT[g])} ${esc(txt)}${piores.length > 1 ? `<small>+${piores.length - 1} CT-e ${piores.length > 2 ? 'assim' : 'assim'}</small>` : ''}</span>
+    <span class="cx-t">${cpsHtml(CX_NIV[g], g === 'ok7' && s._corte ? 'Liberado · depois do corte' : CX_TXT[g])} ${esc(txt)}${g !== 'manual' && piores.length > 1 ? `<small>+${piores.length - 1} CT-e ${piores.length > 2 ? 'assim' : 'assim'}</small>` : ''}</span>
     <span class="n mono">${brlT(s.valor)}</span>
-    ${cxDataHtml(s, cxLib(g) ? (s._corte ? 'corte' : 'ok') : g)}</button>
+    ${cxDataHtml(s, g === 'manual' ? 'manual' : (cxLib(g) ? (s._corte ? 'corte' : 'ok') : g))}</button>
     ${ab ? cxCtes(s, k) : ''}</div>`;
 }
 // 08/12/2026: bloqueio manual do saldo — o botão e o formulário no CTRB aberto
@@ -1071,6 +1081,37 @@ async function cxBloqueioSalvar(k) {
       body: JSON.stringify({ ctrb: k.split('|')[0], acao: ed.acao, motivo: mot ? mot.value : null, obs: obs ? obs.value : '' }) });
     toast(ed.acao === 'bloquear' ? `${k.split('|')[0]}: saldo bloqueado` : `${k.split('|')[0]}: saldo desbloqueado`);
     S.comp.blq = null;
+    await carregarComprov(true);
+    renderVista();
+  } catch (e) { if (err) err.textContent = e.message; }
+}
+// 08/12/2026: liberação manual — "✋ Liberar (exceção)" (qualquer card, data escolhida a partir da 1ª quinta aberta) e
+// "⏩ Furar a regra dos 7 dias"; só com a flag pagamentos_ctrb_liberar (Admin → Acessos). Sem a flag, só o aviso.
+function cxLiberacaoHtml(s, k) {
+  const d = S.comp.dados, lib = s.liberacao || {}, m = lib.manual, l7 = lib['7dias'];
+  const ed = S.comp.lib && S.comp.lib.k === k ? S.comp.lib : null;
+  const ativos = (m ? `<div class="lib-ativo">✋ Liberado como exceção por <b>${esc(m.por || '—')}</b> em ${quandoUtc(m.em)} para <b>${diaSem(m.data)}</b>: ${esc(m.obs || '')}</div>` : '')
+    + (l7 ? `<div class="lib-ativo">⏩ Regra dos 7 dias liberada por <b>${esc(l7.por || '—')}</b> em ${quandoUtc(l7.em)}: ${esc(l7.obs || '')}</div>` : '');
+  if (!d.pode_liberar) return ativos;
+  const bt = (acao, tipo, txt) => `<button class="btn-sm" data-lib="${esc(k)}" data-lib-acao="${acao}" data-lib-tipo="${tipo}">${txt}</button>`;
+  if (!ed) {
+    const pode7 = !m && s.pode_sair && s.pode_sair > S.painel.quinta && d.quinta_aberta === S.painel.quinta;
+    return `${ativos}<div class="blq-form">${m ? bt('desfazer', 'manual', '↩ Desfazer a exceção') : bt('liberar', 'manual', '✋ Liberar (exceção)')}
+      ${l7 ? bt('desfazer', '7dias', '↩ Desfazer os 7 dias') : (pode7 ? bt('liberar', '7dias', '⏩ Furar a regra dos 7 dias') : '')}</div>`;
+  }
+  const lib7 = ed.tipo === '7dias', lib_ = ed.acao === 'liberar';
+  return `${ativos}<div class="blq-form">${lib_ && !lib7 ? `<label class="faint" style="font-size:.76rem">Pagar em<input type="date" id="libData" min="${esc(d.quinta_aberta)}" value="${esc(d.quinta_aberta)}"></label>` : ''}
+    <input id="libObs" maxlength="400" autocomplete="off" placeholder="${lib_ ? (lib7 ? 'Por que pagar antes dos 7 dias? (obrigatório)' : 'Por que liberar esta exceção? (obrigatório)') : 'Por que desfazer? (obrigatório)'}">
+    <button class="btn-pri" data-lib-salvar="${esc(k)}">${lib_ ? (lib7 ? 'Furar os 7 dias' : 'Liberar') : 'Desfazer'}</button><button class="btn-sm" data-lib-cancelar>Cancelar</button><span class="erro-f" id="libErro"></span></div>`;
+}
+async function cxLiberacaoSalvar(k) {
+  const ed = S.comp.lib; if (!ed || ed.k !== k) return;
+  const err = $('#libErro'), dt = $('#libData'), obs = $('#libObs'), c = k.split('|')[0];
+  try {
+    await api('/api/pagamentos-ctrb/comprovantes/liberacao', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ctrb: c, acao: ed.acao, tipo: ed.tipo, data: dt ? dt.value : null, obs: obs ? obs.value : '' }) });
+    toast(ed.acao === 'desfazer' ? `${c}: liberação desfeita` : (ed.tipo === '7dias' ? `${c}: regra dos 7 dias liberada` : `${c}: liberado como exceção`));
+    S.comp.lib = null;
     await carregarComprov(true);
     renderVista();
   } catch (e) { if (err) err.textContent = e.message; }
@@ -1117,6 +1158,7 @@ function cxCtes(s, k) {
   };
   return `<div class="cx-es">${nok.map(linhaE).join('')}${verOk ? oks.map(linhaE).join('') : `<button class="cx-oks" data-cxok="${esc(k)}"><span class="car">▸</span>${cpsHtml('verde', `${oks.length} CT-e ok`)} <span class="faint">mostrar</span></button>`}
     ${cxBloqueioHtml(s, k)}
+    ${cxLiberacaoHtml(s, k)}
     <div class="cx-pe"><a data-ctrb="${esc(s.ctrb)}">abrir o dossiê completo do CTRB</a>${s.pode_sair && s.pode_sair > S.painel.quinta ? ` · regra dos 7 dias: emitido ${dia(s.emissao)}, só pode sair a partir de ${diaSem(s.pode_sair)}` : ''}</div></div>`;
 }
 function cxDetalhe(ctrb, ctrc) {
@@ -1612,6 +1654,9 @@ document.addEventListener('click', ev => {
   const blq = t.closest('[data-blq]'); if (blq) { S.comp.blq = { k: blq.dataset.blq, acao: blq.dataset.blqAcao }; renderCxLista(); const i = $('#blqMot') || $('#blqObs'); if (i) i.focus(); return; }
   const blqs = t.closest('[data-blq-salvar]'); if (blqs) { cxBloqueioSalvar(blqs.dataset.blqSalvar); return; }
   if (t.closest('[data-blq-cancelar]')) { S.comp.blq = null; renderCxLista(); return; }
+  const lb = t.closest('[data-lib]'); if (lb) { S.comp.lib = { k: lb.dataset.lib, acao: lb.dataset.libAcao, tipo: lb.dataset.libTipo }; renderCxLista(); const i = $('#libObs'); if (i) i.focus(); return; }
+  const lbs = t.closest('[data-lib-salvar]'); if (lbs) { cxLiberacaoSalvar(lbs.dataset.libSalvar); return; }
+  if (t.closest('[data-lib-cancelar]')) { S.comp.lib = null; renderCxLista(); return; }
   if (t.closest('[data-cxmais]')) { S.comp.cxlim = (S.comp.cxlim || 150) + 200; renderCxLista(); return; }
   const cpa = t.closest('[data-cp-antiga]'); if (cpa) { S.comp.antiga = cpa.dataset.cpAntiga === '1'; renderComprov(); return; }
   const ir = t.closest('[data-ir]'); if (ir) { ev.preventDefault(); trocarVista(ir.dataset.ir); return; }
@@ -1649,6 +1694,7 @@ document.addEventListener('input', e => { if (e.target.id === 'cxQ') { S.comp.cx
 document.addEventListener('keydown', e => {
   if (e.target.id === 'rgObs' && e.key === 'Enter') { e.preventDefault(); salvarRegra(); }
   if (e.target.id === 'blqObs' && e.key === 'Enter' && S.comp.blq) { e.preventDefault(); cxBloqueioSalvar(S.comp.blq.k); }
+  if (e.target.id === 'libObs' && e.key === 'Enter' && S.comp.lib) { e.preventDefault(); cxLiberacaoSalvar(S.comp.lib.k); }
   if (e.target.id === 'usNovo' && e.key === 'Enter') { e.preventDefault(); salvarUsuarios({ logins: e.target.value }); }
 });
 $('#q').addEventListener('keydown', e => {
