@@ -286,6 +286,17 @@ OPCIONAIS = ('m200', 'd5100')       # consulta que, se falhar, não derruba a co
 RE_NF_PALETE = re.compile(r'(?:NFE?|NDF|NF-E|NOTA)\s*(?:DE\s*)?(?:PALLETS?|PALETS?|PALETES?)\s*(?:N[º°O.]?\s*)?-?\s*(\d{3,9})', re.I)
 
 
+# 08/12/2026: as regras de palete / recibo de descarga / destino próprio valem a partir do lote de qui 17/12. O de 10/12
+# tem a lista gravada na quarta 09/12 às 08:00 (Brasília) e o deploy saiu antes, junto com o corte das 18h: até lá o
+# pacote não traz os três campos e a conferência fica como era. Passada a data, isto não faz mais nada.
+REGRAS_PALETE_DESDE = datetime(2026, 12, 9, 8, 0)
+
+
+def regras_palete_valem(agora=None):
+    """`agora` em Brasília, sem fuso."""
+    return (agora or (datetime.utcnow() - BRT)) >= REGRAS_PALETE_DESDE
+
+
 def nf_palete(obs):
     """O nº da NF de palete citada na observação do CT-e, ou None."""
     m = RE_NF_PALETE.search(str(obs or ''))
@@ -509,6 +520,7 @@ def analisar(raw, emb=None, hoje=None, desde=None):
         peso_no_man[(doc(p['man']), doc(p['cte']))] = n(p.get('peso'))
     cte = {doc(e['cte']): e for e in raw.get('ctes', []) if e.get('cte')}
     descarga = descarga_por_cte(raw.get('d5100', []), cte)     # 08/12/2026: {CT-e: descarga paga a terceiro}
+    pal = regras_palete_valem()
     ctes_do = {k: {ce for m in man_do.get(k, ()) for ce in ctes_do_man.get(m, ())} for k in ctrb}
     ctrbs_do_cte = defaultdict(set)
     for k, ces in ctes_do.items():
@@ -1381,9 +1393,9 @@ def analisar(raw, emb=None, hoje=None, desde=None):
                             'cnpj': re.sub(r'\D', '', str(e.get('cnpj') or '')) or None,
                             'nf': _nf(e.get('nf')),
                             # 08/12/2026: palete, destinatário e descarga (regras do comprovante)
-                            'nf_palete': nf_palete(e.get('obs')),
-                            'dest': re.sub(r'\D', '', str(e.get('dc') or '')) or None,
-                            'descarga': _r2(descarga.get(ce)) if descarga.get(ce) else None,
+                            'nf_palete': nf_palete(e.get('obs')) if pal else None,
+                            'dest': (re.sub(r'\D', '', str(e.get('dc') or '')) or None) if pal else None,
+                            'descarga': _r2(descarga.get(ce)) if pal and descarga.get(ce) else None,
                             **_serie_num(e.get('chave'))}
 
     adiant_tot = sum(v['adiant'] for v in emissor.values())

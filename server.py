@@ -2719,7 +2719,7 @@ def _comprov_painel(pacote, hoje):
 
 
 def _comprov_fechar_lote():
-    """08/12/2026: o lote da quinta — entra o que estava ok com o comprovante lançado no SSW até terça 17:00; a lista
+    """08/12/2026: o lote da quinta — entra o que estava ok com o comprovante lançado no SSW até terça 18:00; a lista
     é gravada na quarta 08:00 (depois da rodada da noite do robô e da IA), uma vez por quinta."""
     import comprovantes as cp
     import pagamentos_ctrb as pc
@@ -13378,7 +13378,7 @@ if __name__ == '__main__':
     else:
         threading.Thread(target=_comprov_conferir_lidos, daemon=True, name='ComprovantesVeredito').start()
         print("ℹ️  Comprovantes: conferência das imagens pela IA desligada (COMPROV_IA_AUTO / ANTHROPIC_API_KEY)")
-    # 08/12/2026: o corte do lote da quinta (terça 17:00) — confere a cada 5 min
+    # 08/12/2026: o corte do lote da quinta (terça 18:00) — confere a cada 5 min
     threading.Thread(target=_comprov_corte_laco, daemon=True, name='ComprovantesCorte').start()
 
     # Relatório semanal do evento 5100 (carga e descarga c/ terceiros) por e-mail,

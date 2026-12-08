@@ -935,7 +935,7 @@ const CX_NIV = { incompleto: 'amarelo', segurado: 'vermelho', bloqueado: 'vermel
 const cxLib = g => g === 'ok' || g === 'ok7';
 const CX_EST_CTE = { ok: 'verde', incompleto: 'amarelo', nao_chegou: 'vermelho', processando: 'cinza' };
 function cxSegurado(s) { const f = (S.painel.fila || []).find(x => x.lanc === s.lanc); return !!f && f.sinal === 'vermelho'; }
-// 08/12/2026: o lote da quinta fecha na terça às 17:00 — depois disso só o que estava no lote vai para a quinta
+// 08/12/2026: o lote da quinta fecha na terça às 18:00 — depois disso só o que estava no lote vai para a quinta
 function cxLote() {
   const d = S.comp.dados, l = d && d.lote;
   if (!l) return null;

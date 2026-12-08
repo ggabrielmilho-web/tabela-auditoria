@@ -283,7 +283,7 @@ CREATE TABLE IF NOT EXISTS comprov_bloqueio (
     desbloqueio_obs  TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_comprov_bloqueio_vigor ON comprov_bloqueio (ctrb) WHERE desbloqueado_em IS NULL;
--- 08/12/2026: o lote da quinta, fechado na terça às 17:00 (o que estava liberado no corte); uma linha por saldo
+-- 08/12/2026: o lote da quinta, corte na terça às 18:00 (o que estava liberado no corte); uma linha por saldo
 CREATE TABLE IF NOT EXISTS comprov_lote_fechamento (
     quinta      DATE PRIMARY KEY,
     fechado_em  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -461,8 +461,9 @@ def _data_br(s):
         return None
 
 
-def _precisa_ler(lt, agora):
-    """O CT-e (o que o robô já leu dele: `lt`) precisa de leitura completa no SSW?"""
+def _precisa_ler(lt, agora, corte=None):
+    """O CT-e (o que o robô já leu dele: `lt`) precisa de leitura completa no SSW? `corte` (com fuso): o corte do lote
+    da quinta — o que foi lido antes dele é relido na 1ª rodada depois, sem esperar RELER_HORAS."""
     if not lt:
         return True
     if (lt.get('captura_v') or 1) < CAPTURA_V:
@@ -477,7 +478,11 @@ def _precisa_ler(lt, agora):
         # RELER_HORAS (as imagens que já vieram têm o mesmo hash: a IA não lê de novo)
         # 'app' / 'sem_autor': o físico pode chegar — relê a cada RELER_HORAS
     if lt.get('lido_em') and not lt.get('erro'):  # o que o robô não conseguiu ler volta na hora
-        if agora - datetime.fromisoformat(lt['lido_em']) < timedelta(hours=RELER_HORAS):
+        lido = datetime.fromisoformat(lt['lido_em'])
+        if corte and lido < corte <= agora:
+            return True     # 08/12/2026: lido antes do corte de terça — a rodada das 18:00 relê tudo (sem isso, o que a
+                            # das 12:00 leu só voltava 6 h depois, e o canhoto lançado à tarde ficava fora do lote)
+        if agora - lido < timedelta(hours=RELER_HORAS):
             return False
     return True
 
@@ -490,6 +495,7 @@ def pendentes(pacote, regs, leit, grupos=None, quinta=None, agora=None):
     (07/12/2026) vai em `so_nfs`: o robô só baixa o XML. CT-e relido que JÁ tem a lista vai em `com_nfs`: o robô
     não baixa o XML de novo (o CT-e autorizado não muda; sem `nfs` na leitura, fica a lista gravada)."""
     agora = agora or datetime.now(timezone.utc)
+    corte = corte_do_lote(quinta).replace(tzinfo=BRASILIA) if quinta else None
     lista, vistos = [], set()
     for f in sorted((f for f in pacote['fila'] if f['tipo_pag'] == 'saldo'),
                     key=lambda f: (0 if (not f.get('lote') or not quinta or f['lote'] <= quinta) else 1,
@@ -508,7 +514,7 @@ def pendentes(pacote, regs, leit, grupos=None, quinta=None, agora=None):
                 continue                        # 1ª perna até o hub: este saldo não depende do comprovante
                                                 # (o CTRB que entrega pede o mesmo CT-e, se tiver saldo)
             lt = leit.get(_doc(e.get('cte') or ce))
-            if _precisa_ler(lt, agora):
+            if _precisa_ler(lt, agora, corte):
                 ler.append(_cte_robo(e, ce))
                 if lt and lt.get('nfs') is not None:
                     com.append(_cte_robo(e, ce))   # a lista de NFs já está aqui (o XML não muda): o robô pula o XML
@@ -1308,16 +1314,18 @@ def desbloquear(cur, ctrb, obs, usuario):
                     WHERE ctrb = %s AND desbloqueado_em IS NULL""", ((usuario or '')[:80] or None, obs, d))
     return cur.rowcount > 0
 
-# ── o lote da quinta: corte na terça às 17:00 (08/12/2026) ───────────────────────────────────────────
-# Pedido do usuário: "corte às 17 horas de terça — a partir desse horário não aceita mais nenhum saldo". Na terça às
-# 17:00 (horário de Brasília) o painel grava a lista do que está liberado para a quinta; depois disso o card da quinta
-# mostra SÓ essa lista (o que liberar depois vai para a quinta seguinte). Um saldo do lote ainda pode SAIR dele (bloqueio,
-# comprovante que deixou de valer) — nunca entrar.
+# ── o lote da quinta: corte na terça às 18:00 (08/12/2026) ───────────────────────────────────────────
+# Pedido do usuário: "corte às 17 horas de terça — a partir desse horário não aceita mais nenhum saldo". No mesmo dia
+# virou 18:00: "pode chegar até as 17 e ficar um tempo pra subir" — o canhoto que chegou até as 17h tem até as 18h
+# para ser lançado no SSW; o robô roda às 18:00 (horário de Brasília) e relê tudo o que leu antes do corte.
 # O corte é pela HORA EM QUE O COMPROVANTE FOI LANÇADO NO SSW (a ocorrência), não pela hora em que o robô leu
 # (usuário, 08/12/2026: "entra canhoto até as 17h; o script que roda depois tem de saber quais entraram antes").
-# A lista é gravada na quarta às 08:00 — depois da rodada da noite do robô e da IA.
+# A lista é gravada na quarta às 08:00 — depois da rodada da noite do robô e da IA; dali em diante o card da quinta
+# mostra SÓ essa lista (o que liberar depois vai para a quinta seguinte). Um saldo do lote ainda pode SAIR dele
+# (bloqueio, comprovante que deixou de valer) — nunca entrar.
 CORTE_DIAS_ANTES = 2           # terça
-CORTE_HORA = 17
+CORTE_HORA = 18
+BRASILIA = timezone(timedelta(hours=-3))
 FECHAMENTO_DIAS_ANTES = 1      # quarta
 FECHAMENTO_HORA = 8
 
@@ -1327,7 +1335,7 @@ def _quinta(q):
 
 
 def corte_do_lote(quinta):
-    """A hora do corte do lote da `quinta` (date ou ISO): a terça anterior às 17:00, horário de Brasília (sem fuso)."""
+    """A hora do corte do lote da `quinta` (date ou ISO): a terça anterior às 18:00, horário de Brasília (sem fuso)."""
     return datetime.combine(_quinta(quinta) - timedelta(days=CORTE_DIAS_ANTES), datetime.min.time()).replace(hour=CORTE_HORA)
 
 
@@ -1362,7 +1370,7 @@ def lancado_em(lt):
 def liberados_do_lote(saldos, quinta, segurados_lanc=()):
     """O que vai para a quinta — a mesma conta do card "Liberado" da tela: comprovante ok, sem bloqueio manual, sem
     caso aberto (o lançamento não está "segurar" na fila), a regra dos 7 dias deixa sair nesta quinta e o comprovante
-    foi lançado no SSW até o corte (terça 17:00)."""
+    foi lançado no SSW até o corte (terça 18:00)."""
     seg, corte = set(segurados_lanc or ()), corte_do_lote(quinta).isoformat()
     return [s for s in saldos if s.get('estado') == 'ok' and not s.get('bloqueio') and (s.get('lanc') or '') not in seg
             and not (s.get('pode_sair') and s['pode_sair'] > str(quinta)[:10])
