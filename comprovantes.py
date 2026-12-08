@@ -968,6 +968,8 @@ def estado_cte(i):
         return 'incompleto', 'falta_recibo', mot
     if st == 'canhoto_pendente' and 'falta o formulário da NF' in mot:
         return 'incompleto', 'falta_formulario', mot[mot.index('falta o formulário'):]
+    if st == 'canhoto_pendente' and mot.startswith('veio só o canhoto da NF de palete'):
+        return 'incompleto', 'falta_canhoto', mot
     if st == 'canhoto_pendente':
         m = re.search(r'falta o da NF (.+)$', mot)
         return 'incompleto', 'falta_canhoto', f'falta o canhoto da NF {m.group(1)}' if m else 'falta o canhoto da NF'
@@ -975,7 +977,7 @@ def estado_cte(i):
         b = mot.lower()
         cod = ('falta_dacte' if 'falta o dacte' in b else 'falta_formulario' if 'falta o formulário' in b
                else 'sem_assinatura' if 'sem assinatura nem carimbo' in b
-               else 'duvidoso' if 'difere 1 dígito' in b else 'doc_errado')
+               else 'duvidoso' if 'difere 1 dígito' in b or 'nº cortado' in b else 'doc_errado')
         return 'incompleto', cod, mot or STATUS[st][1]
     if st in ('ok_ressalva', 'ilegivel'):
         return 'incompleto', 'duvidoso', mot or STATUS[st][1]

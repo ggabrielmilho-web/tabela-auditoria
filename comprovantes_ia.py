@@ -378,6 +378,10 @@ def _conferir_base(leituras, cte, exige):
     if not any(l.get('tem_assinatura') or l.get('tem_carimbo') or l.get('recebimento_eletronico') for l in validos):
         return 'divergente', 'sem assinatura nem carimbo'
     ressalva = None
+    # 08/12/2026 (aprovado): folha com 2 CT-e — o cliente junta o DACTE de OUTRO CT-e com os canhotos de vários. Na regra
+    # Só NF, se o canhoto de uma NF deste CT-e está na foto, o DACTE do outro não trava (o canhoto é a prova)
+    if outro and exige == 'nf' and canh_n & nfs:
+        outro = False
     if not dacte_ok and (exige in ('nf_cte', 'cte') or outro):
         quase = sorted(x for x in cab if num and _zero_borrado(x, num))
         if exige in ('nf_cte', 'cte') and quase and nf in canh_n and not outro:
@@ -401,7 +405,16 @@ def _conferir_base(leituras, cte, exige):
             return 'divergente', f"{dacte_txt} sem assinatura nem carimbo"
         return 'ok', f"{dacte_txt} assinado/carimbado (o cliente aceita só o DACTE)"
     bate = canh_n & nfs
+    # 08/12/2026 (aprovado): a mensagem diz o motivo real
+    palete = ({nf_de(cte.get('nf_palete'))} | nfs_citadas([x for l in validos for x in (l.get('nfs_palete') or [])])) - {None}
+    if canh_n and not bate and not canh_sem and canh_n <= palete:
+        return 'canhoto_pendente', (f"veio só o canhoto da NF de palete {', '.join(sorted(canh_n))}; falta o da NF "
+                                    f"{', '.join(sorted(nfs))}")
     if canh_n and not bate and not canh_sem:
+        cortado = sorted({c for c in canh_n for n in nfs if 4 <= len(c) < len(n) and n.startswith(c)})
+        if cortado:
+            return 'divergente', (f"canhoto com o nº cortado na foto (lido {', '.join(cortado)}; as NFs do CT-e são "
+                                  f"{', '.join(sorted(nfs))}) — conferir à mão")
         perto = sorted({c for c in canh_n for n in nfs if _um_digito(c, n)})
         if perto:
             return 'divergente', (f"o canhoto da NF {', '.join(perto)} difere 1 dígito da NF do CT-e "
@@ -426,8 +439,9 @@ def _conferir_base(leituras, cte, exige):
                  [f"{canh_sem} canhoto{'s' if canh_sem > 1 else ''} com o nº ilegível"]
         return 'ok_ressalva', ' + '.join(partes) + ' — conferir à mão'
     if falta:
+        pal_f = falta & palete
         return 'canhoto_pendente', (f"canhoto da NF {', '.join(sorted(bate))}; falta o da NF "
-                                    f"{', '.join(sorted(falta))}")
+                                    + (f"de palete {', '.join(sorted(pal_f))}" if pal_f == falta else f"{', '.join(sorted(falta))}"))
     if ressalva:
         return 'ok_ressalva', f"{ressalva} + canhoto da NF {', '.join(sorted(bate))} — conferir à mão"
     if xml is None and not dacte_ok:
