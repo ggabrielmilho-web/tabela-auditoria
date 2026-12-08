@@ -676,7 +676,7 @@ function renderKpis() {
     card('', 'Saldo pendente no 477', brl(sal.reduce((t, f) => t + f.valor, 0), 0), `${sal.length} saldos não pagos`, 'saldos',
          'Todo saldo de CTRB programado no 477 e ainda não pago, de qualquer data.'),
     card(lib && lib.n ? 'ok' : '', `Liberado · ${diaSem(S.painel.quinta)}`, lib ? brl(lib.v, 0) : '<span class="sk">R$ 000.000</span>',
-         lib ? `${lib.n} saldos com o comprovante ok${lib.n7 ? ` · + ${lib.n7} pela regra dos 7 dias` : ''}` : 'lendo os comprovantes…', 'saldos-ok',
+         lib ? `${lib.n} saldos${cxLote() ? ' · lote fechado' : ' com o comprovante ok'}${lib.n7 ? ` · + ${lib.n7} para a quinta seguinte` : ''}` : 'lendo os comprovantes…', 'saldos-ok',
          'Comprovante de todos os CT-e conferido e sem caso aberto: vão para a próxima quinta (respeitando a regra dos 7 dias).'),
     card(k.segurar.n ? 'alerta' : 'ok', 'Segurar', brl(k.segurar.valor, 0), `${k.segurar.n} parcelas em ${k.segurar.casos} casos`, 'fila-vermelho',
          'A viagem já saiu (ou vai passar do devido) por outro CTRB: cancelar a parcela no 477 antes de pagar.'),
@@ -932,11 +932,23 @@ const CX_NIV = { incompleto: 'amarelo', segurado: 'vermelho', bloqueado: 'vermel
 const cxLib = g => g === 'ok' || g === 'ok7';
 const CX_EST_CTE = { ok: 'verde', incompleto: 'amarelo', nao_chegou: 'vermelho', processando: 'cinza' };
 function cxSegurado(s) { const f = (S.painel.fila || []).find(x => x.lanc === s.lanc); return !!f && f.sinal === 'vermelho'; }
+// 08/12/2026: o lote da quinta fecha na terça às 17:00 — depois disso só o que estava no lote vai para a quinta
+function cxLote() {
+  const d = S.comp.dados, l = d && d.lote;
+  if (!l) return null;
+  if (!l._set) l._set = new Set(l.chaves || []);
+  return l;
+}
+const cxChave = s => String(s.ctrb || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase() + '|' + (s.lanc || '');
 function cxEstado(s) {
+  s._corte = false;
   if (s.bloqueio) return 'bloqueado';                 // 08/12/2026: o bloqueio manual vale sobre tudo
   if (s.estado !== 'ok') return s.estado;
   if (cxSegurado(s)) return 'segurado';
-  return s.pode_sair && s.pode_sair > S.painel.quinta ? 'ok7' : 'ok';
+  if (s.pode_sair && s.pode_sair > S.painel.quinta) return 'ok7';
+  const l = cxLote();
+  if (l && !l._set.has(cxChave(s))) { s._corte = true; return 'ok7'; }   // liberou depois do corte
+  return 'ok';
 }
 function cxNova(s, est) {         // a data que a programação automática poria (ainda não mexe no SSW)
   const base = est === 'ok' ? S.painel.quinta : addDias(S.painel.quinta, 7);
@@ -948,7 +960,7 @@ function cxDataHtml(s, est) {
   const cls = !at || at < S.painel.hoje ? 'reprograma' : (nv === at ? 'mantem' : (nv < at ? 'antecipa' : 'adia'));
   const base = est === 'ok' ? S.painel.quinta : addDias(S.painel.quinta, 7);
   const t = { mantem: 'mantém', antecipa: 'antecipa', adia: 'adia', reprograma: at ? 'estava vencido · reprograma' : 'sem data · programa' }[cls]
-    + (s.pode_sair && s.pode_sair > base ? ' · regra dos 7 dias' : '');
+    + (s.pode_sair && s.pode_sair > base ? ' · regra dos 7 dias' : '') + (est === 'corte' ? ' · liberado depois do corte' : '');
   const tit = `No SSW hoje: ${at ? diaAno(at) + (s.lote ? '' : ' (já passou, não remarcado)') : 'sem data'} · a programação automática poria ${diaSem(nv)}${s.pode_sair && s.pode_sair >= nv ? ' (regra dos 7 dias: emitido ' + dia(s.emissao) + ')' : ''}`;
   return `<span class="cx-dt ${cls}" title="${esc(tit)}">${at ? dia(at) : '—'} → ${diaSem(nv)}<small>${t}</small></span>`;
 }
@@ -962,7 +974,10 @@ async function renderComprov() {
   if (S.comp.antiga) return renderComprovAntigo();
   const d = S.comp.dados;
   S.comp.ab = S.comp.ab || { c: new Set(), e: new Set(), ok: new Set() };
-  const rod = d.robo_ligado ? `SSW lido ${ha(d.ultima_leitura)}${d.fotos_ia ? ` · ${d.fotos_ia} fotos lidas pela IA` : ''}` : 'robô do SSW desligado';
+  const lt = d.lote, ct = d.corte ? `${diaSem(d.corte)} às ${d.corte.slice(11, 16)}` : '';
+  const rod = (lt ? `lote de ${diaSem(S.painel.quinta)} fechado ${quandoUtc(lt.fechado_em)}: ${lt.n} saldos, ${brlT(lt.valor, 0)} · `
+                  : (ct ? `o lote de ${diaSem(S.painel.quinta)} fecha ${ct} · ` : ''))
+    + (d.robo_ligado ? `SSW lido ${ha(d.ultima_leitura)}${d.fotos_ia ? ` · ${d.fotos_ia} fotos lidas pela IA` : ''}` : 'robô do SSW desligado');
   box.innerHTML = `<div class="bloco"><div class="bloco-h"><h2>Saldos pendentes no 477</h2></div>
     <div id="cxRes"></div>
     <div class="cp-busca"><input id="cxQ" type="search" placeholder="Buscar CTRB, CT-e, favorecido ou cliente" value="${esc(S.comp.cxq || '')}"><button class="btn-sm" data-cx-excel title="Baixa em Excel o que está filtrado na tela: uma aba com os saldos e outra com os CT-e">⬇ Excel</button><span class="faint" style="font-size:.72rem">${esc(rod)} · <a data-cp-antiga="1" style="color:inherit;text-decoration:underline;cursor:pointer">visão antiga</a></span></div>
@@ -976,8 +991,10 @@ function renderCxLista() {
   const por = {}; CX_ORD.forEach(g => por[g] = todos.filter(x => x.g === g));
   const f = F.cxf || 'todos';
   const q2 = addDias(S.painel.quinta, 7);
-  const dest = g => g === 'ok' ? `vão para ${diaSem(S.painel.quinta)}` : (g === 'ok7' ? 'regra dos 7 dias' : `vão para ${diaSem(q2)}`);
-  const tit = g => g === 'ok' ? `Liberado · ${diaSem(S.painel.quinta)}` : (g === 'ok7' ? `Liberado · ${diaSem(q2)}` : CX_TXT[g]);
+  const LT = cxLote(), corteTxt = d.corte ? `${diaSem(d.corte)} ${d.corte.slice(11, 16)}` : '';
+  const dest = g => g === 'ok' ? (LT ? `lote fechado ${corteTxt}` : `vão para ${diaSem(S.painel.quinta)} · fecha ${corteTxt}`)
+    : (g === 'ok7' ? (LT ? 'regra dos 7 dias e depois do corte' : 'regra dos 7 dias') : `vão para ${diaSem(q2)}`);
+  const tit = g => g === 'ok' ? `Liberado · ${diaSem(S.painel.quinta)}${LT ? ' · lote fechado' : ''}` : (g === 'ok7' ? `Liberado · ${diaSem(q2)}` : CX_TXT[g]);
   $('#cxRes').innerHTML = `<div class="cp-res cx-res">${CX_ORD.map(g => {
     const v = por[g].reduce((t, x) => t + x.s.valor, 0);
     return `<button class="cp-card cx-card ${g} ${f === g ? 'on' : ''}" data-cxf="${g}"><b>${tit(g)}</b><div class="v">${por[g].length} <small>CTRB</small></div><div class="s">${brlT(v, 0)} · ${dest(g)}</div></button>`;
@@ -1013,8 +1030,10 @@ function cxTexto(s, g) {
     : g === 'sem_cte' ? `${(S.comp.dados.motivos[semCte] || 'sem CT-e').toLowerCase()} — sem receita ligada: conferir no dossiê (diária, complemento ou vínculo que falta)`
     : (piores.length ? piores[0].t : (man ? man.t + (semBaixa ? ` · ${semBaixa} sem baixa no SSW` : '') : (n ? 'todos os CT-e ok' : 'sem CT-e a cobrar')));
 }
-function cxTitulo(g) {
-  return g === 'ok' ? `Liberado ${dia(S.painel.quinta)}` : (g === 'ok7' ? `Liberado ${dia(addDias(S.painel.quinta, 7))} (regra dos 7 dias)` : CX_TXT[g]);
+function cxTitulo(g, s) {
+  if (g === 'ok') return `Liberado ${dia(S.painel.quinta)}${cxLote() ? ' (lote fechado)' : ''}`;
+  if (g === 'ok7') return `Liberado ${dia(addDias(S.painel.quinta, 7))} (${s && s._corte ? 'depois do corte' : 'regra dos 7 dias'})`;
+  return CX_TXT[g];
 }
 function cxLinha(s, g) {
   const k = s.ctrb + '|' + (s.lanc || ''), ab = S.comp.ab.c.has(k);
@@ -1025,9 +1044,9 @@ function cxLinha(s, g) {
     <span class="mono">${esc(s.ctrb)} ${tipoChip(s.tipo)}<small>${esc(s.favorecido || '—')}</small></span>
     <span class="cx-cli">${esc(s.clientes[0] || '—')}${s.n_clientes > 1 ? `<small>+${s.n_clientes - 1} cliente(s)</small>` : ''}</span>
     <span class="cx-ok"><span class="cx-bar"><i style="width:${pct.toFixed(0)}%"></i></span><small>${n ? `${s.n_ok} de ${n}` : 'nenhum CT-e'}</small></span>
-    <span class="cx-t">${cpsHtml(CX_NIV[g], CX_TXT[g])} ${esc(txt)}${piores.length > 1 ? `<small>+${piores.length - 1} CT-e ${piores.length > 2 ? 'assim' : 'assim'}</small>` : ''}</span>
+    <span class="cx-t">${cpsHtml(CX_NIV[g], g === 'ok7' && s._corte ? 'Liberado · depois do corte' : CX_TXT[g])} ${esc(txt)}${piores.length > 1 ? `<small>+${piores.length - 1} CT-e ${piores.length > 2 ? 'assim' : 'assim'}</small>` : ''}</span>
     <span class="n mono">${brlT(s.valor)}</span>
-    ${cxDataHtml(s, cxLib(g) ? 'ok' : g)}</button>
+    ${cxDataHtml(s, cxLib(g) ? (s._corte ? 'corte' : 'ok') : g)}</button>
     ${ab ? cxCtes(s, k) : ''}</div>`;
 }
 // 08/12/2026: bloqueio manual do saldo — o botão e o formulário no CTRB aberto
@@ -1058,13 +1077,13 @@ async function cxExcel(bt) {
   const TIPO = { CARRETEIRO: 'Terceiro', AGREGADO: 'Agregado', FROTA: 'Frota' };
   const EST = { ok: 'OK', incompleto: 'Incompleto', nao_chegou: 'Não chegou', processando: 'Processando' };
   const saldos = ls.map(({ s, g }) => {
-    const at = s.lote || s.data || '', nv = cxNova(s, cxLib(g) ? 'ok' : g);
+    const at = s.lote || s.data || '', nv = cxNova(s, cxLib(g) ? (s._corte ? 'corte' : 'ok') : g);
     const acao = !at || at < hoje ? (at ? 'estava vencido - reprograma' : 'sem data - programa') : (nv === at ? 'mantém' : (nv < at ? 'antecipa' : 'adia'));
-    return [s.ctrb, TIPO[s.tipo] || s.tipo || '', s.favorecido || '', (s.clientes || []).join(' / '), cxTitulo(g), cxTexto(s, g),
+    return [s.ctrb, TIPO[s.tipo] || s.tipo || '', s.favorecido || '', (s.clientes || []).join(' / '), cxTitulo(g, s), cxTexto(s, g),
             s.n_ok, s.ctes.length, s.valor, at || null, nv, acao, s.pode_sair && s.pode_sair > S.painel.quinta ? s.pode_sair : null,
             (s.emissao || '').slice(0, 10) || null, s.lanc || ''];
   });
-  const ctes = ls.flatMap(({ s, g }) => s.ctes.map(e => [s.ctrb, cxTitulo(g), e.c, e.cl || '', EST[e.e] || e.e, e.m ? (d.motivos[e.m] || e.m) : '', e.t || '']));
+  const ctes = ls.flatMap(({ s, g }) => s.ctes.map(e => [s.ctrb, cxTitulo(g, s), e.c, e.cl || '', EST[e.e] || e.e, e.m ? (d.motivos[e.m] || e.m) : '', e.t || '']));
   const nome = `Saldos pendentes 477 - ${S.comp._cxRot || 'todos'} - ${diaAno(hoje).replace(/\//g, '-')}`;
   bt.disabled = true;
   try {

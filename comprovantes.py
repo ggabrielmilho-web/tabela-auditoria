@@ -271,6 +271,21 @@ CREATE TABLE IF NOT EXISTS comprov_bloqueio (
     desbloqueio_obs  TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_comprov_bloqueio_vigor ON comprov_bloqueio (ctrb) WHERE desbloqueado_em IS NULL;
+-- 08/12/2026: o lote da quinta, fechado na terça às 17:00 (o que estava liberado no corte); uma linha por saldo
+CREATE TABLE IF NOT EXISTS comprov_lote_fechamento (
+    quinta      DATE PRIMARY KEY,
+    fechado_em  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    n           INTEGER NOT NULL,
+    valor       NUMERIC NOT NULL,
+    por         TEXT
+);
+CREATE TABLE IF NOT EXISTS comprov_lote (
+    quinta  DATE NOT NULL,
+    ctrb    TEXT NOT NULL,                  -- sem pontuação
+    lanc    TEXT NOT NULL DEFAULT '',       -- o lançamento do 477 (a parcela de saldo)
+    valor   NUMERIC,
+    PRIMARY KEY (quinta, ctrb, lanc)
+);
 -- os logins do SSW que podem lançar comprovante (a lista é da empresa: fica no banco, não no código)
 CREATE TABLE IF NOT EXISTS comprov_usuarios (
     login         TEXT PRIMARY KEY,             -- login do SSW, minúsculo
@@ -1187,6 +1202,54 @@ def desbloquear(cur, ctrb, obs, usuario):
     cur.execute("""UPDATE comprov_bloqueio SET desbloqueado_por = %s, desbloqueado_em = NOW(), desbloqueio_obs = %s
                     WHERE ctrb = %s AND desbloqueado_em IS NULL""", ((usuario or '')[:80] or None, obs, d))
     return cur.rowcount > 0
+
+# ── o lote da quinta: corte na terça às 17:00 (08/12/2026) ───────────────────────────────────────────
+# Pedido do usuário: "corte às 17 horas de terça — a partir desse horário não aceita mais nenhum saldo". Na terça às
+# 17:00 (horário de Brasília) o painel grava a lista do que está liberado para a quinta; depois disso o card da quinta
+# mostra SÓ essa lista (o que liberar depois vai para a quinta seguinte). Um saldo do lote ainda pode SAIR dele (bloqueio,
+# comprovante que deixou de valer) — nunca entrar.
+CORTE_DIAS_ANTES = 2           # terça
+CORTE_HORA = 17
+
+
+def corte_do_lote(quinta):
+    """A hora do corte do lote da `quinta` (date ou ISO): a terça anterior às 17:00, horário de Brasília (sem fuso)."""
+    q = quinta if isinstance(quinta, date) else date.fromisoformat(str(quinta)[:10])
+    return datetime.combine(q - timedelta(days=CORTE_DIAS_ANTES), datetime.min.time()).replace(hour=CORTE_HORA)
+
+
+def liberados_do_lote(saldos, quinta, segurados_lanc=()):
+    """O que vai para a quinta — a mesma conta do card "Liberado" da tela: comprovante ok, sem bloqueio manual, sem
+    caso aberto (o lançamento não está "segurar" na fila) e a regra dos 7 dias deixa sair nesta quinta."""
+    seg = set(segurados_lanc or ())
+    return [s for s in saldos if s.get('estado') == 'ok' and not s.get('bloqueio') and (s.get('lanc') or '') not in seg
+            and not (s.get('pode_sair') and s['pode_sair'] > str(quinta)[:10])]
+
+
+def fechar_lote(cur, quinta, itens, por='automático'):
+    """Grava o lote da quinta (uma vez só: o 1º que fechar vale). → True se fechou agora."""
+    q = str(quinta)[:10]
+    cur.execute("""INSERT INTO comprov_lote_fechamento (quinta, n, valor, por) VALUES (%s, %s, %s, %s)
+                   ON CONFLICT (quinta) DO NOTHING""",
+                (q, len(itens), round(sum(float(s.get('valor') or 0) for s in itens), 2), por))
+    if cur.rowcount != 1:
+        return False
+    for s in itens:
+        cur.execute("""INSERT INTO comprov_lote (quinta, ctrb, lanc, valor) VALUES (%s, %s, %s, %s)
+                       ON CONFLICT DO NOTHING""", (q, _doc(s['ctrb']), s.get('lanc') or '', s.get('valor')))
+    return True
+
+
+def lote(cur, quinta):
+    """O lote fechado da quinta, ou None se ainda não fechou. `chaves`: 'CTRB sem pontuação|lançamento'."""
+    q = str(quinta)[:10]
+    cur.execute("SELECT fechado_em, n, valor, por FROM comprov_lote_fechamento WHERE quinta = %s", (q,))
+    r = cur.fetchone()
+    if not r:
+        return None
+    cur.execute("SELECT ctrb, lanc FROM comprov_lote WHERE quinta = %s", (q,))
+    return {'quinta': q, 'fechado_em': r[0].isoformat() if r[0] else None, 'n': r[1], 'valor': float(r[2] or 0),
+            'por': r[3], 'chaves': sorted(f'{c}|{l}' for c, l in cur.fetchall())}
 
 # ── a planilha da aba Saldos (08/12/2026) ────────────────────────────────────────────────────────────
 XLSX_MAX_LINHAS = 50000

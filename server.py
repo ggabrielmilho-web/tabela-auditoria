@@ -2694,6 +2694,14 @@ def api_pagamentos_ctrb_comprovantes():
     _, pacote = _pag_ctrb_pacote()
     if not pacote:
         return jsonify({'ok': False, 'error': 'A conferência ainda não rodou.'}), 404
+    return jsonify({'ok': True, 'comprovantes': _comprov_painel(pacote, (_dtm.datetime.utcnow() - pc.BRT).date())})
+
+
+def _comprov_painel(pacote, hoje):
+    """A aba Saldos (comprovantes) para `hoje` — com o lote da quinta (fechado ou não) e a hora do corte."""
+    import comprovantes as cp
+    import pagamentos_ctrb as pc
+    quinta = pc.proxima_quinta(hoje)
     clientes = cp.clientes(pacote, GRUPOS_ECONOMICOS)
     ctrcs = {ce for f in pacote['fila'] if f['tipo_pag'] == 'saldo'
              for ce in (pacote['ctrbs'].get(f['ctrb']) or {}).get('ctes', [])}
@@ -2702,11 +2710,43 @@ def api_pagamentos_ctrb_comprovantes():
         regs = cp.regras(cur)
         if cp.sincronizar(cur, clientes, regs):
             regs = cp.regras(cur)
-        return regs, cp.leituras(cur, ctrcs), cp.historico(cur), cp.bloqueios(cur)
-    regs, leit, hist, bloq = _comprov_db(ler)
-    hoje = (_dtm.datetime.utcnow() - pc.BRT).date()
-    return jsonify({'ok': True, 'comprovantes': cp.painel(pacote, regs, leit, hist, GRUPOS_ECONOMICOS, hoje.isoformat(),
-                                                          pc.proxima_quinta(hoje).isoformat(), cl=clientes, bloq=bloq)})
+        return regs, cp.leituras(cur, ctrcs), cp.historico(cur), cp.bloqueios(cur), cp.lote(cur, quinta)
+    regs, leit, hist, bloq, lote = _comprov_db(ler)
+    p = cp.painel(pacote, regs, leit, hist, GRUPOS_ECONOMICOS, hoje.isoformat(), quinta.isoformat(), cl=clientes, bloq=bloq)
+    p['lote'], p['corte'] = lote, cp.corte_do_lote(quinta).isoformat()
+    return p
+
+
+def _comprov_fechar_lote():
+    """08/12/2026: o corte da terça às 17:00 — grava o que está liberado para a quinta (uma vez por quinta). Depois do
+    corte o card da quinta só mostra essa lista; o que liberar depois vai para a quinta seguinte."""
+    import comprovantes as cp
+    import pagamentos_ctrb as pc
+    agora = _dtm.datetime.utcnow() - pc.BRT
+    quinta = pc.proxima_quinta(agora.date())
+    if agora < cp.corte_do_lote(quinta) or _comprov_db(lambda cur: cp.lote(cur, quinta)):
+        return None
+    _, pacote = _pag_ctrb_pacote()
+    if not pacote:
+        return None
+    p = _comprov_painel(pacote, agora.date())
+    decis = _pag_ctrb_db(pc.decisoes)
+    seg = {f.get('lanc') for f in pc.ler_painel(pacote, decis)['fila'] if f.get('sinal') == 'vermelho'}
+    itens = cp.liberados_do_lote(p['saldos'], quinta.isoformat(), seg)
+    if _comprov_db(lambda cur: cp.fechar_lote(cur, quinta, itens)):
+        print(f"✅ Comprovantes: lote de {quinta:%d/%m} fechado — {len(itens)} saldos, "
+              f"R$ {sum(float(s.get('valor') or 0) for s in itens):,.2f}")
+    return True
+
+
+def _comprov_corte_laco():
+    time.sleep(90)
+    while True:
+        try:
+            _comprov_fechar_lote()
+        except Exception as e:
+            print(f'⚠️  Comprovantes (corte do lote): {e}')
+        time.sleep(300)
 
 
 # Bloqueio manual do saldo (08/12/2026): por CTRB, com motivo; desbloquear pede o que foi tratado. Histórico no banco
@@ -13334,6 +13374,8 @@ if __name__ == '__main__':
     else:
         threading.Thread(target=_comprov_conferir_lidos, daemon=True, name='ComprovantesVeredito').start()
         print("ℹ️  Comprovantes: conferência das imagens pela IA desligada (COMPROV_IA_AUTO / ANTHROPIC_API_KEY)")
+    # 08/12/2026: o corte do lote da quinta (terça 17:00) — confere a cada 5 min
+    threading.Thread(target=_comprov_corte_laco, daemon=True, name='ComprovantesCorte').start()
 
     # Relatório semanal do evento 5100 (carga e descarga c/ terceiros) por e-mail,
     # segunda-feira de manhã, com a semana que fechou. Mora aqui pelo mesmo motivo
