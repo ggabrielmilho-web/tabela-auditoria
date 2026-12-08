@@ -241,6 +241,23 @@ def _tem_o_dacte(l, num, codigo):
             or (bool(codigo) and codigo in {codigo_ctrc(x) for x in (l.get('ctrcs_impressos') or [])}))
 
 
+def _dacte_do_contratante(l, cnpj_tomador, nfs, canh_n):
+    """08/12/2026 (usuário): SUBCONTRATO — o DACTE que volta assinado é o do CT-e do contratante (o tomador que
+    subcontratou a Rizza; o nº dele vem destacado nas chaves do DACTE da Rizza), e os canhotos são das mesmas NFs.
+    Vale se a chave lida for de CT-e (modelo 57, DV certo) emitido pelo CNPJ do tomador E a foto estiver amarrada a
+    esta carga: o DACTE lista uma NF deste CT-e ou veio canhoto de uma NF dele. → nº do CT-e do contratante ou None."""
+    tom = re.sub(r'\D', '', str(cnpj_tomador or ''))
+    if len(tom) != 14 or not nfs:
+        return None
+    if not (nfs_citadas(l.get('nfs_documentos_originarios') or []) & nfs or canh_n & nfs):
+        return None
+    for x in l.get('chaves_cte') or []:
+        d = re.sub(r'\D', '', str(x or ''))
+        if dv_ok(d) and d[20:22] == '57' and d[6:20] == tom:
+            return str(int(d[25:34]))
+    return None
+
+
 def conferir(leituras, cte, exige):
     """A conferência do CT-e: a base (`_conferir_base`: DACTE, canhotos, formulário) e, se deu ok, o que a planilha
     COMPROVANTES pede a mais (08/12/2026): o canhoto (ou vale) da NF de palete citada na observação do CT-e
@@ -298,9 +315,22 @@ def _conferir_base(leituras, cte, exige):
     dacte_ok = bool(por)
     via = '' if not por or 'cabeçalho' in por else f" (pel{'a' if por[0] == 'chave' else 'o'} {por[0]})"
     dacte_txt = f"DACTE {num}{via}" if dacte_ok else ''
+    sub = {}
+    if not dacte_ok and cte.get('nfs_xml'):         # 08/12/2026: subcontrato — o DACTE do contratante (o tomador)
+        _cn = {nf_de(x.get('numero')) for l in validos for x in (l.get('canhotos_nf') or [])} - {None}
+        for l in com_dacte:
+            n_sub = _dacte_do_contratante(l, cte.get('cnpj'), set(cte['nfs_xml']), _cn)
+            if n_sub:
+                sub[id(l)] = n_sub
+        if sub:
+            dacte_ok, por = True, ['subcontrato']
+            dacte_txt = f"DACTE {', '.join(sorted(set(sub.values())))} do contratante (subcontrato)"
+
+    def eh_o_dacte(l):
+        return _tem_o_dacte(l, num, codigo) or id(l) in sub
     if exige == 'nf_ou_cte':        # 08/12/2026: o DACTE assinado basta; sem ele, valem os canhotos (regra "Só NF")
         if dacte_ok and any((l.get('tem_assinatura') or l.get('tem_carimbo') or l.get('recebimento_eletronico'))
-                            and _tem_o_dacte(l, num, codigo) for l in com_dacte):
+                            and eh_o_dacte(l) for l in com_dacte):
             return 'ok', f"{dacte_txt} assinado/carimbado (o cliente aceita o DACTE ou os canhotos)"
         exige = 'nf'
     outro = bool(chv or cod) and not dacte_ok            # chave/código legíveis, e de outro CT-e
@@ -337,7 +367,7 @@ def _conferir_base(leituras, cte, exige):
         # assinatura ou o carimbo (não num canhoto ou outro papel da mesma folha)
         if ressalva:
             return 'ok_ressalva', f"{ressalva} + canhoto da NF {nf} — conferir à mão"
-        if not any((l.get('tem_assinatura') or l.get('tem_carimbo')) and _tem_o_dacte(l, num, codigo) for l in com_dacte):
+        if not any((l.get('tem_assinatura') or l.get('tem_carimbo')) and eh_o_dacte(l) for l in com_dacte):
             return 'divergente', f"{dacte_txt} sem assinatura nem carimbo"
         return 'ok', f"{dacte_txt} assinado/carimbado (o cliente aceita só o DACTE)"
     bate = canh_n & nfs
