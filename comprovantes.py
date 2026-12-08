@@ -484,7 +484,7 @@ def _precisa_ler(lt, agora, corte=None):
         return True
     if (lt.get('captura_v') or 1) < CAPTURA_V:
         return True                               # lido só pelo link do comprovante: faltam as ocorrências
-    if lt.get('tem_comprovante') and lt.get('n_imagens'):
+    if lt.get('n_imagens'):                        # 08/12/2026: foto de ocorrência conta (antes só com o link)
         aut = (lt.get('autoria') or {}).get('estado')
         if aut is None:
             return True                           # lido antes de 25/11: falta ler quem lançou
@@ -849,7 +849,9 @@ def status_cte(info, exige, leitura):
         return 'nao_exige'
     if not leitura:
         return 'sem_leitura'
-    if not leitura.get('tem_comprovante'):
+    # 08/12/2026 (usuário): "se tiver comprovante pode liberar, não precisa da baixa" — foto de ocorrência (sem o link
+    # "Comprovante" ativo) e CT-e sem a baixa de entrega no SSW seguem para a conferência da imagem
+    if not leitura.get('tem_comprovante') and not leitura.get('n_imagens'):
         if leitura.get('erro') and not leitura.get('situacao_atual'):
             return 'erro_leitura'
         return 'sem_comprovante' if entregue(leitura) else 'nao_entregue'

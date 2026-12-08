@@ -46,10 +46,11 @@ from datetime import datetime, timezone
 
 MODELO = os.getenv('COMPROV_IA_MODELO', 'claude-sonnet-5-5')
 ESFORCO = os.getenv('COMPROV_IA_ESFORCO', 'medium')          # o que os testes usaram (Sonnet + faixas: 10/10)
-VERSAO = 5                                   # versão do pedido (gravada em `_v` de cada leitura)
+VERSAO = 6                                   # versão do pedido (gravada em `_v` de cada leitura)
+VERSAO_V5 = 5                                # a v5 trouxe recibo de descarga/vale palete; a v6 (08/12) só reforça o canhoto
 VERSAO_MANIFESTO = 3                         # a v3 mudou o manifesto; a v4, o formulário do cliente (form_nf)
 VERSAO_FORM = 4                              # a v5 (08/12/2026): recibo de descarga, vale palete, recebimento eletrônico
-RELER_TUDO_ABAIXO = 2                        # leitura < v2 é relida sempre; a v3 só mudou o manifesto
+RELER_TUDO_ABAIXO = 6                        # 08/12/2026: v6 (todo tipo de canhoto) — relê as fotos dos CT-e que não deram ok
 
 PROMPT = """Você lê comprovantes de entrega de uma transportadora. A primeira imagem é o comprovante inteiro; as outras
 são a MESMA imagem cortada em 3 faixas (topo, meio, base) e ampliada, para ler as letras pequenas e a escrita à mão.
@@ -70,7 +71,13 @@ Transcreva SÓ o que está escrito. Não deduza nada. Campo de texto que não d�
 - nfs_documentos_originarios: as NFs citadas no DACTE (quadro "documentos originários" ou "chaves NF-e"); se só
   houver a chave de 44 dígitos, copie a chave inteira.
 - canhotos_nf: TODO canhoto de NF que aparece na imagem (o canhoto destacável da nota, não o DACTE), com o nº de
-  cada um; se o número não der para ler, numero = "" (o canhoto conta mesmo assim).
+  cada um; se o número não der para ler, numero = "" (o canhoto conta mesmo assim). Vale QUALQUER tipo de canhoto:
+  o destacável assinado à mão; o canhoto ELETRÔNICO impresso pelo sistema do recebedor ("RECEBI(EMOS) DE …",
+  conferente, matrícula, data de impressão, "NFe Nº"), inclusive na faixa embaixo do DACTE; o PROTOCOLO eletrônico de
+  recebimento que lista as notas recebidas (um item por NF da lista); canhoto recortado em tiras, colado ou
+  sobreposto ao DACTE, de lado ou de cabeça para baixo. Liste um item por canhoto. O nº é o do campo "NF-e Nº"
+  (muitas vezes impresso na vertical, à direita): copie TODOS os dígitos, inclusive o primeiro — não use o nº de
+  pedido, romaneio, carga ou protocolo que aparece no texto do canhoto.
 - recibos_descarga: CADA recibo de carga/descarga da imagem (recibo de chapa, "Recibo Descarga Mercadoria", recibo de
   serviço de descarga, NFS-e de serviço de descarga/repaletização): as NFs que ele cita e o valor. Sem recibo, vazio.
 - vales_palete: CADA "Vale Pallet"/vale palete da imagem: o nº do vale, a NF a que se refere ("NF-e ref.") e a
@@ -231,6 +238,11 @@ def _um_digito(a, b):
     return len(a) == len(b) and sum(x != y for x, y in zip(a, b)) == 1
 
 
+def _digito_a_menos(curto, longo):
+    """08/12/2026: o nº lido perdeu UM dígito do nº certo (ex.: 0123456 lido 23456; 0654321 lido 65321)."""
+    return len(longo) == len(curto) + 1 and any(longo[:i] + longo[i + 1:] == curto for i in range(len(longo)))
+
+
 DOCS = ('DACTE', 'canhoto NF', 'DACTE + canhoto NF')
 
 
@@ -257,8 +269,8 @@ def _dacte_do_contratante(l, cnpj_tomador, nfs, canh_n):
         if len(d) != 44 or d[20:22] != '57' or d[6:20] != tom:
             continue
         n = str(int(d[25:34]))
-        # 08/12/2026: a IA pode errar um dígito no fim da chave (o código e o DV) — CAR043505-8 veio "...7911105292800"
-        # lido "...7911110529280". Com o CNPJ do tomador exato, vale se o nº dentro da chave = o do cabeçalho da mesma foto
+        # 08/12/2026: a IA pode errar um dígito no fim da chave (o código e o DV) — num caso real veio "...11 0529 2800"
+        # lido "...11 1052 9280". Com o CNPJ do tomador exato, vale se o nº dentro da chave = o do cabeçalho da mesma foto
         if dv_ok(d) or n in cab:
             return n
     return None
@@ -342,6 +354,18 @@ def _conferir_base(leituras, cte, exige):
     outro = bool(chv or cod) and not dacte_ok            # chave/código legíveis, e de outro CT-e
     canh = [str(x.get('numero') or '') for l in validos for x in (l.get('canhotos_nf') or [])]
     canh_n = {nf_de(x) for x in canh} - {None}
+    # 08/12/2026 (tolerância baixa, aprovada): canhoto lido com UM dígito a menos vale pela NF do XML se casar com UMA só
+    # NF deste CT-e que ainda não tem canhoto (e não for a NF de palete lida certa)
+    lido_menos = []
+    if cte.get('nfs_xml'):
+        palete = nf_de(cte.get('nf_palete'))
+        for c in sorted(canh_n - set(cte['nfs_xml'])):
+            if c == palete:
+                continue
+            cands = [n for n in set(cte['nfs_xml']) - canh_n if _digito_a_menos(c, n)]
+            if len(cands) == 1:
+                canh_n = (canh_n - {c}) | {cands[0]}
+                lido_menos.append(f"{cands[0]} (lido {c})")
     canh_sem = sum(1 for x in canh if not nf_de(x))
     # 07/12/2026: a lista do XML do CT-e (`nfs_xml`, todas as NFs) manda; sem ela, a NF do BI + as que a IA leu no
     # DACTE (o BI traz uma só e o DACTE pode cortar a lista)
@@ -390,7 +414,7 @@ def _conferir_base(leituras, cte, exige):
         return 'canhoto_pendente', (f"{dacte_txt} carimbado/assinado, sem canhoto da NF" if dacte_ok
                                     else 'sem canhoto da NF')
     falta = nfs - canh_n
-    nota = ''
+    nota = f"; canhoto lido com um dígito a menos: {', '.join(lido_menos)}" if lido_menos else ''
     lp = cte.get('local_palete')
     if falta and lp in ('devolve', 'fica_vale') and len(falta) == 1 and len(nfs) >= 2 and not canh_sem:
         nota = (f"; NF {next(iter(falta))} sem canhoto dispensada (local "
@@ -471,7 +495,7 @@ def imagens_a_ler(cur, limite, ctrcs, reler_form=()):
                        OR (i.sha256 IN (SELECT unnest(imagens) FROM comprov_cte WHERE ctrc = ANY(%s))
                            AND COALESCE(i.leitura->>'_v', '1')::int < %s)
                     ORDER BY (i.leitura IS NOT NULL), i.recebida_em LIMIT %s""",
-                (sorted(ctrcs), RELER_TUDO_ABAIXO, VERSAO_MANIFESTO, sorted(set(reler_form) & set(ctrcs)), VERSAO, limite))
+                (sorted(ctrcs), RELER_TUDO_ABAIXO, VERSAO_MANIFESTO, sorted(set(reler_form) & set(ctrcs)), VERSAO_V5, limite))
     return cur.fetchall()
 
 
@@ -514,7 +538,7 @@ def ctes_a_conferir(cur, ctrcs=None):
     junto. `ctrcs`: só esses (a lista de NFs de um CT-e acabou de chegar)."""
     cur.execute("""SELECT c.ctrc, c.veredito, c.motivo, array_agg(i.leitura) AS leituras, c.nfs
                      FROM comprov_cte c JOIN comprov_imagem i ON i.sha256 = ANY(c.imagens)
-                    WHERE c.tem_comprovante AND cardinality(c.imagens) > 0""" +
+                    WHERE cardinality(c.imagens) > 0""" +      # 08/12/2026: foto de ocorrência também (sem o link)
                 ("" if ctrcs is None else " AND c.ctrc = ANY(%s)") + """
                     GROUP BY c.ctrc, c.veredito, c.motivo, c.nfs
                    HAVING bool_and(i.leitura IS NOT NULL)""", () if ctrcs is None else (sorted(ctrcs),))
@@ -542,7 +566,7 @@ def conferir_cur(cur, pacote, regs, grupos, ctrcs=None):
         if exige == 'nenhum':
             continue
         ctx = cp.contexto_conferencia(e, regs, grupos, locais)
-        velhas = any(int(l.get('_v') or 1) < VERSAO for l in leituras if l and not l.get('_recusa'))
+        velhas = any(int(l.get('_v') or 1) < VERSAO_V5 for l in leituras if l and not l.get('_recusa'))
         if velhas and (ctx['descarga'] or ctx['palete'] == 'canhoto_ou_vale'):
             # 08/12/2026: a leitura de antes da v5 não traz o recibo de descarga nem o vale palete — sem veredito até
             # a releitura (aparece "processando")
