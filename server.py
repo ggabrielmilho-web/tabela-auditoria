@@ -2729,6 +2729,23 @@ def api_pagamentos_ctrb_comprovantes_regra():
     return jsonify({'ok': True, 'mudou': mudou, 'historico': _comprov_db(lambda cur: cp.historico(cur, raiz))})
 
 
+# A planilha da aba Saldos (08/12/2026): a tela manda as linhas filtradas, já com o que ela calcula; aqui só formata
+@app.route('/api/pagamentos-ctrb/comprovantes/xlsx', methods=['POST'])
+@page_required('pagamentos_ctrb')
+def api_pagamentos_ctrb_comprovantes_xlsx():
+    import comprovantes as cp
+    if (request.content_length or 0) > 15 * 1024 * 1024:
+        return jsonify({'ok': False, 'error': 'Planilha grande demais.'}), 413
+    d = request.get_json(silent=True) or {}
+    try:
+        conteudo = cp.planilha_xlsx(d.get('abas'))
+    except ValueError as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+    nome = (re.sub(r'[^\w .,()-]', '', str(d.get('nome') or 'Saldos')).strip()[:90] or 'Saldos') + '.xlsx'
+    return send_file(io.BytesIO(conteudo), as_attachment=True, download_name=nome,
+                     mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+
+
 # Quem pode lançar comprovante no SSW (25/11/2026): baixa pelo app do motorista ou lançamento de usuário fora
 # desta lista não libera o saldo. A lista é da empresa e fica no banco (comprov_usuarios), não no código.
 @app.route('/api/pagamentos-ctrb/comprovantes/usuarios', methods=['GET', 'POST'])

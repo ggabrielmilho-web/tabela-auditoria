@@ -18,6 +18,7 @@ vez que aparece num CTRB, e o financeiro muda se precisar (com histórico de que
 Puro onde dá: `painel`/`situacao` recebem o que foi lido e devolvem o que a tela mostra.
 """
 import base64
+import io
 import json
 import hashlib
 import hmac
@@ -1106,3 +1107,61 @@ def painel(pacote, regs, leit, hist, grupos=None, hoje=None, quinta=None, cl=Non
             'conferidos_ia': sum(1 for l in leit.values() if l.get('veredito')),
             'fotos_ia': sum(l.get('ia_lidas') or 0 for l in leit.values()),
             'com_imagem': sum(1 for l in leit.values() if l.get('n_imagens'))}
+
+
+# ── a planilha da aba Saldos (08/12/2026) ────────────────────────────────────────────────────────────
+XLSX_MAX_LINHAS = 50000
+
+
+def planilha_xlsx(abas):
+    """[{titulo, colunas: [...], linhas: [[...]]}] → bytes do .xlsx. A tela manda o que está filtrado, já com as
+    colunas que ela calcula (estado, a data da programação automática); aqui só se formata. Data ISO (AAAA-MM-DD)
+    vira data; número fica número; texto que começa com "=" fica texto (não vira fórmula)."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+    from openpyxl.utils import get_column_letter
+    if not isinstance(abas, list) or not 1 <= len(abas) <= 5:
+        raise ValueError('Nada para exportar.')
+    wb = Workbook()
+    wb.remove(wb.active)
+    azul = PatternFill('solid', fgColor='1F4E78')
+    for a in abas:
+        cols, linhas = (a or {}).get('colunas'), (a or {}).get('linhas')
+        if not isinstance(cols, list) or not isinstance(linhas, list) or not 1 <= len(cols) <= 40:
+            raise ValueError('Planilha em formato inválido.')
+        if len(linhas) > XLSX_MAX_LINHAS:
+            raise ValueError(f'Linhas demais para uma planilha (máximo {XLSX_MAX_LINHAS}).')
+        ws = wb.create_sheet(re.sub(r'[\[\]:*?/\\]', ' ', str(a.get('titulo') or 'Planilha'))[:31])
+        larg = [len(str(c)) for c in cols]
+        for j, cab in enumerate(cols, start=1):
+            c = ws.cell(row=1, column=j, value=str(cab)[:80])
+            c.font = Font(bold=True, color='FFFFFF')
+            c.fill = azul
+        for i, ln in enumerate(linhas, start=2):
+            if not isinstance(ln, list):
+                raise ValueError('Planilha em formato inválido.')
+            for j, v in enumerate(ln[:len(cols)], start=1):
+                if isinstance(v, bool) or v is None:
+                    v = ('sim' if v else 'não') if isinstance(v, bool) else None
+                elif isinstance(v, (int, float)):
+                    pass
+                else:
+                    v = str(v)[:500]
+                    if re.fullmatch(r'\d{4}-\d{2}-\d{2}', v):
+                        v = date.fromisoformat(v)
+                c = ws.cell(row=i, column=j, value=v)
+                if isinstance(v, date):
+                    c.number_format = 'DD/MM/YYYY'
+                elif isinstance(v, (int, float)) and ('R$' in str(cols[j - 1]) or isinstance(v, float)):
+                    c.number_format = '#,##0.00'        # coluna de dinheiro: também o valor redondo
+                elif isinstance(v, str) and v[:1] in '=+@':
+                    c.data_type = 's'
+                larg[j - 1] = max(larg[j - 1], min(len(str(v or '')), 60))
+        for j, w in enumerate(larg, start=1):
+            ws.column_dimensions[get_column_letter(j)].width = max(9, min(w + 2, 62))
+        ws.freeze_panes = 'A2'
+        if linhas:
+            ws.auto_filter.ref = f'A1:{get_column_letter(len(cols))}{len(linhas) + 1}'
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()

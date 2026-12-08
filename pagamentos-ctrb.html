@@ -958,7 +958,7 @@ async function renderComprov() {
   const rod = d.robo_ligado ? `SSW lido ${ha(d.ultima_leitura)}${d.fotos_ia ? ` · ${d.fotos_ia} fotos lidas pela IA` : ''}` : 'robô do SSW desligado';
   box.innerHTML = `<div class="bloco"><div class="bloco-h"><h2>Saldos pendentes no 477</h2></div>
     <div id="cxRes"></div>
-    <div class="cp-busca"><input id="cxQ" type="search" placeholder="Buscar CTRB, CT-e, favorecido ou cliente" value="${esc(S.comp.cxq || '')}"><span class="faint" style="font-size:.72rem">${esc(rod)} · <a data-cp-antiga="1" style="color:inherit;text-decoration:underline;cursor:pointer">visão antiga</a></span></div>
+    <div class="cp-busca"><input id="cxQ" type="search" placeholder="Buscar CTRB, CT-e, favorecido ou cliente" value="${esc(S.comp.cxq || '')}"><button class="btn-sm" data-cx-excel title="Baixa em Excel o que está filtrado na tela: uma aba com os saldos e outra com os CT-e">⬇ Excel</button><span class="faint" style="font-size:.72rem">${esc(rod)} · <a data-cp-antiga="1" style="color:inherit;text-decoration:underline;cursor:pointer">visão antiga</a></span></div>
     <div id="cxLista"></div></div>`;
   renderCxLista();
 }
@@ -982,6 +982,7 @@ function renderCxLista() {
   if (F.cxm) lista = lista.filter(x => (x.s.cods || {})[F.cxm]);
   const ord = Object.fromEntries(CX_ORD.map((g, i) => [g, i]));
   lista = lista.slice().sort((a, b) => (ord[a.g] - ord[b.g]) || (b.s.valor - a.s.valor));
+  F._cxLista = lista; F._cxRot = [f === 'todos' ? 'todos' : cxTitulo(f), F.cxm ? (d.motivos[F.cxm] || F.cxm) : '', F.cxq ? `busca ${F.cxq}` : ''].filter(Boolean).join(' - ');
   const lim = F.cxlim || 150;
   const motHtml = Object.keys(mots).length ? `<div class="filtros cx-mots"><div class="filtro-g"><b>Motivo</b>${Object.entries(mots).sort((a, b) => b[1] - a[1]).map(([k, n]) => `<button class="fchip ${F.cxm === k ? 'on' : ''}" data-cxm="${esc(k)}">${esc(d.motivos[k] || k)} <span class="q">${n}</span></button>`).join('')}</div></div>` : '';
   const soma = lista.reduce((t, x) => t + x.s.valor, 0);
@@ -992,16 +993,23 @@ function renderCxLista() {
       ${lista.length > lim ? `<button class="btn-sm ver-mais" data-cxmais="1">Mostrar mais ${Math.min(200, lista.length - lim)}</button>` : ''}`
       : '<div class="vazio-v">Nenhum saldo com esse filtro.</div>'}`;
 }
+function cxTexto(s, g) {
+  const n = s.ctes.length, piores = s.ctes.filter(e => e.e === s.estado && e.e !== 'ok');
+  const man = s.ctes.find(e => e.e === 'ok' && /^manifesto/.test(e.t || ''));
+  const semBaixa = s.ctes.filter(e => e.m === 'sem_baixa').length;
+  const semCte = Object.keys(s.cods || {})[0];
+  return g === 'segurado' ? 'comprovantes ok — caso aberto no Pagamentos CTRB'
+    : g === 'sem_cte' ? `${(S.comp.dados.motivos[semCte] || 'sem CT-e').toLowerCase()} — sem receita ligada: conferir no dossiê (diária, complemento ou vínculo que falta)`
+    : (piores.length ? piores[0].t : (man ? man.t + (semBaixa ? ` · ${semBaixa} sem baixa no SSW` : '') : (n ? 'todos os CT-e ok' : 'sem CT-e a cobrar')));
+}
+function cxTitulo(g) {
+  return g === 'ok' ? `Liberado ${dia(S.painel.quinta)}` : (g === 'ok7' ? `Liberado ${dia(addDias(S.painel.quinta, 7))} (regra dos 7 dias)` : CX_TXT[g]);
+}
 function cxLinha(s, g) {
   const k = s.ctrb + '|' + (s.lanc || ''), ab = S.comp.ab.c.has(k);
   const n = s.ctes.length, pct = n ? 100 * s.n_ok / n : 0;
   const piores = s.ctes.filter(e => e.e === s.estado && e.e !== 'ok');
-  const man = s.ctes.find(e => e.e === 'ok' && /^manifesto/.test(e.t || ''));
-  const semBaixa = s.ctes.filter(e => e.m === 'sem_baixa').length;
-  const semCte = Object.keys(s.cods || {})[0];
-  const txt = g === 'segurado' ? 'comprovantes ok — caso aberto no Pagamentos CTRB'
-    : g === 'sem_cte' ? `${(S.comp.dados.motivos[semCte] || 'sem CT-e').toLowerCase()} — sem receita ligada: conferir no dossiê (diária, complemento ou vínculo que falta)`
-    : (piores.length ? piores[0].t : (man ? man.t + (semBaixa ? ` · ${semBaixa} sem baixa no SSW` : '') : (n ? 'todos os CT-e ok' : 'sem CT-e a cobrar')));
+  const txt = cxTexto(s, g);
   return `<div class="cx-cw ${ab ? 'aberto' : ''}"><button class="cx-c" data-cxc="${esc(k)}" aria-expanded="${ab}"><span class="car">▸</span>
     <span class="mono">${esc(s.ctrb)} ${tipoChip(s.tipo)}<small>${esc(s.favorecido || '—')}</small></span>
     <span class="cx-cli">${esc(s.clientes[0] || '—')}${s.n_clientes > 1 ? `<small>+${s.n_clientes - 1} cliente(s)</small>` : ''}</span>
@@ -1010,6 +1018,35 @@ function cxLinha(s, g) {
     <span class="n mono">${brlT(s.valor)}</span>
     ${cxDataHtml(s, cxLib(g) ? 'ok' : g)}</button>
     ${ab ? cxCtes(s, k) : ''}</div>`;
+}
+// 08/12/2026: a planilha do que está filtrado — os saldos e os CT-e, com as mesmas colunas da tela
+async function cxExcel(bt) {
+  const ls = S.comp._cxLista || [], d = S.comp.dados, hoje = S.painel.hoje;
+  if (!ls.length) { toast('Nada para exportar com esse filtro.'); return; }
+  const TIPO = { CARRETEIRO: 'Terceiro', AGREGADO: 'Agregado', FROTA: 'Frota' };
+  const EST = { ok: 'OK', incompleto: 'Incompleto', nao_chegou: 'Não chegou', processando: 'Processando' };
+  const saldos = ls.map(({ s, g }) => {
+    const at = s.lote || s.data || '', nv = cxNova(s, cxLib(g) ? 'ok' : g);
+    const acao = !at || at < hoje ? (at ? 'estava vencido - reprograma' : 'sem data - programa') : (nv === at ? 'mantém' : (nv < at ? 'antecipa' : 'adia'));
+    return [s.ctrb, TIPO[s.tipo] || s.tipo || '', s.favorecido || '', (s.clientes || []).join(' / '), cxTitulo(g), cxTexto(s, g),
+            s.n_ok, s.ctes.length, s.valor, at || null, nv, acao, s.pode_sair && s.pode_sair > S.painel.quinta ? s.pode_sair : null,
+            (s.emissao || '').slice(0, 10) || null, s.lanc || ''];
+  });
+  const ctes = ls.flatMap(({ s, g }) => s.ctes.map(e => [s.ctrb, cxTitulo(g), e.c, e.cl || '', EST[e.e] || e.e, e.m ? (d.motivos[e.m] || e.m) : '', e.t || '']));
+  const nome = `Saldos pendentes 477 - ${S.comp._cxRot || 'todos'} - ${diaAno(hoje).replace(/\//g, '-')}`;
+  bt.disabled = true;
+  try {
+    const r = await fetch('/api/pagamentos-ctrb/comprovantes/xlsx', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome, abas: [
+        { titulo: 'Saldos', colunas: ['CTRB', 'Tipo', 'Favorecido', 'Clientes', 'Situação', 'Motivo', 'CT-e ok', 'CT-e', 'Saldo (R$)', 'Data no SSW', 'Programação automática', 'Ação', 'Regra dos 7 dias: pode sair a partir de', 'Emissão do CTRB', 'Lançamento 477'], linhas: saldos },
+        { titulo: 'CT-e', colunas: ['CTRB', 'Situação do CTRB', 'CT-e', 'Cliente', 'Situação do CT-e', 'Motivo', 'Detalhe'], linhas: ctes }] }) });
+    if (!r.ok) { let j = null; try { j = await r.json(); } catch (e) { } throw new Error((j && j.error) || `HTTP ${r.status}`); }
+    const url = URL.createObjectURL(await r.blob()), a = document.createElement('a');
+    a.href = url; a.download = nome + '.xlsx'; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    toast(`Planilha com ${ls.length} saldos e ${ctes.length} CT-e`);
+  } catch (e) { toast('Não consegui gerar a planilha: ' + e.message); }
+  bt.disabled = false;
 }
 function cxCtes(s, k) {
   const ord = { nao_chegou: 0, incompleto: 1, processando: 2, ok: 3 };
@@ -1497,6 +1534,7 @@ document.addEventListener('click', ev => {
   const cxc = t.closest('[data-cxc]'); if (cxc) { cxTog(S.comp.ab.c, cxc.dataset.cxc); renderCxLista(); return; }
   const cxe = t.closest('[data-cxe]'); if (cxe) { cxTog(S.comp.ab.e, cxe.dataset.cxe); renderCxLista(); return; }
   const cxo = t.closest('[data-cxok]'); if (cxo) { S.comp.ab.ok.add(cxo.dataset.cxok); renderCxLista(); return; }
+  const cxx = t.closest('[data-cx-excel]'); if (cxx) { cxExcel(cxx); return; }
   if (t.closest('[data-cxmais]')) { S.comp.cxlim = (S.comp.cxlim || 150) + 200; renderCxLista(); return; }
   const cpa = t.closest('[data-cp-antiga]'); if (cpa) { S.comp.antiga = cpa.dataset.cpAntiga === '1'; renderComprov(); return; }
   const ir = t.closest('[data-ir]'); if (ir) { ev.preventDefault(); trocarVista(ir.dataset.ir); return; }
