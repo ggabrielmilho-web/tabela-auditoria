@@ -402,6 +402,24 @@
   .cx-bar i { display: block; height: 100%; background: var(--green); }
   .cx-t { line-height: 1.45; min-width: 0; }
   .cx-dt { font-family: 'JetBrains Mono', monospace; font-size: .74rem; }
+  /* 09/12/2026: o robô da 475 (datas no SSW) rodado pelo painel */
+  .p475 { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; background: var(--surface2); }
+  .p475-h { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .p475-h b { font-size: .8rem; }
+  .p475-h .faint { font-size: .72rem; }
+  .p475-h .esp { flex: 1; }
+  .p475 .off { color: var(--red-txt); }
+  .p475-r { margin-top: 8px; font-size: .8rem; }
+  .p475-q { font-size: 1.05rem; font-weight: 800; }
+  .p475-q .bate { font-size: .74rem; font-weight: 700; margin-left: 8px; color: var(--green-txt); }
+  .p475-q .naobate { font-size: .74rem; font-weight: 700; margin-left: 8px; color: var(--red-txt); }
+  .p475-lst { margin: 4px 0 0 0; padding-left: 16px; font-size: .74rem; color: var(--red-txt); }
+  .p475-st.fila, .p475-st.rodando { color: var(--yellow-txt); }
+  .p475-st.ok { color: var(--green-txt); }
+  .p475-st.parou, .p475-st.erro, .p475-st.expirado { color: var(--red-txt); }
+  .p475-saida { max-height: 320px; overflow: auto; font: .7rem/1.35 'JetBrains Mono', monospace; white-space: pre-wrap; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 8px; margin-top: 6px; }
+  .p475-hist { margin-top: 6px; font-size: .72rem; color: var(--text-faint); }
+  .p475 button:disabled { opacity: .35; cursor: not-allowed; }
   .cx-dt small { font-family: 'DM Sans'; }
   .cx-dt.antecipa small { color: var(--green-txt); }
   .cx-dt.adia small { color: var(--orange-txt); }
@@ -989,10 +1007,88 @@ async function renderComprov() {
           : (ct ? `; a lista é gravada ${fx} · ` : ''))
     + (d.robo_ligado ? `SSW lido ${ha(d.ultima_leitura)}${d.fotos_ia ? ` · ${d.fotos_ia} fotos lidas pela IA` : ''}` : 'robô do SSW desligado');
   box.innerHTML = `<div class="bloco"><div class="bloco-h"><h2>Saldos pendentes no 477</h2></div>
+    ${d.pode_475 ? '<div id="p475" class="p475"></div>' : ''}
     <div id="cxRes"></div>
     <div class="cp-busca"><input id="cxQ" type="search" placeholder="Buscar CTRB, CT-e, favorecido ou cliente" value="${esc(S.comp.cxq || '')}"><button class="btn-sm" data-cx-excel title="Baixa em Excel o que está filtrado na tela: uma aba com os saldos e outra com os CT-e">⬇ Excel</button><span class="faint" style="font-size:.72rem">${esc(rod)} · <a data-cp-antiga="1" style="color:inherit;text-decoration:underline;cursor:pointer">visão antiga</a></span></div>
     <div id="cxLista"></div></div>`;
   renderCxLista();
+  if (d.pode_475) render475();
+}
+
+// ── 09/12/2026: o robô da 475 (data de pagamento no SSW) pelo painel ─────────────────────────────────
+// O painel guarda o pedido; o servidor da empresa pergunta a cada minuto, roda e devolve. O que importa é a
+// QUINTA: quantos saldos de CTRB ficam com pagamento nela na 475 (a 475 inteira, não só o que o robô mexe).
+const P475 = { d: null, t: null, saida: {}, abre: null };
+const P475_ST = { fila: '⏳ na fila', rodando: '⚙ rodando', ok: '✓ OK', parou: '⛔ parou', erro: '✗ erro', expirado: '✗ expirou' };
+function p475Quinta(r, rot) {
+  if (!r || r.quinta_n == null) return '';
+  const lst = (xs, tit) => xs && xs.length ? `<div class="faint" style="font-size:.74rem;margin-top:4px">${tit}</div><ul class="p475-lst">${xs.slice(0, 30).map(x => `<li>${esc(x.ctrb || x.lanc)} · ${esc(x.nome || '')} · ${brlT(x.valor)}${x.motivo ? ' — ' + esc(x.motivo) : ''}</li>`).join('')}${xs.length > 30 ? `<li>… e mais ${xs.length - 30}</li>` : ''}</ul>` : '';
+  return `<div class="p475-q">Quinta ${dia(r.quinta)} <span class="faint" style="font-weight:600;font-size:.8rem">${rot}</span>: ${r.quinta_n} saldos · ${brlT(r.quinta_valor)}`
+    + (r.bate ? `<span class="bate">✓ bate com o painel</span>` : `<span class="naobate">✗ não bate: o painel libera ${r.painel_n} · ${brlT(r.painel_valor)}</span>`) + `</div>`
+    + lst(r.extras, 'Na quinta sem o painel liberar:') + lst(r.faltam, 'O painel libera e não fica na quinta:');
+}
+function p475Resultado(p) {
+  const r = p.resumo || {}, st = `<span class="p475-st ${p.status}">${P475_ST[p.status] || esc(p.status)}</span>`;
+  const quem = `${p.tipo === 'efetivar' ? 'Efetivar' : 'Simulação'} de ${esc(p.por || '—')} · ${quandoUtc(p.em)}`;
+  if (p.status === 'fila') return `<div class="p475-r">${st} — ${quem}. Esperando o servidor da empresa pegar (até 1 min).</div>`;
+  if (p.status === 'rodando') return `<div class="p475-r">${st} no servidor da empresa desde ${quandoUtc(p.iniciado_em)} — ${quem}. ${p.tipo === 'efetivar' ? 'O efetivar leva uns 5 a 10 min.' : 'A simulação leva 1 a 2 min.'} Não mexa na 475 enquanto isso.</div>`;
+  const pd = r.por_data ? Object.keys(r.por_data).sort().map(k => `${dia(k)}: ${r.por_data[k]}`).join(' · ') : '';
+  let h = `<div class="p475-r">${st} — ${quem}${p.resultado && p.status !== 'ok' ? ': ' + esc(p.resultado) : ''}</div>`;
+  if (p.tipo === 'efetivar' && r.depois) h += `<div class="p475-r">${p475Quinta(r.depois, '(na 475 agora)')}</div>`
+    + `<div class="p475-r faint">${r.feitos ?? 0} datas mudadas${pd ? ` (planejado: ${pd})` : ''}</div>`;
+  else if (p.tipo === 'efetivar' && r.quinta_n != null) h += `<div class="p475-r">${p475Quinta(r, '(planejado)')}</div>`
+    + `<div class="p475-r faint">${r.feitos ?? 0} de ${r.mudar_n ?? 0} datas mudadas${p.status !== 'ok' ? ' antes de parar — simule de novo e efetive: o robô refaz o plano pela 475 de agora e faz só o que falta' : ''}</div>`;
+  else if (r.quinta_n != null) h += `<div class="p475-r">${p475Quinta(r, '(depois de efetivar)')}</div>`
+    + `<div class="p475-r faint">${r.mudar_n ?? 0} datas vão mudar${pd ? ` (${pd})` : ''}</div>`;
+  h += `<div class="p475-r"><a data-p475-saida="${p.id}" style="cursor:pointer;text-decoration:underline">${P475.abre === p.id ? 'esconder' : 'ver'} a saída completa</a></div>`;
+  if (P475.abre === p.id) h += `<div class="p475-saida">${esc(P475.saida[p.id] ?? 'carregando…')}</div>`;
+  return h;
+}
+async function render475() {
+  const box = $('#p475'); if (!box) return;
+  clearTimeout(P475.t);
+  try { P475.d = await api('/api/pagamentos-ctrb/475'); } catch (e) { box.innerHTML = `<span class="faint">475: ${esc(e.message)}</span>`; return; }
+  const d = P475.d, ult = (d.pedidos || [])[0], ativo = ult && (ult.status === 'fila' || ult.status === 'rodando');
+  const visto = d.robo_visto_em, min = visto ? (Date.now() - new Date(visto).getTime()) / 60000 : null;
+  const vivo = min != null && min < 3;
+  const podeEf = !!d.simulacao_valida && !ativo;
+  box.innerHTML = `<div class="p475-h"><b>Datas na 475 (SSW)</b>
+      <span class="faint ${vivo ? '' : 'off'}">${visto ? `servidor da empresa perguntou ${ha(visto)}` : 'o servidor da empresa ainda não perguntou'}${vivo ? '' : ' — o pedido fica na fila até ele voltar'}</span>
+      <span class="esp"></span>
+      <button class="btn-sm" data-p475="simular" ${ativo ? 'disabled' : ''} title="Lê a 475 e mostra quanto fica para a quinta — não muda nada">Simular</button>
+      <button class="btn-pri" data-p475="efetivar" ${podeEf ? '' : 'disabled'} title="${podeEf ? 'Muda as datas na 475' : 'Precisa de uma simulação OK da última hora (sem nada efetivado depois)'}">Efetivar</button></div>`
+    + (ult ? p475Resultado(ult) : `<div class="p475-r faint">Nenhum pedido ainda. Simule para ver quanto fica para a quinta.</div>`)
+    + ((d.pedidos || []).length > 1 ? `<div class="p475-hist">Antes: ${d.pedidos.slice(1, 5).map(p => `${p.tipo === 'efetivar' ? 'efetivar' : 'simular'} ${quandoUtc(p.em)} ${P475_ST[p.status] || p.status}${p.resumo && p.resumo.quinta_n != null ? ` (${p.resumo.quinta_n} · ${brlT((p.resumo.depois || p.resumo).quinta_valor, 0)})` : ''}`).join(' · ')}</div>` : '');
+  if (ativo && S.v === 'comprov') P475.t = setTimeout(render475, 8000);
+}
+async function pedir475(tipo) {
+  const d = P475.d || {};
+  if (tipo === 'efetivar') {
+    const sim = (d.pedidos || []).find(p => p.id === d.simulacao_valida), r = (sim && sim.resumo) || {};
+    const pd = r.por_data ? Object.keys(r.por_data).sort().map(k => `${dia(k)}: ${r.por_data[k]}`).join(' · ') : '';
+    if (!confirm(`Efetivar as datas na 475?\n\nA simulação de ${sim ? quandoUtc(sim.fim_em) : '—'} deu:\n`
+      + `Quinta ${diaSem(r.quinta)}: ${r.quinta_n} saldos · ${brlT(r.quinta_valor)}${r.bate ? ' (bate com o painel)' : ' — NÃO BATE com o painel'}\n`
+      + `${r.mudar_n} datas vão mudar${pd ? ' (' + pd + ')' : ''}\n\nO robô relê a 475 e o painel na hora de efetivar: o que mudou depois da simulação também entra. Ninguém deve mexer na 475 enquanto ele roda.`)) return;
+  }
+  try { await api('/api/pagamentos-ctrb/475', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tipo }) }); toast(tipo === 'efetivar' ? 'Efetivar pedido — o servidor da empresa pega em até 1 min' : 'Simulação pedida — o servidor da empresa pega em até 1 min'); }
+  catch (e) { alert(e.message); }
+  render475();
+}
+async function saida475(id) {
+  P475.abre = P475.abre === id ? null : id;
+  render475Local();
+  if (P475.abre === id && P475.saida[id] == null) {
+    try { P475.saida[id] = (await api(`/api/pagamentos-ctrb/475/${id}/saida`)).saida || '(sem saída)'; } catch (e) { P475.saida[id] = 'Não consegui abrir: ' + e.message; }
+    render475Local();
+  }
+}
+function render475Local() {     // redesenha sem ir ao servidor (abrir/fechar a saída)
+  const box = $('#p475'), d = P475.d; if (!box || !d) return;
+  const ult = (d.pedidos || [])[0];
+  const r = box.querySelectorAll('.p475-r, .p475-saida'); r.forEach(x => x.remove());
+  const hist = box.querySelector('.p475-hist');
+  const tmp = document.createElement('div'); tmp.innerHTML = ult ? p475Resultado(ult) : '';
+  [...tmp.children].forEach(x => box.insertBefore(x, hist));
 }
 function renderCxLista() {
   const d = S.comp.dados, F = S.comp, q = semAcento((F.cxq || '').trim());
@@ -1653,6 +1749,8 @@ document.addEventListener('click', ev => {
   const cxe = t.closest('[data-cxe]'); if (cxe) { cxTog(S.comp.ab.e, cxe.dataset.cxe); renderCxLista(); return; }
   const cxo = t.closest('[data-cxok]'); if (cxo) { S.comp.ab.ok.add(cxo.dataset.cxok); renderCxLista(); return; }
   const cxx = t.closest('[data-cx-excel]'); if (cxx) { cxExcel(cxx); return; }
+  const p4 = t.closest('[data-p475]'); if (p4) { if (!p4.disabled) pedir475(p4.dataset.p475); return; }
+  const p4s = t.closest('[data-p475-saida]'); if (p4s) { saida475(+p4s.dataset.p475Saida); return; }
   const blq = t.closest('[data-blq]'); if (blq) { S.comp.blq = { k: blq.dataset.blq, acao: blq.dataset.blqAcao }; renderCxLista(); const i = $('#blqMot') || $('#blqObs'); if (i) i.focus(); return; }
   const blqs = t.closest('[data-blq-salvar]'); if (blqs) { cxBloqueioSalvar(blqs.dataset.blqSalvar); return; }
   if (t.closest('[data-blq-cancelar]')) { S.comp.blq = null; renderCxLista(); return; }

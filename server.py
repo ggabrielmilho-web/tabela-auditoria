@@ -181,7 +181,8 @@ PAGINAS_VALIDAS = {'auditoria', 'tarifas', 'embarques', 'reuniao', 'dre',
                    'pgr', 'contabil', 'verda', 'jornada', 'ciot', 'projecao', 'crm_documentos', 'cte_nestle',
                    'contas_receber', 'comissoes', 'canhotos', 'fechamento_autonomos', 'pagamentos_ctrb',
                    'rh_admissoes', 'acompanhamento', 'consumo', 'cais',
-                   'pagamentos_ctrb_liberar'}   # 08/12/2026: não é aba — a flag dos botões de liberar exceção / 7 dias
+                   'pagamentos_ctrb_liberar',   # 08/12/2026: não é aba — a flag dos botões de liberar exceção / 7 dias
+                   'pagamentos_ctrb_475'}       # 09/12/2026: não é aba — a flag dos botões que rodam a 475 no SSW
 # O de-para aba → rota e a ordem de preferência viviam aqui para escolher em qual
 # aba o usuário caía no login. Não existem mais: quem escolhe é ele, na /inicio.
 # As rotas de cada aba são declaradas uma vez só, no `ABAS` do nav-perms.js.
@@ -2697,6 +2698,7 @@ def api_pagamentos_ctrb_comprovantes():
         return jsonify({'ok': False, 'error': 'A conferência ainda não rodou.'}), 404
     p = _comprov_painel(pacote, (_dtm.datetime.utcnow() - pc.BRT).date())
     p['pode_liberar'] = _comprov_pode_liberar()
+    p['pode_475'] = _comprov_pode_475()
     return jsonify({'ok': True, 'comprovantes': p})
 
 
@@ -2704,6 +2706,11 @@ def _comprov_pode_liberar():
     """08/12/2026: liberar exceção / furar os 7 dias — admin ou quem tem a flag `pagamentos_ctrb_liberar` (Admin →
     Acessos). A flag entra na sessão no login: quem acabou de ganhar precisa sair e entrar de novo."""
     return session.get('role') == 'admin' or 'pagamentos_ctrb_liberar' in (session.get('paginas_permitidas') or [])
+
+
+def _comprov_pode_475():
+    """09/12/2026: rodar o robô da 475 (simular / efetivar as datas no SSW) — admin ou a flag `pagamentos_ctrb_475`."""
+    return session.get('role') == 'admin' or 'pagamentos_ctrb_475' in (session.get('paginas_permitidas') or [])
 
 
 def _comprov_painel(pacote, hoje):
@@ -2991,6 +2998,61 @@ def api_comprovantes_robo_programacao():
     decis = _pag_ctrb_db(pc.decisoes)
     seg = {f.get('lanc') for f in pc.ler_painel(pacote, decis)['fila'] if f.get('sinal') == 'vermelho'}
     return jsonify({'ok': True, **cp.programacao(p['saldos'], pc.proxima_quinta(hoje), hoje, seg, p.get('lote'), p.get('corte'))})
+
+
+# 09/12/2026: o botão da 475 — o painel guarda o pedido; o SLTBL-10 (programacao_475_painel.py, a cada minuto) pega,
+# roda o programacao_475.bat e devolve a saída. Tela: aba Saldos (só com a flag pagamentos_ctrb_475 ou admin).
+@app.route('/api/pagamentos-ctrb/475', methods=['GET', 'POST'])
+@page_required('pagamentos_ctrb')
+def api_pagamentos_ctrb_475():
+    import comprovantes as cp
+    if request.method == 'POST':
+        if not _comprov_pode_475():
+            return jsonify({'ok': False, 'error': 'Você não tem acesso a rodar a 475 (peça ao admin a permissão '
+                                                  '"Pagamentos CTRB: programar a 475").'}), 403
+        d = request.get_json(silent=True) or {}
+        try:
+            pid = _comprov_db(lambda cur: cp.pedir_475(cur, d.get('tipo'), session.get('nome') or 'usuário'))
+        except ValueError as e:
+            return jsonify({'ok': False, 'error': str(e)}), 400
+        return jsonify({'ok': True, 'id': pid, **_comprov_db(cp.estado_475)})
+    return jsonify({'ok': True, 'pode': _comprov_pode_475(), **_comprov_db(cp.estado_475)})
+
+
+@app.route('/api/pagamentos-ctrb/475/<int:pid>/saida')
+@page_required('pagamentos_ctrb')
+def api_pagamentos_ctrb_475_saida(pid):
+    import comprovantes as cp
+    return jsonify({'ok': True, 'saida': _comprov_db(lambda cur: cp.saida_475(cur, pid)) or ''})
+
+
+@app.route('/api/comprovantes/robo/475/pedido')
+def api_comprovantes_robo_475_pedido():
+    import comprovantes as cp
+    neg = _comprov_robo_autorizado()
+    if neg:
+        return neg
+    maq = (request.headers.get('X-Maquina') or '')[:60]
+    return jsonify({'ok': True, 'pedido': _comprov_db(lambda cur: cp.proximo_475(cur, maq))})
+
+
+@app.route('/api/comprovantes/robo/475/resultado', methods=['POST'])
+def api_comprovantes_robo_475_resultado():
+    import comprovantes as cp
+    neg = _comprov_robo_autorizado()
+    if neg:
+        return neg
+    if not request.content_length or request.content_length > 2 * 1024 * 1024:
+        return jsonify({'ok': False, 'error': 'Resultado sem tamanho ou grande demais.'}), 413
+    d = request.get_json(silent=True)
+    if not isinstance(d, dict) or not isinstance(d.get('id'), int):
+        return jsonify({'ok': False, 'error': 'JSON inválido.'}), 400
+    try:
+        ok = _comprov_db(lambda cur: cp.concluir_475(cur, d['id'], d.get('status'), d.get('resultado'),
+                                                     d.get('resumo'), d.get('saida')))
+    except ValueError as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+    return jsonify({'ok': True, 'gravado': ok})
 
 
 @app.route('/api/comprovantes/robo/leitura', methods=['POST'])

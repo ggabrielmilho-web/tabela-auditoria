@@ -325,6 +325,26 @@ CREATE TABLE IF NOT EXISTS comprov_usuarios (
     removido_em   TIMESTAMPTZ,
     removido_por  TEXT
 );
+-- 09/12/2026: o botao do painel que roda o robo da 475 (data de pagamento) no servidor da empresa. O painel nao alcanca
+-- o servidor: ele pergunta a cada minuto se ha pedido (rota do robo), roda e devolve a saida. Nunca apagado.
+CREATE TABLE IF NOT EXISTS comprov_475_pedido (
+    id            SERIAL PRIMARY KEY,
+    tipo          TEXT NOT NULL,                -- simular | efetivar
+    pedido_por    TEXT,
+    pedido_em     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    simulacao_id  INTEGER,                      -- o efetivar aponta a simulacao em que se baseou
+    status        TEXT NOT NULL DEFAULT 'fila', -- fila | rodando | ok | parou | erro | expirado
+    iniciado_em   TIMESTAMPTZ,
+    fim_em        TIMESTAMPTZ,
+    resultado     TEXT,
+    resumo        JSONB,
+    saida         TEXT
+);
+CREATE TABLE IF NOT EXISTS comprov_475_robo (
+    id        INTEGER PRIMARY KEY DEFAULT 1,
+    visto_em  TIMESTAMPTZ,
+    maquina   TEXT
+);
 """
 
 
@@ -1653,3 +1673,104 @@ def planilha_xlsx(abas):
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
+# ── o botão da 475 no painel (09/12/2026) ─────────────────────────────────────────────────────────────
+# Pedido do usuário: "um botão no painel pra rodar a automação das datas; na hora que roda dispara pro servidor da
+# empresa". O painel (nuvem) não alcança o SLTBL-10: o `programacao_475_painel.py` de lá pergunta a cada minuto
+# (GET /api/comprovantes/robo/475/pedido), roda o `programacao_475.bat` e devolve a saída. Só um pedido por vez; o
+# efetivar só com uma simulação OK da última hora (é ela que mostra quanto fica para a quinta) e nada efetivado depois.
+P475_TIPOS = ('simular', 'efetivar')
+P475_FIM = ('ok', 'parou', 'erro')
+P475_FILA_EXPIRA_MIN = 10        # ninguém pegou (servidor desligado / tarefa parada)
+P475_RODANDO_EXPIRA_MIN = 60     # pegou e não respondeu
+P475_SIMULACAO_VALE_MIN = 60
+
+
+def _p475_limpar(cur):
+    cur.execute(f"""UPDATE comprov_475_pedido SET status = 'expirado', fim_em = NOW(),
+                           resultado = 'o servidor da empresa não pegou o pedido em {P475_FILA_EXPIRA_MIN} min'
+                     WHERE status = 'fila' AND pedido_em < NOW() - INTERVAL '{P475_FILA_EXPIRA_MIN} minutes'""")
+    cur.execute(f"""UPDATE comprov_475_pedido SET status = 'erro', fim_em = NOW(),
+                           resultado = 'o servidor da empresa não respondeu em {P475_RODANDO_EXPIRA_MIN} min'
+                     WHERE status = 'rodando' AND iniciado_em < NOW() - INTERVAL '{P475_RODANDO_EXPIRA_MIN} minutes'""")
+
+
+def _p475_simulacao_valida(cur):
+    """A última simulação OK da última hora, se nenhum efetivar começou depois dela → id ou None."""
+    cur.execute(f"""SELECT id FROM comprov_475_pedido WHERE tipo = 'simular' AND status = 'ok'
+                       AND fim_em > NOW() - INTERVAL '{P475_SIMULACAO_VALE_MIN} minutes' ORDER BY id DESC LIMIT 1""")
+    r = cur.fetchone()
+    if not r:
+        return None
+    cur.execute("""SELECT 1 FROM comprov_475_pedido WHERE tipo = 'efetivar' AND id > %s
+                      AND status IN ('fila', 'rodando', 'ok', 'parou', 'erro')""", (r[0],))
+    return None if cur.fetchone() else r[0]
+
+
+def pedir_475(cur, tipo, usuario):
+    """Põe um pedido na fila → id. ValueError com a explicação quando não pode."""
+    if tipo not in P475_TIPOS:
+        raise ValueError('Pedido inválido.')
+    cur.execute('LOCK TABLE comprov_475_pedido IN SHARE ROW EXCLUSIVE MODE')   # dois cliques juntos = um pedido só
+    _p475_limpar(cur)
+    cur.execute("SELECT tipo, pedido_por FROM comprov_475_pedido WHERE status IN ('fila', 'rodando') LIMIT 1")
+    r = cur.fetchone()
+    if r:
+        raise ValueError(f'Já tem um pedido ({r[0]}, de {r[1] or "alguém"}) na fila ou rodando — espere ele terminar.')
+    sim = None
+    if tipo == 'efetivar':
+        sim = _p475_simulacao_valida(cur)
+        if not sim:
+            raise ValueError(f'Rode a simulação antes: o efetivar só vale com uma simulação OK dos últimos '
+                             f'{P475_SIMULACAO_VALE_MIN} min, sem nada efetivado depois dela.')
+    cur.execute("""INSERT INTO comprov_475_pedido (tipo, pedido_por, simulacao_id) VALUES (%s, %s, %s) RETURNING id""",
+                (tipo, (usuario or '')[:80] or None, sim))
+    return cur.fetchone()[0]
+
+
+def proximo_475(cur, maquina=None):
+    """O robô pergunta: marca que o servidor está vivo e pega o pedido mais antigo da fila (→ {'id', 'tipo'} ou None)."""
+    cur.execute("""INSERT INTO comprov_475_robo (id, visto_em, maquina) VALUES (1, NOW(), %s)
+                   ON CONFLICT (id) DO UPDATE SET visto_em = NOW(), maquina = EXCLUDED.maquina""", ((maquina or '')[:60],))
+    _p475_limpar(cur)
+    cur.execute("""UPDATE comprov_475_pedido SET status = 'rodando', iniciado_em = NOW()
+                    WHERE id = (SELECT id FROM comprov_475_pedido WHERE status = 'fila' ORDER BY id LIMIT 1
+                                FOR UPDATE SKIP LOCKED)
+                RETURNING id, tipo""")
+    r = cur.fetchone()
+    return {'id': r[0], 'tipo': r[1]} if r else None
+
+
+def concluir_475(cur, pid, status, resultado=None, resumo=None, saida=None):
+    """O robô devolve o fim do pedido. → False se o pedido não estava rodando (expirado, por exemplo)."""
+    if status not in P475_FIM:
+        raise ValueError('Status inválido.')
+    if resumo is not None and not isinstance(resumo, dict):
+        raise ValueError('Resumo inválido.')
+    cur.execute("""UPDATE comprov_475_pedido SET status = %s, fim_em = NOW(), resultado = %s, resumo = %s, saida = %s
+                    WHERE id = %s AND status = 'rodando'""",
+                (status, str(resultado or '')[:400] or None,
+                 json.dumps(resumo, ensure_ascii=False) if resumo is not None else None,
+                 str(saida or '')[-200000:] or None, int(pid)))
+    return cur.rowcount > 0
+
+
+def estado_475(cur, n=8):
+    """Para a tela: os últimos pedidos, quando o servidor da empresa perguntou pela última vez e se pode efetivar."""
+    _p475_limpar(cur)
+    cur.execute("""SELECT id, tipo, pedido_por, pedido_em, simulacao_id, status, iniciado_em, fim_em, resultado, resumo
+                     FROM comprov_475_pedido ORDER BY id DESC LIMIT %s""", (n,))
+    iso = lambda t: t.isoformat() if t else None
+    pedidos = [{'id': r[0], 'tipo': r[1], 'por': r[2], 'em': iso(r[3]), 'simulacao_id': r[4], 'status': r[5],
+                'iniciado_em': iso(r[6]), 'fim_em': iso(r[7]), 'resultado': r[8], 'resumo': r[9]} for r in cur.fetchall()]
+    cur.execute("SELECT visto_em, maquina FROM comprov_475_robo WHERE id = 1")
+    v = cur.fetchone()
+    return {'pedidos': pedidos, 'robo_visto_em': iso(v[0]) if v else None, 'maquina': v[1] if v else None,
+            'simulacao_valida': _p475_simulacao_valida(cur)}
+
+
+def saida_475(cur, pid):
+    cur.execute("SELECT saida FROM comprov_475_pedido WHERE id = %s", (int(pid),))
+    r = cur.fetchone()
+    return r[0] if r else None
