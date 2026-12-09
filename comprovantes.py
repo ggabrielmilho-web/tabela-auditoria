@@ -1685,6 +1685,7 @@ P475_FIM = ('ok', 'parou', 'erro')
 P475_FILA_EXPIRA_MIN = 10        # ninguém pegou (servidor desligado / tarefa parada)
 P475_RODANDO_EXPIRA_MIN = 60     # pegou e não respondeu
 P475_SIMULACAO_VALE_MIN = 60
+P475_DIA = 2                     # 09/12/2026 (usuário): o botão só funciona na quarta-feira (horário de Brasília)
 
 
 def _p475_limpar(cur):
@@ -1708,10 +1709,12 @@ def _p475_simulacao_valida(cur):
     return None if cur.fetchone() else r[0]
 
 
-def pedir_475(cur, tipo, usuario):
+def pedir_475(cur, tipo, usuario, agora=None):
     """Põe um pedido na fila → id. ValueError com a explicação quando não pode."""
     if tipo not in P475_TIPOS:
         raise ValueError('Pedido inválido.')
+    if (agora or agora_brasilia()).weekday() != P475_DIA:
+        raise ValueError('A 475 pelo painel só roda na quarta-feira (horário de Brasília).')
     cur.execute('LOCK TABLE comprov_475_pedido IN SHARE ROW EXCLUSIVE MODE')   # dois cliques juntos = um pedido só
     _p475_limpar(cur)
     cur.execute("SELECT tipo, pedido_por FROM comprov_475_pedido WHERE status IN ('fila', 'rodando') LIMIT 1")
@@ -1756,9 +1759,10 @@ def concluir_475(cur, pid, status, resultado=None, resumo=None, saida=None):
     return cur.rowcount > 0
 
 
-def estado_475(cur, n=8):
+def estado_475(cur, n=8, agora=None):
     """Para a tela: os últimos pedidos, quando o servidor da empresa perguntou pela última vez e se pode efetivar."""
     _p475_limpar(cur)
+    dia_ok = (agora or agora_brasilia()).weekday() == P475_DIA
     cur.execute("""SELECT id, tipo, pedido_por, pedido_em, simulacao_id, status, iniciado_em, fim_em, resultado, resumo
                      FROM comprov_475_pedido ORDER BY id DESC LIMIT %s""", (n,))
     iso = lambda t: t.isoformat() if t else None
@@ -1767,7 +1771,7 @@ def estado_475(cur, n=8):
     cur.execute("SELECT visto_em, maquina FROM comprov_475_robo WHERE id = 1")
     v = cur.fetchone()
     return {'pedidos': pedidos, 'robo_visto_em': iso(v[0]) if v else None, 'maquina': v[1] if v else None,
-            'simulacao_valida': _p475_simulacao_valida(cur)}
+            'simulacao_valida': _p475_simulacao_valida(cur), 'dia_ok': dia_ok}
 
 
 def saida_475(cur, pid):

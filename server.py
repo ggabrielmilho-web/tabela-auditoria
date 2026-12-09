@@ -2709,8 +2709,10 @@ def _comprov_pode_liberar():
 
 
 def _comprov_pode_475():
-    """09/12/2026: rodar o robô da 475 (simular / efetivar as datas no SSW) — admin ou a flag `pagamentos_ctrb_475`."""
-    return session.get('role') == 'admin' or 'pagamentos_ctrb_475' in (session.get('paginas_permitidas') or [])
+    """09/12/2026: rodar o robô da 475 (simular / efetivar as datas no SSW) — SÓ com a flag `pagamentos_ctrb_475`, até
+    para admin (usuário: "não quero que qualquer admin tenha; diretor e dono têm admin, vamos deixar sem"). No Admin →
+    Acessos essa flag é marcável também em usuário admin."""
+    return 'pagamentos_ctrb_475' in (session.get('paginas_permitidas') or [])
 
 
 def _comprov_painel(pacote, hoje):
@@ -3008,8 +3010,8 @@ def api_pagamentos_ctrb_475():
     import comprovantes as cp
     if request.method == 'POST':
         if not _comprov_pode_475():
-            return jsonify({'ok': False, 'error': 'Você não tem acesso a rodar a 475 (peça ao admin a permissão '
-                                                  '"Pagamentos CTRB: programar a 475").'}), 403
+            return jsonify({'ok': False, 'error': 'Você não tem acesso a rodar a 475 (peça a permissão "Pagamentos CTRB: '
+                                                  'programar a 475" no Admin → Acessos — vale também para admin).'}), 403
         d = request.get_json(silent=True) or {}
         try:
             pid = _comprov_db(lambda cur: cp.pedir_475(cur, d.get('tipo'), session.get('nome') or 'usuário'))

@@ -1051,12 +1051,14 @@ async function render475() {
   const d = P475.d, ult = (d.pedidos || [])[0], ativo = ult && (ult.status === 'fila' || ult.status === 'rodando');
   const visto = d.robo_visto_em, min = visto ? (Date.now() - new Date(visto).getTime()) / 60000 : null;
   const vivo = min != null && min < 3;
-  const podeEf = !!d.simulacao_valida && !ativo;
+  const podeEf = !!d.simulacao_valida && !ativo && d.dia_ok;
+  const forad = d.dia_ok ? '' : 'Só funciona na quarta-feira (horário de Brasília)';
   box.innerHTML = `<div class="p475-h"><b>Datas na 475 (SSW)</b>
       <span class="faint ${vivo ? '' : 'off'}">${visto ? `servidor da empresa perguntou ${ha(visto)}` : 'o servidor da empresa ainda não perguntou'}${vivo ? '' : ' — o pedido fica na fila até ele voltar'}</span>
       <span class="esp"></span>
-      <button class="btn-sm" data-p475="simular" ${ativo ? 'disabled' : ''} title="Lê a 475 e mostra quanto fica para a quinta — não muda nada">Simular</button>
-      <button class="btn-pri" data-p475="efetivar" ${podeEf ? '' : 'disabled'} title="${podeEf ? 'Muda as datas na 475' : 'Precisa de uma simulação OK da última hora (sem nada efetivado depois)'}">Efetivar</button></div>`
+      ${d.dia_ok ? '' : '<span class="faint" style="font-size:.72rem">só às quartas</span>'}
+      <button class="btn-sm" data-p475="simular" ${ativo || !d.dia_ok ? 'disabled' : ''} title="${forad || 'Lê a 475 e mostra quanto fica para a quinta — não muda nada'}">Simular</button>
+      <button class="btn-pri" data-p475="efetivar" ${podeEf ? '' : 'disabled'} title="${forad || (podeEf ? 'Muda as datas na 475' : 'Precisa de uma simulação OK da última hora (sem nada efetivado depois)')}">Efetivar</button></div>`
     + (ult ? p475Resultado(ult) : `<div class="p475-r faint">Nenhum pedido ainda. Simule para ver quanto fica para a quinta.</div>`)
     + ((d.pedidos || []).length > 1 ? `<div class="p475-hist">Antes: ${d.pedidos.slice(1, 5).map(p => `${p.tipo === 'efetivar' ? 'efetivar' : 'simular'} ${quandoUtc(p.em)} ${P475_ST[p.status] || p.status}${p.resumo && p.resumo.quinta_n != null ? ` (${p.resumo.quinta_n} · ${brlT((p.resumo.depois || p.resumo).quinta_valor, 0)})` : ''}`).join(' · ')}</div>` : '');
   if (ativo && S.v === 'comprov') P475.t = setTimeout(render475, 8000);

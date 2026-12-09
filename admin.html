@@ -551,6 +551,9 @@ const TODAS_PAGINAS = [
 // PAGINAS_VALIDAS do server.py — aba que falta aqui vira aba que NINGUÉM consegue
 // receber, porque só o admin passa pelo bypass. A Verda ficou de fora assim.
 const PAGINA_LABEL = Object.fromEntries(TODAS_PAGINAS.map(p => [p.key, p.label]));
+// 09/12/2026: flags que NAO vem com o perfil de admin — tem de ser marcadas, ate para admin (o botao da 475:
+// "nao quero que qualquer admin tenha; tenho diretor e dono que tem acesso, vamos deixar sem").
+const FLAGS_ATE_ADMIN = new Set(['pagamentos_ctrb_475']);
 
 function renderTable() {
   const tbody = document.getElementById('userTableBody');
@@ -566,6 +569,7 @@ function renderTable() {
     const paginas = u.paginas_permitidas || [];
     const abasBadges = isAdmin
       ? '<span style="color:var(--text-dim);font-size:0.75rem;">Todas (admin)</span>'
+        + paginas.filter(p => FLAGS_ATE_ADMIN.has(p)).map(p => ` <span class="badge badge-tipo">${PAGINA_LABEL[p] || p}</span>`).join('')
       : (paginas.map(p => `<span class="badge badge-tipo">${PAGINA_LABEL[p] || p}</span>`).join('') || '<span style="color:var(--text-dim);font-size:0.75rem;">Nenhuma</span>');
     const abasEdit = isAdmin ? '' : `<button class="edit-tipos-btn" onclick="openPaginasEditor(${u.id})" title="Editar abas">✏</button>`;
     return `
@@ -775,7 +779,7 @@ function abrirEditarAcesso(uid) {
   document.getElementById('eaTitulo').textContent = `Editar acesso — ${u.nome}`;
   document.getElementById('eaEmail').textContent = u.email;
   document.getElementById('eaAbas').innerHTML = TODAS_PAGINAS.map(p =>
-    `<label><input type="checkbox" class="ea-aba" value="${p.key}" ${paginas.includes(p.key) ? 'checked' : ''} ${isAdmin ? 'disabled' : ''}> ${p.label}</label>`).join('');
+    `<label><input type="checkbox" class="ea-aba" value="${p.key}" ${paginas.includes(p.key) ? 'checked' : ''} ${isAdmin && !FLAGS_ATE_ADMIN.has(p.key) ? 'disabled' : ''}> ${p.label}</label>`).join('');
   document.getElementById('eaTipos').innerHTML = TODOS_TIPOS.map(t =>
     `<label><input type="checkbox" class="ea-tipo" value="${t}" ${tipos.includes(t) ? 'checked' : ''}> ${t}</label>`).join('');
   document.getElementById('eaNotaAdmin').style.display = isAdmin ? 'block' : 'none';
@@ -808,6 +812,9 @@ async function salvarEditarAcesso() {
     if (!isAdmin) {
       const abas = [...document.querySelectorAll('#eaAbas .ea-aba:checked')].map(c => c.value);
       await patchUser(uid, { paginas_permitidas: abas });
+    } else {      // admin: so as flags que nao vem com o perfil; o resto da lista fica como estava
+      const flags = [...document.querySelectorAll('#eaAbas .ea-aba:checked')].map(c => c.value).filter(k => FLAGS_ATE_ADMIN.has(k));
+      await patchUser(uid, { paginas_permitidas: [...(u.paginas_permitidas || []).filter(k => !FLAGS_ATE_ADMIN.has(k)), ...flags] });
     }
     fecharEditarAcesso();
     await loadUsers();
@@ -827,7 +834,7 @@ async function salvarEditarAcesso() {
     <div class="field" style="margin-bottom:16px;">
       <label>Abas visíveis</label>
       <div class="tipo-checks" id="eaAbas"></div>
-      <small id="eaNotaAdmin" style="display:none;color:var(--text-dim);font-size:0.72rem;">Admin enxerga todas as abas automaticamente.</small>
+      <small id="eaNotaAdmin" style="display:none;color:var(--text-dim);font-size:0.72rem;">Admin enxerga todas as abas automaticamente — menos "Pagamentos CTRB: programar a 475", que tem de ser marcada (quem ganhar precisa sair e entrar de novo).</small>
     </div>
     <div class="field" style="margin-bottom:16px;">
       <label>Tipos de operação visíveis</label>
