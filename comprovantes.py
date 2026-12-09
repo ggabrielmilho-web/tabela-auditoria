@@ -234,6 +234,7 @@ ALTER TABLE comprov_cte ADD COLUMN IF NOT EXISTS situacao_em DATE;
 ALTER TABLE comprov_cte ADD COLUMN IF NOT EXISTS baixa_tipo TEXT;       -- scan (SSWScan) | manual (opção 038)
 ALTER TABLE comprov_cte ADD COLUMN IF NOT EXISTS recebido_por TEXT;     -- da baixa manual ("CARIMBO", "RUBRICA", nome)
 ALTER TABLE comprov_cte ADD COLUMN IF NOT EXISTS erro TEXT;             -- o robô não achou o CT-e ou a tela não abriu
+ALTER TABLE comprov_cte ADD COLUMN IF NOT EXISTS contagem JSONB;        -- 09/12/2026: a IA contou os canhotos com as fotos juntas
 -- cada imagem uma vez só (o mesmo carimbo pode valer para vários CT-e); o arquivo fica em pasta_imagens()
 CREATE TABLE IF NOT EXISTS comprov_imagem (
     sha256      TEXT PRIMARY KEY,

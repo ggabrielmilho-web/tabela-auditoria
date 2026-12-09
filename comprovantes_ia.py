@@ -299,7 +299,8 @@ def conferir(leituras, cte, exige):
             return 'canhoto_pendente', (f"falta o canhoto da NF de palete {nfp}" + (' (ou o vale palete)' if pal in PALETE_COM_VALE else '')
                                         + f" — {mot}")
         mot += (f" + {'canhoto' if nfp in canh else 'vale'} da NF de palete {nfp}" if not a_mais else
-                f" + {a_mais[0]} canhotos para {a_mais[1]} NF{'s' if a_mais[1] > 1 else ''} do CT-e: o a mais é o da NF de palete {nfp} (nº não legível)")
+                f" + {a_mais[0]} canhotos" + (f" em {a_mais[2]} fotos (contados juntos pela IA, sem repetir folha)" if a_mais[2] else '')
+                + f" para {a_mais[1]} NF{'s' if a_mais[1] > 1 else ''} do CT-e: o a mais é o da NF de palete {nfp} (nº não legível)")
     if cte.get('descarga'):
         if not any(l.get('recibos_descarga') for l in ls):
             brl = f"{float(cte['descarga']):,.2f}".replace(',', 'X').replace('.', ',').replace('X', '.')
@@ -314,19 +315,31 @@ PALETE_CONTAGEM = 'canhoto_vale_ou_contagem'
 PALETE_COM_VALE = ('canhoto_ou_vale', PALETE_CONTAGEM)
 
 
+def _contagem_por_foto(ls, nfs):
+    """(canhotos com o nº de uma NF de `nfs`, sem repetir; [canhotos sem nº legível de cada foto])."""
+    itens = [[x for x in (l.get('canhotos_nf') or []) + (l.get('formularios_nf') or [])] for l in ls]
+    com_n = {nf_de(x.get('numero')) for it in itens for x in it} & set(nfs)
+    return com_n, [sum(1 for x in it if not str(x.get('numero') or '').strip()) for it in itens]
+
+
 def _canhoto_a_mais(ls, cte, nfp):
-    """O canhoto da NF de palete pela contagem: (canhotos, NFs do CT-e) se as fotos têm ao menos um canhoto a mais que as
-    NFs do CT-e (lista do XML), ou None. Conta os canhotos com o nº de uma NF deste CT-e (sem repetir) + os sem nº legível
-    da foto que tem mais deles (não soma fotos: duas digitalizações da mesma folha contariam em dobro). Canhoto com o nº
-    de outra NF não conta."""
+    """O canhoto da NF de palete pela contagem: (canhotos, NFs do CT-e, fotos somadas) se as fotos têm ao menos um
+    canhoto a mais que as NFs do CT-e (lista do XML), ou None. Conta os canhotos com o nº de uma NF deste CT-e (sem
+    repetir) + os sem nº legível da foto que tem mais deles — não soma fotos: duas digitalizações da mesma folha
+    contariam em dobro. Com a CONTAGEM CONJUNTA (09/12/2026: a IA olhou todas as fotos juntas e contou os canhotos
+    distintos, sem repetir folha), soma as fotos, limitado ao que ela contou. Canhoto com o nº de outra NF não conta."""
     nfs = set(cte.get('nfs_xml') or ()) - {nfp}
     if not nfs:
         return None
-    itens = [[x for x in (l.get('canhotos_nf') or []) + (l.get('formularios_nf') or [])] for l in ls]
-    com_n = {nf_de(x.get('numero')) for it in itens for x in it} & nfs
-    sem_n = max((sum(1 for x in it if not str(x.get('numero') or '').strip()) for it in itens), default=0)
-    total = len(com_n) + sem_n
-    return (total, len(nfs)) if sem_n and total >= len(nfs) + 1 else None
+    com_n, por_foto = _contagem_por_foto(ls, nfs)
+    sem_n = max(por_foto, default=0)
+    total, fotos = len(com_n) + sem_n, 0
+    cont = cte.get('contagem') or {}
+    if isinstance(cont.get('canhotos_distintos'), int) and sum(1 for n in por_foto if n) >= 2:
+        junto = min(len(com_n) + sum(por_foto), cont['canhotos_distintos'])
+        if junto > total:
+            total, fotos = junto, sum(1 for n in por_foto if n)
+    return (total, len(nfs), fotos) if sem_n and total >= len(nfs) + 1 else None
 
 
 def _conferir_base(leituras, cte, exige):
@@ -579,14 +592,24 @@ def ctes_a_conferir(cur, ctrcs=None):
     """CT-e com comprovante cujas imagens já foram todas lidas pela IA, com o veredito atual e a lista de NFs do XML.
     Todos, não só os sem veredito: a comparação é código, e quando ela melhora o veredito de quem já foi lido muda
     junto. `ctrcs`: só esses (a lista de NFs de um CT-e acabou de chegar)."""
-    cur.execute("""SELECT c.ctrc, c.veredito, c.motivo, array_agg(i.leitura) AS leituras, c.nfs
+    cur.execute("""SELECT c.ctrc, c.veredito, c.motivo, array_agg(i.leitura) AS leituras, c.nfs, c.imagens, c.contagem
                      FROM comprov_cte c JOIN comprov_imagem i ON i.sha256 = ANY(c.imagens)
                     WHERE cardinality(c.imagens) > 0""" +      # 08/12/2026: foto de ocorrência também (sem o link)
                 ("" if ctrcs is None else " AND c.ctrc = ANY(%s)") + """
-                    GROUP BY c.ctrc, c.veredito, c.motivo, c.nfs
+                    GROUP BY c.ctrc, c.veredito, c.motivo, c.nfs, c.imagens, c.contagem
                    HAVING bool_and(i.leitura IS NOT NULL)""", () if ctrcs is None else (sorted(ctrcs),))
     return [(r[0], r[1], r[2], [l if isinstance(l, dict) else json.loads(l) for l in r[3]],
-             r[4] if r[4] is None or isinstance(r[4], list) else json.loads(r[4])) for r in cur.fetchall()]
+             r[4] if r[4] is None or isinstance(r[4], list) else json.loads(r[4]), contagem_em_vigor(r[6], r[5]))
+            for r in cur.fetchall()]
+
+
+def contagem_em_vigor(cont, imagens):
+    """A contagem conjunta gravada, se foi feita com estas mesmas fotos e nesta versão (foto nova = conta de novo)."""
+    if isinstance(cont, str):
+        cont = json.loads(cont)
+    if not cont or cont.get('v') != VERSAO_CONTAGEM or sorted(cont.get('imagens') or []) != sorted(imagens or []):
+        return None
+    return cont
 
 
 def precisa_v5(e, r):
@@ -601,7 +624,7 @@ def conferir_cur(cur, pacote, regs, grupos, ctrcs=None):
     cur.execute("SELECT to_regclass('comprov_palete_local')")       # a tabela nasce no 1º acesso do painel
     r = cur.fetchone()
     locais = cp.palete_locais(cur) if r and r[0] else {}
-    for ctrc, v_atual, mot_atual, leituras, nfs in ctes_a_conferir(cur, ctrcs):
+    for ctrc, v_atual, mot_atual, leituras, nfs, cont in ctes_a_conferir(cur, ctrcs):
         e = pacote['ctes'].get(ctrc)
         if not e:                                    # sem o CT-e no BI não há NF nem DACTE para comparar
             continue
@@ -619,11 +642,121 @@ def conferir_cur(cur, pacote, regs, grupos, ctrcs=None):
             # antiga misturava formulário e canhoto e poderia liberar com um canhoto comum
             v, mot = None, 'aguardando a releitura da IA (formulário por NF)'
         else:
-            v, mot = conferir(leituras, {**e, **ctx, 'nfs_xml': cp.nfs_canhoto(nfs) if nfs is not None else None}, exige)
+            v, mot = conferir(leituras, {**e, **ctx, 'nfs_xml': cp.nfs_canhoto(nfs) if nfs is not None else None,
+                                         'contagem': cont}, exige)
         if (v, (mot or '')[:300]) != (v_atual, mot_atual):
             gravar_veredito(cur, ctrc, v, mot)
             out[v] = out.get(v, 0) + 1
     return out
+
+
+# ── a contagem conjunta (09/12/2026) ──────────────────────────────────────────────────────────────────
+# A IA lê uma foto por vez e não sabe se duas fotos são a mesma folha. Quando o canhoto do palete só fecha somando os
+# canhotos de várias fotos (opção de palete "1 canhoto a mais"), ela recebe as fotos com canhoto JUNTAS numa chamada e
+# conta os canhotos distintos, apontando as fotos que repetem folha. Uma vez por conjunto de fotos (foto nova = de novo).
+VERSAO_CONTAGEM = 1
+MAX_FOTOS_CONTAGEM = 8                          # mais que isso numa chamada pesa demais: fica para a conferência à mão
+LIMITE_CONTAGEM = 20                            # CT-e por rodada
+
+PROMPT_CONTAGEM = """As {n} imagens acima são comprovantes de entrega anexados ao MESMO conhecimento de transporte (fotos ou
+digitalizações). Lendo cada imagem sozinha, foram contados estes canhotos de nota fiscal: {por}.
+
+Responda olhando as imagens JUNTAS:
+- repeticoes: cada caso em que uma imagem mostra a MESMA folha de papel (inteira ou um pedaço) que outra — a mesma
+  folha digitalizada ou fotografada de novo, ou um close de um trecho que já aparece em outra imagem. Compare o
+  conteúdo: datas e horas escritas, assinaturas, carimbos, a posição e a ordem das faixas de canhoto, dobras, manchas,
+  cortes e grampos. Folhas DIFERENTES com canhotos parecidos (mesma data, mesma assinatura, mesmo carimbo — comum numa
+  entrega com muitas notas) NÃO são repetição. Sem repetição, lista vazia.
+- canhotos_por_imagem: quantos canhotos de nota fiscal há em cada imagem, na ordem (cada faixa "RECEBEMOS DE … OS
+  PRODUTOS CONSTANTES DA NOTA FISCAL" colada, grampeada ou sobreposta conta como um canhoto).
+- canhotos_distintos: quantos canhotos DIFERENTES há somando todas as imagens, contando uma vez só o canhoto que
+  aparece em mais de uma imagem.
+- observacao: uma frase com o que você viu."""
+
+ESQUEMA_CONTAGEM = {
+    'type': 'object',
+    'properties': {
+        'repeticoes': {'type': 'array', 'items': {
+            'type': 'object', 'properties': {'imagem': {'type': 'integer'}, 'repete': {'type': 'integer'},
+                                             'o_que': {'type': 'string'}},
+            'required': ['imagem', 'repete', 'o_que'], 'additionalProperties': False}},
+        'canhotos_por_imagem': {'type': 'array', 'items': {'type': 'integer'}},
+        'canhotos_distintos': {'type': 'integer'},
+        'observacao': {'type': 'string'},
+    },
+    'required': ['repeticoes', 'canhotos_por_imagem', 'canhotos_distintos', 'observacao'],
+    'additionalProperties': False,
+}
+
+
+def contar_juntas(client, imagens, por_foto):
+    """UMA chamada com as fotos (bytes JPEG) de um CT-e → {repeticoes, canhotos_por_imagem, canhotos_distintos, …},
+    com `v`, `_modelo` e `_uso`; recusa → {'_recusa': ...}."""
+    conteudo = []
+    for i, b in enumerate(imagens, 1):
+        conteudo += [{'type': 'text', 'text': f'Imagem {i}:'}, _bloco(base64.b64encode(b).decode())]
+    por = '; '.join(f'imagem {i}: {n}' for i, n in enumerate(por_foto, 1))
+    conteudo.append({'type': 'text', 'text': PROMPT_CONTAGEM.format(n=len(imagens), por=por)})
+    r = client.beta.messages.create(
+        model=MODELO, max_tokens=4000,
+        betas=['server-side-fallback-2026-07-01'], fallbacks='default',
+        output_config={'effort': ESFORCO, 'format': {'type': 'json_schema', 'schema': ESQUEMA_CONTAGEM}},
+        messages=[{'role': 'user', 'content': conteudo}])
+    uso = {'entrada': r.usage.input_tokens, 'saida': r.usage.output_tokens}
+    if r.stop_reason == 'refusal':
+        cat = getattr(r.stop_details, 'category', None) if r.stop_details else None
+        return {'_recusa': cat or 'sem categoria', 'v': VERSAO_CONTAGEM, '_modelo': r.model, '_uso': uso}
+    d = json.loads(next((x.text for x in r.content if x.type == 'text'), ''))
+    d.update(v=VERSAO_CONTAGEM, _modelo=r.model, _uso=uso)
+    return d
+
+
+def contagens_a_fazer(cur, pacote, regs, grupos, ctrcs, limite=LIMITE_CONTAGEM):
+    """Os CT-e que precisam da contagem conjunta: palete "1 canhoto a mais", a conferência travada SÓ por falta do
+    canhoto da NF de palete, canhotos em 2 ou mais fotos e a soma das fotos fecharia a conta (a foto com mais canhotos,
+    sozinha, não fecha) — sem contagem em vigor. → [(ctrc, [(sha, arquivo, canhotos sem nº)], todas as imagens)]"""
+    import comprovantes as cp
+    if not ctrcs:
+        return []
+    cur.execute("SELECT to_regclass('comprov_palete_local')")
+    r = cur.fetchone()
+    locais = cp.palete_locais(cur) if r and r[0] else {}
+    out = []
+    for ctrc, _v, _m, leituras, nfs, cont in ctes_a_conferir(cur, ctrcs):
+        e = pacote['ctes'].get(ctrc)
+        if cont or not e or nfs is None:
+            continue
+        ctx = cp.contexto_conferencia(e, regs, grupos, locais)
+        nfp = nf_de(ctx.get('nf_palete'))
+        if ctx.get('palete') != PALETE_CONTAGEM or not nfp:
+            continue
+        base = {**e, **ctx, 'nfs_xml': cp.nfs_canhoto(nfs)}
+        v, mot = conferir(leituras, base, cp.exige_do_cte(e, regs, grupos))
+        if v != 'canhoto_pendente' or not mot.startswith('falta o canhoto da NF de palete'):
+            continue
+        nfs_ct = set(base['nfs_xml'] or ()) - {nfp}
+        ls = [l for l in leituras if l and not l.get('_recusa') and not l.get('_erro')]
+        com_n, por_foto = _contagem_por_foto(ls, nfs_ct)
+        if not nfs_ct or sum(1 for n in por_foto if n) < 2 or len(com_n) + sum(por_foto) < len(nfs_ct) + 1:
+            continue
+        cur.execute("SELECT imagens FROM comprov_cte WHERE ctrc = %s", (ctrc,))
+        imagens = list(cur.fetchone()[0] or [])
+        cur.execute("SELECT sha256, arquivo, leitura FROM comprov_imagem WHERE sha256 = ANY(%s)", (imagens,))
+        fotos = []
+        for sha, arq, lt in cur.fetchall():
+            lt = lt if isinstance(lt, dict) else json.loads(lt or '{}')
+            n = sum(1 for x in (lt.get('canhotos_nf') or []) + (lt.get('formularios_nf') or []))
+            if n:
+                fotos.append((sha, arq, n))
+        if 2 <= len(fotos) <= MAX_FOTOS_CONTAGEM:
+            out.append((ctrc, sorted(fotos), imagens))
+        if len(out) >= limite:
+            break
+    return out
+
+
+def gravar_contagem(cur, ctrc, cont):
+    cur.execute("UPDATE comprov_cte SET contagem = %s WHERE ctrc = %s", (json.dumps(cont, ensure_ascii=False), ctrc))
 
 
 def conferir_lidos(get_db, pacote, regs, grupos):
@@ -646,7 +779,7 @@ def rodar(get_db, pacote, regs, grupos, limite=40, client=None, log=print):
     imagens lidas. Precisa de ANTHROPIC_API_KEY (ou outra credencial do SDK) só se houver imagem a ler. → resumo."""
     import comprovantes as cp
     conn = get_db()
-    tot = {'imagens': 0, 'recusas': 0, 'erros': 0, 'entrada': 0, 'saida': 0, 'vereditos': {}}
+    tot = {'imagens': 0, 'recusas': 0, 'erros': 0, 'entrada': 0, 'saida': 0, 'contagens': 0, 'vereditos': {}}
     try:
         with conn.cursor() as cur:
             pendentes = imagens_a_ler(cur, limite, ctes_da_fila(pacote, regs, grupos),
@@ -669,6 +802,39 @@ def rodar(get_db, pacote, regs, grupos, limite=40, client=None, log=print):
             tot['saida'] += leitura['_uso']['saida']
             with conn.cursor() as cur:
                 gravar_leitura_ia(cur, sha, leitura)
+            conn.commit()
+        # 09/12/2026: a contagem conjunta (as fotos de um CT-e juntas) — depois das leituras desta rodada. Um erro aqui
+        # não derruba a rodada (as leituras e os vereditos seguem)
+        try:
+            with conn.cursor() as cur:
+                cands = contagens_a_fazer(cur, pacote, regs, grupos,
+                                          ctes_da_fila(pacote, regs, grupos, so=lambda e, r: r.get('palete') == PALETE_CONTAGEM))
+        except Exception as e:
+            conn.rollback()
+            cands = []
+            tot['erros'] += 1
+            log(f'comprovantes_ia: contagem conjunta: {e.__class__.__name__}: {str(e)[:160]}')
+        if cands and client is None:
+            import anthropic
+            client = anthropic.Anthropic()
+        for ctrc, fotos, imagens in cands:
+            try:
+                bs = []
+                for _sha, arq, _n in fotos:
+                    with open(os.path.join(cp.pasta_imagens(), arq), 'rb') as fh:
+                        bs.append(fh.read())
+                cont = contar_juntas(client, bs, [n for _s, _a, n in fotos])
+            except Exception as e:
+                tot['erros'] += 1
+                log(f'comprovantes_ia: contagem {ctrc}: {e.__class__.__name__}: {str(e)[:160]}')
+                continue
+            cont['imagens'] = sorted(imagens)
+            cont['fotos'] = [s for s, _a, _n in fotos]
+            tot['contagens'] += 1
+            tot['entrada'] += cont['_uso']['entrada']
+            tot['saida'] += cont['_uso']['saida']
+            with conn.cursor() as cur:
+                gravar_contagem(cur, ctrc, cont)
             conn.commit()
     finally:
         conn.close()
