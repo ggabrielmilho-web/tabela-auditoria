@@ -287,17 +287,40 @@ def conferir(leituras, cte, exige):
     pal, nfp = cte.get('palete'), nf_de(cte.get('nf_palete'))
     if pal and nfp and exige != 'cte':     # só o CT-e (destino próprio, Só DACTE): o canhoto de palete não é cobrado
         canh = {nf_de(x.get('numero')) for l in ls for x in (l.get('canhotos_nf') or []) + (l.get('formularios_nf') or [])}
-        vale = any(l.get('vales_palete') for l in ls)
-        if nfp not in canh and not (pal == 'canhoto_ou_vale' and vale):
-            return 'canhoto_pendente', (f"falta o canhoto da NF de palete {nfp}" + (' (ou o vale palete)' if pal == 'canhoto_ou_vale' else '')
+        vale = any(l.get('vales_palete') for l in ls) and pal in PALETE_COM_VALE
+        a_mais = _canhoto_a_mais(ls, cte, nfp) if pal == PALETE_CONTAGEM and nfp not in canh and not vale else None
+        if nfp not in canh and not vale and not a_mais:
+            return 'canhoto_pendente', (f"falta o canhoto da NF de palete {nfp}" + (' (ou o vale palete)' if pal in PALETE_COM_VALE else '')
                                         + f" — {mot}")
-        mot += f" + {'canhoto' if nfp in canh else 'vale'} da NF de palete {nfp}"
+        mot += (f" + {'canhoto' if nfp in canh else 'vale'} da NF de palete {nfp}" if not a_mais else
+                f" + {a_mais[0]} canhotos para {a_mais[1]} NF{'s' if a_mais[1] > 1 else ''} do CT-e: o a mais é o da NF de palete {nfp} (nº não legível)")
     if cte.get('descarga'):
         if not any(l.get('recibos_descarga') for l in ls):
             brl = f"{float(cte['descarga']):,.2f}".replace(',', 'X').replace('.', ',').replace('X', '.')
             return 'canhoto_pendente', f"falta o recibo de descarga (descarga paga R$ {brl}) — {mot}"
         mot += ' + recibo de descarga'
     return 'ok', mot
+
+
+# A opção de palete do cliente (comprovantes.PALETE) que aceita o vale e a que aceita "1 canhoto a mais" (09/12/2026,
+# Nestlé: a folha traz o DACTE e um canhoto por NF + o do palete, todos sem o nº legível — "veio um canhoto a mais")
+PALETE_CONTAGEM = 'canhoto_vale_ou_contagem'
+PALETE_COM_VALE = ('canhoto_ou_vale', PALETE_CONTAGEM)
+
+
+def _canhoto_a_mais(ls, cte, nfp):
+    """O canhoto da NF de palete pela contagem: (canhotos, NFs do CT-e) se as fotos têm ao menos um canhoto a mais que as
+    NFs do CT-e (lista do XML), ou None. Conta os canhotos com o nº de uma NF deste CT-e (sem repetir) + os sem nº legível
+    da foto que tem mais deles (não soma fotos: duas digitalizações da mesma folha contariam em dobro). Canhoto com o nº
+    de outra NF não conta."""
+    nfs = set(cte.get('nfs_xml') or ()) - {nfp}
+    if not nfs:
+        return None
+    itens = [[x for x in (l.get('canhotos_nf') or []) + (l.get('formularios_nf') or [])] for l in ls]
+    com_n = {nf_de(x.get('numero')) for it in itens for x in it} & nfs
+    sem_n = max((sum(1 for x in it if not str(x.get('numero') or '').strip()) for it in itens), default=0)
+    total = len(com_n) + sem_n
+    return (total, len(nfs)) if sem_n and total >= len(nfs) + 1 else None
 
 
 def _conferir_base(leituras, cte, exige):
@@ -581,7 +604,7 @@ def conferir_cur(cur, pacote, regs, grupos, ctrcs=None):
             continue
         ctx = cp.contexto_conferencia(e, regs, grupos, locais)
         velhas = any(int(l.get('_v') or 1) < VERSAO_V5 for l in leituras if l and not l.get('_recusa'))
-        if velhas and (ctx['descarga'] or ctx['palete'] == 'canhoto_ou_vale'):
+        if velhas and (ctx['descarga'] or ctx['palete'] in PALETE_COM_VALE):
             # 08/12/2026: a leitura de antes da v5 não traz o recibo de descarga nem o vale palete — sem veredito até
             # a releitura (aparece "processando")
             v, mot = None, 'aguardando a releitura da IA (palete/recibo de descarga)'

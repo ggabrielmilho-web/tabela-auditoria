@@ -694,7 +694,8 @@ def regras(cur):
 
 TEXTO_HIST = {**EXIGE, 'manifesto_sim': 'Manifesto assinado vale', 'manifesto_nao': 'Manifesto não vale',
               **{f'palete:{k}': f'Palete: {v}' for k, v in {'nao': 'não tem', 'canhoto': 'canhoto da NF de palete',
-                                                         'canhoto_ou_vale': 'canhoto ou vale'}.items()},
+                                                         'canhoto_ou_vale': 'canhoto ou vale',
+                                                         'canhoto_vale_ou_contagem': 'canhoto, vale ou 1 canhoto a mais'}.items()},
               'palete_local:True': 'Palete por local de descarga', 'palete_local:False': 'Palete sem local de descarga',
               'destino_proprio_cte:True': 'Destino próprio: sem palete (transferência)', 'destino_proprio_cte:False': 'Destino próprio: regra normal'}
 
@@ -1198,7 +1199,8 @@ def painel(pacote, regs, leit, hist, grupos=None, hoje=None, quinta=None, cl=Non
 
 # ── palete, recibo de descarga e destino (08/12/2026, a planilha COMPROVANTES do usuário) ─────────────────────────
 # Por cliente, além da regra `exige`:
-#   palete       'nao' | 'canhoto' | 'canhoto_ou_vale' — a NF de palete que viaja FORA do CT-e vem citada na observação
+#   palete       'nao' | 'canhoto' | 'canhoto_ou_vale' | 'canhoto_vale_ou_contagem' (09/12: ou 1 canhoto a mais que as NFs
+#                do CT-e, nº não legível) — a NF de palete que viaja FORA do CT-e vem citada na observação
 #                do CT-e (BI); quando citada, exige o canhoto dela (ou o vale palete);
 #   palete_local o palete vai DENTRO do CT-e (uma das NFs): a regra é a do local de descarga (`comprov_palete_local`):
 #                'fica_canhoto' = canhoto de todas as NFs (como sempre); 'devolve' / 'fica_vale' = o comprovante do
@@ -1207,7 +1209,9 @@ def painel(pacote, regs, leit, hist, grupos=None, hoje=None, quinta=None, cl=Non
 #                (com a regra "NF ou CT-e": o DACTE ou os canhotos) e nunca o palete (09/12/2026).
 # Recibo de descarga: se houve descarga paga a terceiro (477, evento 5100) para o CT-e, o recibo tem de vir — para
 # qualquer cliente que exija comprovante.
-PALETE = {'nao': 'Não tem', 'canhoto': 'Canhoto da NF de palete', 'canhoto_ou_vale': 'Canhoto da NF de palete ou vale'}
+PALETE = {'nao': 'Não tem', 'canhoto': 'Canhoto da NF de palete', 'canhoto_ou_vale': 'Canhoto da NF de palete ou vale',
+          # 09/12/2026 (Nestlé): o canhoto do palete sem o nº legível — vale se a folha tem um canhoto a mais que as NFs
+          'canhoto_vale_ou_contagem': 'Canhoto da NF de palete, vale ou 1 canhoto a mais'}
 LOCAL_PALETE = {'fica_canhoto': 'Fica com os pallets: canhoto assinado e carimbado',
                 'fica_vale': 'Fica com os pallets: emite vale', 'devolve': 'Devolve os pallets no ato'}
 
