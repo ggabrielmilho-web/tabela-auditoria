@@ -696,7 +696,7 @@ TEXTO_HIST = {**EXIGE, 'manifesto_sim': 'Manifesto assinado vale', 'manifesto_na
               **{f'palete:{k}': f'Palete: {v}' for k, v in {'nao': 'não tem', 'canhoto': 'canhoto da NF de palete',
                                                          'canhoto_ou_vale': 'canhoto ou vale'}.items()},
               'palete_local:True': 'Palete por local de descarga', 'palete_local:False': 'Palete sem local de descarga',
-              'destino_proprio_cte:True': 'Destino próprio: só o CT-e', 'destino_proprio_cte:False': 'Destino próprio: regra normal'}
+              'destino_proprio_cte:True': 'Destino próprio: sem palete (transferência)', 'destino_proprio_cte:False': 'Destino próprio: regra normal'}
 
 
 def historico(cur, raiz=None, limite=400):
@@ -1203,7 +1203,8 @@ def painel(pacote, regs, leit, hist, grupos=None, hoje=None, quinta=None, cl=Non
 #   palete_local o palete vai DENTRO do CT-e (uma das NFs): a regra é a do local de descarga (`comprov_palete_local`):
 #                'fica_canhoto' = canhoto de todas as NFs (como sempre); 'devolve' / 'fica_vale' = o comprovante do
 #                palete fica no físico (carimbo de devolução no verso / vale) — aceita o CT-e com UMA NF a menos;
-#   destino_proprio_cte  destino com a mesma raiz do pagador (transferência, retorno de pallets) = só o CT-e assinado.
+#   destino_proprio_cte  destino com a mesma raiz do pagador (transferência, retorno de pallets) = só o CT-e assinado
+#                (com a regra "NF ou CT-e": o DACTE ou os canhotos) e nunca o palete (09/12/2026).
 # Recibo de descarga: se houve descarga paga a terceiro (477, evento 5100) para o CT-e, o recibo tem de vir — para
 # qualquer cliente que exija comprovante.
 PALETE = {'nao': 'Não tem', 'canhoto': 'Canhoto da NF de palete', 'canhoto_ou_vale': 'Canhoto da NF de palete ou vale'}
@@ -1250,23 +1251,33 @@ def palete_locais(cur):
     return {r[0]: r[1] for r in cur.fetchall()}
 
 
+def destino_proprio(e, regs, grupos=None):
+    """O cliente tem `destino_proprio_cte` e o destinatário deste CT-e tem a mesma raiz do pagador (transferência,
+    retorno de pallets)."""
+    r = regs.get(chave_cliente(e.get('cnpj'), e.get('pag'), grupos)) or {}
+    pag, dest = re.sub(r'\D', '', str(e.get('cnpj') or ''))[:8], str(e.get('dest') or '')[:8]
+    return bool(r.get('destino_proprio_cte') and pag and dest
+                and (grupos or {}).get(dest, dest) == (grupos or {}).get(pag, pag))
+
+
 def exige_do_cte(e, regs, grupos=None):
     """A regra que vale para ESTE CT-e: a do cliente pagador; com `destino_proprio_cte`, o CT-e cujo destinatário tem a
-    mesma raiz do pagador (transferência, retorno de pallets) só precisa do CT-e assinado."""
-    ch = chave_cliente(e.get('cnpj'), e.get('pag'), grupos)
-    ex = _exige_de(ch, regs)
-    r = regs.get(ch) or {}
-    pag, dest = re.sub(r'\D', '', str(e.get('cnpj') or ''))[:8], str(e.get('dest') or '')[:8]
-    if ex != 'nenhum' and r.get('destino_proprio_cte') and pag and dest and (grupos or {}).get(dest, dest) == (grupos or {}).get(pag, pag):
-        return 'cte'
+    mesma raiz do pagador (transferência, retorno de pallets) só precisa do CT-e assinado — ou, se o cliente aceita
+    "NF ou CT-e", o DACTE ou os canhotos (09/12/2026, Nestlé: "canhoto ou DACTE para todas as cargas"). Destino próprio
+    nunca cobra o palete (`contexto_conferencia`)."""
+    ex = _exige_de(chave_cliente(e.get('cnpj'), e.get('pag'), grupos), regs)
+    if ex != 'nenhum' and destino_proprio(e, regs, grupos):
+        return ex if ex == 'nf_ou_cte' else 'cte'
     return ex
 
 
 def contexto_conferencia(e, regs, grupos=None, locais=None):
     """O que a conferência da imagem precisa saber do CT-e além da NF e do DACTE: palete, local de descarga e
-    descarga paga."""
+    descarga paga. O canhoto do palete é da venda ao cliente: no destino próprio (transferência) não é cobrado."""
     r = regs.get(chave_cliente(e.get('cnpj'), e.get('pag'), grupos)) or {}
     pal = r.get('palete') or 'nao'
+    if destino_proprio(e, regs, grupos):
+        pal = 'nao'
     return {'palete': pal if pal != 'nao' and e.get('nf_palete') else None,
             'nf_palete': e.get('nf_palete'),
             'local_palete': (locais or {}).get(str(e.get('dest') or '')) if r.get('palete_local') else None,
