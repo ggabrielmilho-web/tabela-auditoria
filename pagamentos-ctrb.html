@@ -682,7 +682,7 @@ function renderKpis() {
     card('', 'Saldo pendente no 477', brl(sal.reduce((t, f) => t + f.valor, 0), 0), `${sal.length} saldos não pagos`, 'saldos',
          'Todo saldo de CTRB programado no 477 e ainda não pago, de qualquer data.'),
     card(lib && lib.n ? 'ok' : '', `Liberado · ${diaSem(S.painel.quinta)}`, lib ? brl(lib.v, 0) : '<span class="sk">R$ 000.000</span>',
-         lib ? `${lib.n} saldos${cxLote() ? ' · lote fechado' : ' com o comprovante ok'}${lib.n7 ? ` · + ${lib.n7} para a quinta seguinte` : ''}` : 'lendo os comprovantes…', 'saldos-ok',
+         lib ? `${lib.n} saldos com o comprovante ok${lib.n7 ? ` · + ${lib.n7} para a quinta seguinte` : ''}` : 'lendo os comprovantes…', 'saldos-ok',
          'Comprovante de todos os CT-e conferido e sem caso aberto: vão para a próxima quinta (respeitando a regra dos 7 dias).'),
     card(k.segurar.n ? 'alerta' : 'ok', 'Segurar', brl(k.segurar.valor, 0), `${k.segurar.n} parcelas em ${k.segurar.casos} casos`, 'fila-vermelho',
          'A viagem já saiu (ou vai passar do devido) por outro CTRB: cancelar a parcela no 477 antes de pagar.'),
@@ -938,14 +938,9 @@ const CX_NIV = { incompleto: 'amarelo', segurado: 'vermelho', bloqueado: 'vermel
 const cxLib = g => g === 'ok' || g === 'ok7' || g === 'manual';
 const CX_EST_CTE = { ok: 'verde', incompleto: 'amarelo', nao_chegou: 'vermelho', processando: 'cinza' };
 function cxSegurado(s) { const f = (S.painel.fila || []).find(x => x.lanc === s.lanc); return !!f && f.sinal === 'vermelho'; }
-// 08/12/2026: o lote da quinta fecha na terça às 18:00 — depois disso só o que estava no lote vai para a quinta
-function cxLote() {
-  const d = S.comp.dados, l = d && d.lote;
-  if (!l) return null;
-  if (!l._set) l._set = new Set(l.chaves || []);
-  return l;
-}
-const cxChave = s => String(s.ctrb || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase() + '|' + (s.lanc || '');
+// 08/12/2026: a lista do lote gravada na quarta 08:00. 09/12/2026 (usuário): ela é só REGISTRO — o corte de terça
+// 18:00 trava o comprovante lançado no SSW depois dele (`comp_em`), não a lista: regra de cliente mudada, releitura da IA
+// ou bloqueio depois do fechamento continuam valendo para a quinta
 function cxEstado(s) {
   s._corte = false;
   const lib = s.liberacao || {};
@@ -954,8 +949,7 @@ function cxEstado(s) {
   if (s.estado !== 'ok') return s.estado;
   if (cxSegurado(s)) return 'segurado';
   if (s.pode_sair && s.pode_sair > S.painel.quinta && !lib['7dias']) return 'ok7';
-  const l = cxLote(), d = S.comp.dados;
-  if (l) { if (!l._set.has(cxChave(s))) { s._corte = true; return 'ok7'; } return 'ok'; }   // lista gravada (quarta 08:00)
+  const d = S.comp.dados;
   if (d.corte && s.comp_em && s.comp_em > d.corte) { s._corte = true; return 'ok7'; }        // lançado no SSW depois do corte
   return 'ok';
 }
@@ -987,8 +981,9 @@ async function renderComprov() {
   S.comp.ab = S.comp.ab || { c: new Set(), e: new Set(), ok: new Set() };
   const lt = d.lote, ct = d.corte ? `${diaSem(d.corte)} às ${d.corte.slice(11, 16)}` : '';
   const fx = d.fechamento ? `${diaSem(d.fechamento)} às ${d.fechamento.slice(11, 16)}` : '';
-  const rod = (lt ? `lote de ${diaSem(S.painel.quinta)} fechado ${quandoUtc(lt.fechado_em)}: ${lt.n} saldos, ${brlT(lt.valor, 0)} · `
-                  : (ct ? `lote de ${diaSem(S.painel.quinta)}: vale o comprovante lançado no SSW até ${ct}; a lista é gravada ${fx} · ` : ''))
+  const rod = (ct ? `lote de ${diaSem(S.painel.quinta)}: vale o comprovante lançado no SSW até ${ct}` : '')
+    + (lt ? `; lista gravada ${quandoUtc(lt.fechado_em)} (registro): ${lt.n} saldos, ${brlT(lt.valor, 0)} · `
+          : (ct ? `; a lista é gravada ${fx} · ` : ''))
     + (d.robo_ligado ? `SSW lido ${ha(d.ultima_leitura)}${d.fotos_ia ? ` · ${d.fotos_ia} fotos lidas pela IA` : ''}` : 'robô do SSW desligado');
   box.innerHTML = `<div class="bloco"><div class="bloco-h"><h2>Saldos pendentes no 477</h2></div>
     <div id="cxRes"></div>
@@ -1003,10 +998,11 @@ function renderCxLista() {
   const por = {}; CX_ORD.forEach(g => por[g] = todos.filter(x => x.g === g));
   const f = F.cxf || 'todos';
   const q2 = addDias(S.painel.quinta, 7);
-  const LT = cxLote(), corteTxt = d.corte ? `${diaSem(d.corte)} ${d.corte.slice(11, 16)}` : '';
-  const dest = g => g === 'ok' ? (LT ? `lote fechado ${corteTxt}` : `vão para ${diaSem(S.painel.quinta)} · fecha ${corteTxt}`)
-    : (g === 'ok7' ? (LT ? 'regra dos 7 dias e depois do corte' : 'regra dos 7 dias') : (g === 'manual' ? 'na data escolhida por quem liberou' : `vão para ${diaSem(q2)}`));
-  const tit = g => g === 'ok' ? `Liberado · ${diaSem(S.painel.quinta)}${LT ? ' · lote fechado' : ''}` : (g === 'ok7' ? `Liberado · ${diaSem(q2)}` : CX_TXT[g]);
+  const corteTxt = d.corte ? `${diaSem(d.corte)} ${d.corte.slice(11, 16)}` : '';
+  const depCorte = por.ok7.some(x => x.s._corte);
+  const dest = g => g === 'ok' ? `vão para ${diaSem(S.painel.quinta)} · comprovante no SSW até ${corteTxt}`
+    : (g === 'ok7' ? (depCorte ? 'regra dos 7 dias e comprovante depois do corte' : 'regra dos 7 dias') : (g === 'manual' ? 'na data escolhida por quem liberou' : `vão para ${diaSem(q2)}`));
+  const tit = g => g === 'ok' ? `Liberado · ${diaSem(S.painel.quinta)}` : (g === 'ok7' ? `Liberado · ${diaSem(q2)}` : CX_TXT[g]);
   $('#cxRes').innerHTML = `<div class="cp-res cx-res">${CX_ORD.map(g => {
     const v = por[g].reduce((t, x) => t + x.s.valor, 0);
     return `<button class="cp-card cx-card ${g} ${f === g ? 'on' : ''}" data-cxf="${g}"><b>${tit(g)}</b><div class="v">${por[g].length} <small>CTRB</small></div><div class="s">${brlT(v, 0)} · ${dest(g)}</div></button>`;
@@ -1046,7 +1042,7 @@ function cxTexto(s, g) {
 }
 function cxTitulo(g, s) {
   if (g === 'manual') return `Liberado ${dia(((s && s.liberacao) || {}).manual ? s.liberacao.manual.data : '')} (exceção)`;
-  if (g === 'ok') return `Liberado ${dia(S.painel.quinta)}${cxLote() ? ' (lote fechado)' : ''}`;
+  if (g === 'ok') return `Liberado ${dia(S.painel.quinta)}`;
   if (g === 'ok7') return `Liberado ${dia(addDias(S.painel.quinta, 7))} (${s && s._corte ? 'depois do corte' : 'regra dos 7 dias'})`;
   return CX_TXT[g];
 }

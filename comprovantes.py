@@ -1494,8 +1494,11 @@ def liberados_do_lote(saldos, quinta, segurados_lanc=()):
 # liberado da quinta → a quinta (de qualquer data: "o painel manda"); bloqueado com data vencida → não mexe; o resto
 # (bloqueado inclusive) com data antes da quinta seguinte → a quinta seguinte; na quinta seguinte ou depois → não mexe.
 def card_do_saldo(s, quinta, segurados_lanc=(), lote_chaves=None, corte=None):
-    """'ok' (liberado na quinta) · 'ok7' (liberado só na seguinte: regra dos 7 dias / depois do corte / fora do lote
-    gravado) · 'bloqueado' · 'segurado' · o estado do comprovante (incompleto, nao_chegou, processando, sem_cte)."""
+    """'ok' (liberado na quinta) · 'ok7' (liberado só na seguinte: regra dos 7 dias / comprovante lançado no SSW depois
+    do corte) · 'bloqueado' · 'segurado' · o estado do comprovante (incompleto, nao_chegou, processando, sem_cte).
+    09/12/2026 (usuário): o corte trava o COMPROVANTE que chega depois de terça 18:00, não a lista — regra de cliente
+    mudada, releitura da IA ou bloqueio depois do fechamento continuam valendo para a quinta. `lote_chaves` (a lista
+    gravada na quarta 08:00) fica só como registro e não decide mais o card."""
     lib = s.get('liberacao') or {}
     if 'manual' in lib:
         return 'manual'                              # 08/12/2026: a exceção passa por cima de tudo
@@ -1508,8 +1511,6 @@ def card_do_saldo(s, quinta, segurados_lanc=(), lote_chaves=None, corte=None):
     q = str(quinta)[:10]
     if s.get('pode_sair') and s['pode_sair'] > q and '7dias' not in lib:
         return 'ok7'
-    if lote_chaves is not None:
-        return 'ok' if f"{_doc(s.get('ctrb'))}|{s.get('lanc') or ''}" in set(lote_chaves) else 'ok7'
     if corte and s.get('comp_em') and s['comp_em'] > str(corte):
         return 'ok7'
     return 'ok'
