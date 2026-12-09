@@ -17,6 +17,11 @@ e-mail; agora o robô guarda tudo como comprovante da descarga:
     formulário × pago no 477 é o código, e a diferença só vira aviso na linha;
   * "CANCELAR" no assunto marca o reembolso daquela carga como cancelado (vale até chegar outro pedido dela).
 
+"Cobrança de Carregamento Nestlé Pallets {B10}" (09/12/2026) entra pelo mesmo caminho: é o pedido de fazer o
+recibo e cobrar a receita da Nestlé. Vem com menos dados — sem planilha, só o texto ("Somente fazer o recibo
+R$ 250,00…") e o print do portal. O valor pedido sai do texto do e-mail (um único "R$ 999,99" no texto) e é
+comparado com o aprovado como o da planilha; os anexos e a aba dizem "cobrança" em vez de "reembolso".
+
 Teste da IA (04/12/2026, 45 e-mails reais): gabarito à mão 26/26; ocorrência igual nas duas leituras em 42 de 42
 prints; aprovado × formulário bateu 32/34 e as 2 diferenças eram erros reais. Imagem minúscula (pixel de
 rastreio) travava a chamada: não vai para a IA.
@@ -40,7 +45,7 @@ import crm_descargas as cd
 
 GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me'
 ESCOPO = 'https://www.googleapis.com/auth/gmail.readonly'
-ASSUNTO = 'Reembolso Carregamento'
+ASSUNTOS = ('Reembolso Carregamento', 'Cobrança de Carregamento', 'Cobranca de Carregamento')   # 09/12: + cobrança
 INTERVALO_SEG = 15 * 60
 POR = 'robô e-mail'
 MODELO = 'gpt-4.1-mini'
@@ -129,6 +134,21 @@ def tipo_do_assunto(assunto):
     if RE_RESPOSTA.match(s):
         return 'resposta'
     return 'cancelar' if 'CANCEL' in s.upper() else 'pedido'
+
+
+def especie(assunto):
+    """'cobrança' (Cobrança de Carregamento, 09/12/2026) ou 'reembolso' — só muda o nome nos anexos e na aba."""
+    return 'cobrança' if 'COBRANCA' in _norm(assunto) else 'reembolso'
+
+
+RE_VALOR_TEXTO = re.compile(r'R\$\s*(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2})')
+
+
+def valor_do_texto(texto):
+    """O valor pedido no texto do e-mail ("Somente fazer o recibo R$ 250,00") — só se for UM valor (um ou mais
+    "R$ 250,00" iguais); dois valores diferentes = não sabe qual, fica sem."""
+    vs = {valor_br(x) for x in RE_VALOR_TEXTO.findall(str(texto or ''))} - {None}
+    return vs.pop() if len(vs) == 1 else None
 
 
 def valor_br(s):
@@ -240,7 +260,8 @@ def avisos(r, pago):
                    + (f' — mas há {_moeda(pago)} pago no 477' if pago else ''))
     ap, fv = r.get('aprovado'), (r.get('formulario') or {}).get('valor')
     if ap is not None and fv is not None and abs(ap - fv) >= 0.01:
-        out.append(f'A Nestlé aprovou {_moeda(ap)} e o formulário pediu {_moeda(fv)}')
+        quem = 'o e-mail' if (r.get('formulario') or {}).get('origem') == 'texto do e-mail' else 'o formulário'
+        out.append(f'A Nestlé aprovou {_moeda(ap)} e {quem} pediu {_moeda(fv)}')
     if ap is not None and pago and abs(ap - pago) >= 0.01:
         out.append(f'Pago {_moeda(pago)} no 477 e a Nestlé aprovou {_moeda(ap)}')
     if r.get('ia_status') == 'conferir':
@@ -456,7 +477,7 @@ def cte_da_carga(b10, quando, linhas, idx):
 def _desc(m, o_que):
     rec = _brt(m['recebido_em']).strftime('%d/%m/%Y')
     de = re.sub(r'\s*<.*', '', m['cab'].get('from', '')).strip('" ') or m['cab'].get('from', '')
-    return f'{o_que} — e-mail de reembolso de {rec} ({de})'[:300]
+    return f"{o_que} — e-mail de {especie(m['cab'].get('subject'))} de {rec} ({de})"[:300]
 
 
 def ler_pedido(m, ia_cliente):
@@ -472,6 +493,10 @@ def ler_pedido(m, ia_cliente):
                 break
             except Exception as e:
                 form = {'erro': str(e)[:200]}
+    if not form:   # sem planilha (a "Cobrança de Carregamento" não traz): o valor pedido vem do texto do e-mail
+        v = valor_do_texto(texto_do_email(m))
+        if v is not None:
+            form = {'valor': v, 'origem': 'texto do e-mail'}
     b10 = (cd.cargas_b10(m['cab'].get('subject')) or [form.get('nf')])[0]
     leituras, ia_status, oc, ap, so = [], 'desligada', None, None, None
     if ia_cliente is not None:
@@ -502,7 +527,7 @@ def anexar(cur, m, b10, ctrc, prints, salvar_anexo):
         o_que = ('print do portal' if eh_print else 'planilha do pedido' if nome.lower().endswith(('.xlsx', '.xlsm'))
                  else 'recibo/anexo')
         uids.append(salvar_anexo(cur, viagem, ctes, ctrc, nome, p['dados'], _desc(m, o_que), POR)['uid'])
-    uids.append(salvar_anexo(cur, viagem, ctes, ctrc, f'e-mail reembolso {b10 or ""}'.strip() + '.pdf',
+    uids.append(salvar_anexo(cur, viagem, ctes, ctrc, f'e-mail {especie(m["cab"].get("subject"))} {b10 or ""}'.strip() + '.pdf',
                              pdf_do_email(m, m['partes']), _desc(m, 'o e-mail'), POR)['uid'])
     return list(dict.fromkeys(uids))
 
@@ -571,7 +596,7 @@ def ciclo(gmail, get_db, linhas_fn, salvar_anexo, ia_cliente=None, log=print, ex
     """Uma passada: e-mails novos (e os que falharam) → anexos + dados. `linhas_fn()` → (linhas da aba Descargas,
     índices dos CT-e) — lido só se houver pedido a gravar (é a consulta pesada ao BI)."""
     cx = caixa()
-    q = f'subject:"{ASSUNTO}" after:{(desde() - timedelta(days=1)):%Y/%m/%d}'
+    q = '(' + ' OR '.join(f'subject:"{a}"' for a in ASSUNTOS) + f') after:{(desde() - timedelta(days=1)):%Y/%m/%d}'
     ids = gmail.ids(q)
     conn = get_db()
     try:
@@ -701,18 +726,19 @@ def por_b10(cur, b10s):
     cur.execute("SELECT to_regclass('crm_email_reembolso')")
     if cur.fetchone()[0] is None:
         return {}
-    cur.execute("""SELECT b10, tipo, recebido_em, formulario, ocorrencia, aprovado, solicitado, ia_status, anexos, ctrc
+    cur.execute("""SELECT b10, tipo, recebido_em, formulario, ocorrencia, aprovado, solicitado, ia_status, anexos, ctrc,
+                          assunto
                      FROM crm_email_reembolso
                     WHERE b10 = ANY(%s) AND tipo IN ('pedido', 'cancelar') AND situacao IN ('feito', 'sem_cte')
                     ORDER BY recebido_em""", (b10s,))
     out = {}
-    for b, tipo, rec, form, oc, ap, so, st, uids, ctrc in cur.fetchall():
+    for b, tipo, rec, form, oc, ap, so, st, uids, ctrc, assunto in cur.fetchall():
         r = out.setdefault(b, {'b10': b, 'anexos_uid': [], 'pedidos': 0, 'cancelado_em': None})
         quando = _brt(rec).strftime('%d/%m/%Y %H:%M') if rec else None
         if tipo == 'cancelar':
             r['cancelado_em'] = quando
             continue
-        r.update(recebido_em=quando, formulario=form or {}, ocorrencia=oc, ia_status=st, ctrc_email=ctrc,
+        r.update(recebido_em=quando, formulario=form or {}, ocorrencia=oc, ia_status=st, ctrc_email=ctrc, especie=especie(assunto),
                  aprovado=float(ap) if ap is not None else None, solicitado=float(so) if so is not None else None,
                  cancelado_em=None)   # pedido depois do CANCELAR: vale o pedido
         r['pedidos'] += 1
@@ -743,7 +769,7 @@ def na_linha(linhas, info, anexos):
             continue
         r = rs[0]
         l['reembolso'] = {k: r.get(k) for k in ('b10', 'recebido_em', 'formulario', 'ocorrencia', 'aprovado',
-                                                 'solicitado', 'ia_status', 'cancelado_em', 'pedidos')}
+                                                 'solicitado', 'ia_status', 'cancelado_em', 'pedidos', 'especie')}
         l['reembolso']['avisos'] = avisos(r, l.get('frete'))
         tem = {a['uid'] for a in l.get('anexos') or []}
         for x in rs:

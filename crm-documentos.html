@@ -1237,13 +1237,13 @@
       : st === 'sem_aprovacao' ? 'o print não mostra a aprovação' : st === 'conferir' ? 'a leitura não conferiu — olhar o print'
       : st === 'sem_print' ? 'o e-mail não trouxe print do portal' : st === 'desligada' ? 'leitura do print desligada'
       : st === 'erro' ? 'a IA não conseguiu ler o print' : '';
-    return '<div class="bloco"><h3>E-mail de reembolso</h3>'
+    return '<div class="bloco"><h3>E-mail de ' + (r.especie === 'cobrança' ? 'cobrança' : 'reembolso') + '</h3>'
       + avisosReemb(l).map(function (t) { return '<div class="aviso-div">' + esc(t) + '</div>'; }).join('')
       + kv([['Recebido', r.recebido_em + (r.pedidos > 1 ? ' (' + r.pedidos + ' pedidos)' : '')],
             ['Carga', r.b10], ['Ocorrência Nestlé', r.ocorrencia || '—'],
             ['Aprovado pela Nestlé', r.aprovado != null ? 'R$ ' + moeda(r.aprovado) : '—'],
             ['Solicitado', r.solicitado != null ? 'R$ ' + moeda(r.solicitado) : null],
-            ['Valor no formulário', f.valor != null ? 'R$ ' + moeda(f.valor) : null],
+            [f.origem === 'texto do e-mail' ? 'Valor pedido no e-mail' : 'Valor no formulário', f.valor != null ? 'R$ ' + moeda(f.valor) : null],
             ['Pago no 477', l.frete ? 'R$ ' + moeda(l.frete) : null],
             ['Leitura do print', leitura],
             ['Motorista', f.motorista], ['Placas', [f.cavalo, f.carreta].filter(Boolean).join(' / ')],
