@@ -46,11 +46,12 @@ from datetime import datetime, timezone
 
 MODELO = os.getenv('COMPROV_IA_MODELO', 'claude-sonnet-5-5')
 ESFORCO = os.getenv('COMPROV_IA_ESFORCO', 'medium')          # o que os testes usaram (Sonnet + faixas: 10/10)
-VERSAO = 6                                   # versão do pedido (gravada em `_v` de cada leitura)
+VERSAO = 7                                   # versão do pedido (gravada em `_v` de cada leitura)
 VERSAO_V5 = 5                                # a v5 trouxe recibo de descarga/vale palete; a v6 (08/12) só reforça o canhoto
 VERSAO_MANIFESTO = 3                         # a v3 mudou o manifesto; a v4, o formulário do cliente (form_nf)
 VERSAO_FORM = 4                              # a v5 (08/12/2026): recibo de descarga, vale palete, recebimento eletrônico
-RELER_TUDO_ABAIXO = 6                        # 08/12/2026: v6 (todo tipo de canhoto) — relê as fotos dos CT-e que não deram ok
+RELER_TUDO_ABAIXO = 7                        # 08/12/2026: v6 (todo tipo de canhoto); 09/12: v7 (uma faixa de canhoto por item, nº
+                                             # com dígitos deitados) — relê as fotos dos CT-e que não deram ok
 
 PROMPT = """Você lê comprovantes de entrega de uma transportadora. A primeira imagem é o comprovante inteiro; as outras
 são a MESMA imagem cortada em 3 faixas (topo, meio, base) e ampliada, para ler as letras pequenas e a escrita à mão.
@@ -78,6 +79,11 @@ Transcreva SÓ o que está escrito. Não deduza nada. Campo de texto que não d�
   sobreposto ao DACTE, de lado ou de cabeça para baixo. Liste um item por canhoto. O nº é o do campo "NF-e Nº"
   (muitas vezes impresso na vertical, à direita): copie TODOS os dígitos, inclusive o primeiro — não use o nº de
   pedido, romaneio, carga ou protocolo que aparece no texto do canhoto.
+  Cada faixa "RECEBEMOS DE … OS PRODUTOS CONSTANTES DA NOTA FISCAL ELETRÔNICA INDICADA AO LADO" colada, grampeada ou
+  sobreposta ao DACTE É um canhoto: um item POR FAIXA, mesmo que várias sejam iguais (mesma data, assinatura e
+  carimbo) e nenhuma tenha o nº legível — conte as faixas com cuidado. Às vezes o nº e a série vêm impressos com cada
+  dígito DEITADO (girado 90°, parecendo letras ou sinais como "m", "w", "N", "Z", "E", "ơ", "-"): são dígitos —
+  leia-os girando cada um; se ainda assim não der, numero = "".
 - recibos_descarga: CADA recibo de carga/descarga da imagem (recibo de chapa, "Recibo Descarga Mercadoria", recibo de
   serviço de descarga, NFS-e de serviço de descarga/repaletização): as NFs que ele cita e o valor. Sem recibo, vazio.
 - vales_palete: CADA "Vale Pallet"/vale palete da imagem: o nº do vale, a NF a que se refere ("NF-e ref.") e a
