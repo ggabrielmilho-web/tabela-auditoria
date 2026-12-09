@@ -512,7 +512,7 @@ def pendentes(pacote, regs, leit, grupos=None, quinta=None, agora=None):
     (07/12/2026) vai em `so_nfs`: o robô só baixa o XML. CT-e relido que JÁ tem a lista vai em `com_nfs`: o robô
     não baixa o XML de novo (o CT-e autorizado não muda; sem `nfs` na leitura, fica a lista gravada)."""
     agora = agora or datetime.now(timezone.utc)
-    corte = corte_do_lote(quinta).replace(tzinfo=BRASILIA) if quinta else None
+    corte = releitura_do_lote(quinta).replace(tzinfo=BRASILIA) if quinta else None
     lista, vistos = [], set()
     for f in sorted((f for f in pacote['fila'] if f['tipo_pag'] == 'saldo'),
                     key=lambda f: (0 if (not f.get('lote') or not quinta or f['lote'] <= quinta) else 1,
@@ -803,9 +803,15 @@ def leituras(cur, ctrcs):
                     (shas,))
         for sha, l, em in cur.fetchall():
             ia[sha] = _resumo_ia(l if isinstance(l, dict) else json.loads(l), em)
+    chegou = {}
+    if shas:                                     # 09/12/2026: quando cada foto chegou ao painel (a hora do comprovante)
+        cur.execute("SELECT sha256, recebida_em FROM comprov_imagem WHERE sha256 = ANY(%s)", (shas,))
+        chegou = {sha: em for sha, em in cur.fetchall() if em}
     for l in out.values():
         l['ia'] = [ia.get(s) for s in l['imagens']]
         l['ia_lidas'] = sum(1 for x in l['ia'] if x)
+        ems = [chegou[s] for s in l['imagens'] if s in chegou]
+        l['foto_em'] = max(ems).isoformat() if ems else None
     return out
 
 
@@ -1448,8 +1454,11 @@ def desfazer_liberacao(cur, ctrb, tipo, obs, usuario):
 # A lista é gravada na quarta às 08:00 — depois da rodada da noite do robô e da IA; dali em diante o card da quinta
 # mostra SÓ essa lista (o que liberar depois vai para a quinta seguinte). Um saldo do lote ainda pode SAIR dele
 # (bloqueio, comprovante que deixou de valer) — nunca entrar.
+# 09/12/2026 (usuário): "essa última rodada vamos aceitar tudo, porque ela realmente não vai subir mais nada no dia; do
+# próximo dia já trava" — o corte vai para o FIM da terça: o que o robô achar na terça (rodadas das 18:00 e 21:00) entra;
+# de quarta em diante, a quinta seguinte. A rodada das 18:00 continua relendo tudo o que foi lido antes dela.
 CORTE_DIAS_ANTES = 2           # terça
-CORTE_HORA = 18
+CORTE_HORA = 18                # a releitura geral (a rodada das 18:00)
 BRASILIA = timezone(timedelta(hours=-3))
 FECHAMENTO_DIAS_ANTES = 1      # quarta
 FECHAMENTO_HORA = 8
@@ -1460,7 +1469,12 @@ def _quinta(q):
 
 
 def corte_do_lote(quinta):
-    """A hora do corte do lote da `quinta` (date ou ISO): a terça anterior às 18:00, horário de Brasília (sem fuso)."""
+    """O corte do lote da `quinta` (date ou ISO): o fim da terça anterior (23:59:59), horário de Brasília (sem fuso)."""
+    return datetime.combine(_quinta(quinta) - timedelta(days=CORTE_DIAS_ANTES), datetime.max.time()).replace(microsecond=0)
+
+
+def releitura_do_lote(quinta):
+    """A rodada que relê tudo o que foi lido antes dela: a terça anterior às 18:00 (Brasília, sem fuso)."""
     return datetime.combine(_quinta(quinta) - timedelta(days=CORTE_DIAS_ANTES), datetime.min.time()).replace(hour=CORTE_HORA)
 
 
@@ -1471,8 +1485,8 @@ def fechamento_do_lote(quinta):
 
 def lancado_em(lt):
     """Quando o comprovante deste CT-e entrou no SSW (horário de Brasília, ISO sem fuso) — a ocorrência da foto, ou o
-    scan do link "Comprovante" ("escaneado pelo SSWScan"); sem nenhuma das duas, a leitura do robô (a mais recente:
-    conservador — na dúvida empurra para a quinta seguinte). None sem foto."""
+    scan do link "Comprovante" ("escaneado pelo SSWScan"); sem nenhuma das duas, a hora em que a foto chegou ao painel
+    (a mais recente das fotos do CT-e: conservador). None sem foto."""
     if not (lt or {}).get('n_imagens'):
         return None
     ts = []
@@ -1486,10 +1500,17 @@ def lancado_em(lt):
     if ts:
         a, m, d, h, mi = max(ts)
         return f'{a:04d}-{m:02d}-{d:02d}T{h:02d}:{mi:02d}:00'
-    try:
-        return (datetime.fromisoformat(lt['lido_em']) - timedelta(hours=3)).strftime('%Y-%m-%dT%H:%M:%S')
-    except (KeyError, TypeError, ValueError):
-        return None
+    # 09/12/2026: sem hora do SSW, a hora em que a foto CHEGOU ao painel pela 1ª vez (`foto_em`) — a leitura do robô
+    # (`lido_em`) muda a cada releitura e empurrava o CT-e para a quinta seguinte. Convertida pelo fuso que vier junto
+    # (o banco pode estar em UTC ou não); sem fuso, UTC.
+    for campo in ('foto_em', 'lido_em'):
+        try:
+            t = datetime.fromisoformat(lt[campo])
+        except (KeyError, TypeError, ValueError):
+            continue
+        t = (t if t.tzinfo else t.replace(tzinfo=timezone.utc)).astimezone(BRASILIA)
+        return t.strftime('%Y-%m-%dT%H:%M:%S')
+    return None
 
 
 def liberados_do_lote(saldos, quinta, segurados_lanc=()):
