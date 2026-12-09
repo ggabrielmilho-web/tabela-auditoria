@@ -1343,6 +1343,10 @@ def desbloquear(cur, ctrb, obs, usuario):
 # Decisões: a exceção vale para QUALQUER card, inclusive bloqueado; a data vem com a quinta e pode ser outra; depois
 # do corte de terça a quinta já fechou — a data mínima passa a ser a quinta seguinte (vale também para os 7 dias).
 LIBERACAO_TIPOS = {'manual': 'Liberação manual (exceção)', '7dias': 'Regra dos 7 dias liberada'}
+# 09/12/2026 (usuário): "o botão de exceção precisa funcionar até antes da rodada final (as alterações na 475); pode ser
+# que travemos depois, mas por enquanto deixa liberado". True = o corte de terça não trava a exceção nem os 7 dias: a
+# data mínima é a próxima quinta até a véspera dela (na própria quinta, a seguinte). False = volta a trava do corte.
+EXCECAO_APOS_CORTE = True
 
 
 def agora_brasilia():
@@ -1350,9 +1354,12 @@ def agora_brasilia():
 
 
 def primeira_quinta_aberta(agora=None):
-    """A 1ª quinta que ainda aceita saldo: a próxima, se o corte dela (terça 18:00) não passou; senão a seguinte."""
+    """A 1ª quinta que ainda aceita saldo: a próxima, se o corte dela (terça 18:00) não passou; senão a seguinte.
+    Com `EXCECAO_APOS_CORTE` (09/12/2026), a próxima quinta até a quarta; na própria quinta, a seguinte."""
     agora = agora or agora_brasilia()
     q = agora.date() + timedelta(days=(3 - agora.weekday()) % 7)
+    if EXCECAO_APOS_CORTE:
+        return q if q > agora.date() else q + timedelta(days=7)
     return q if agora < corte_do_lote(q) else q + timedelta(days=7)
 
 
