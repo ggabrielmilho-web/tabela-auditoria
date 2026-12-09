@@ -675,15 +675,17 @@ function renderKpis() {
   const sal = S.painel.fila.filter(f => f.tipo_pag === 'saldo' && f.tipo !== 'FROTA');     // frota não recebe saldo
   let lib = null;
   if (d && d.saldos) {
-    const ja = d.saldos.filter(x => cxEstado(x) === 'ok');
-    lib = { n: ja.length, v: ja.reduce((t, x) => t + x.valor, 0), n7: d.saldos.filter(x => cxEstado(x) === 'ok7').length };
+    // 09/12/2026: a exceção liberada para ESTA quinta também sai nela (o robô da 475 a põe na data) — entra no total
+    const ja = d.saldos.filter(x => cxEstado(x) === 'ok' || cxExcecaoDaQuinta(x));
+    lib = { n: ja.length, v: ja.reduce((t, x) => t + x.valor, 0), ne: ja.filter(cxExcecaoDaQuinta).length,
+            n7: d.saldos.filter(x => cxEstado(x) === 'ok7').length };
   }
   $('#kpis').innerHTML = [
     card('', 'Saldo pendente no 477', brl(sal.reduce((t, f) => t + f.valor, 0), 0), `${sal.length} saldos não pagos`, 'saldos',
          'Todo saldo de CTRB programado no 477 e ainda não pago, de qualquer data.'),
     card(lib && lib.n ? 'ok' : '', `Liberado · ${diaSem(S.painel.quinta)}`, lib ? brl(lib.v, 0) : '<span class="sk">R$ 000.000</span>',
-         lib ? `${lib.n} saldos com o comprovante ok${lib.n7 ? ` · + ${lib.n7} para a quinta seguinte` : ''}` : 'lendo os comprovantes…', 'saldos-ok',
-         'Comprovante de todos os CT-e conferido e sem caso aberto: vão para a próxima quinta (respeitando a regra dos 7 dias).'),
+         lib ? `${lib.n} saldos${lib.ne ? ` (${lib.ne} por exceção)` : ' com o comprovante ok'}${lib.n7 ? ` · + ${lib.n7} para a quinta seguinte` : ''}` : 'lendo os comprovantes…', 'saldos-ok',
+         'Comprovante de todos os CT-e conferido e sem caso aberto, mais as exceções liberadas para esta quinta: vão para a próxima quinta (respeitando a regra dos 7 dias).'),
     card(k.segurar.n ? 'alerta' : 'ok', 'Segurar', brl(k.segurar.valor, 0), `${k.segurar.n} parcelas em ${k.segurar.casos} casos`, 'fila-vermelho',
          'A viagem já saiu (ou vai passar do devido) por outro CTRB: cancelar a parcela no 477 antes de pagar.'),
     card(k.pago_2x.n ? 'alerta' : 'ok', `Pago a mais · ${esc(k.pago_2x.ano)}`, brl(k.pago_2x.valor, 0), `${k.pago_2x.n} casos a cobrar ou descontar`, 'casos-pago',
@@ -936,6 +938,7 @@ const CX_ORD = ['incompleto', 'segurado', 'bloqueado', 'nao_chegou', 'sem_cte', 
 const CX_TXT = { incompleto: 'Incompleto', segurado: 'Segurado · caso aberto', bloqueado: 'Bloqueado', nao_chegou: 'Não chegou', sem_cte: 'Sem CT-e · conferir', processando: 'Processando', ok: 'Liberado', ok7: 'Liberado · 7 dias', manual: 'Liberado · exceção' };
 const CX_NIV = { incompleto: 'amarelo', segurado: 'vermelho', bloqueado: 'vermelho', nao_chegou: 'vermelho', sem_cte: 'amarelo', processando: 'cinza', ok: 'verde', ok7: 'verde', manual: 'verde' };
 const cxLib = g => g === 'ok' || g === 'ok7' || g === 'manual';
+const cxExcecaoDaQuinta = s => cxEstado(s) === 'manual' && ((s.liberacao || {}).manual || {}).data === S.painel.quinta;
 const CX_EST_CTE = { ok: 'verde', incompleto: 'amarelo', nao_chegou: 'vermelho', processando: 'cinza' };
 function cxSegurado(s) { const f = (S.painel.fila || []).find(x => x.lanc === s.lanc); return !!f && f.sinal === 'vermelho'; }
 // 08/12/2026: a lista do lote gravada na quarta 08:00. 09/12/2026 (usuário): ela é só REGISTRO — o corte de terça
@@ -1000,7 +1003,10 @@ function renderCxLista() {
   const q2 = addDias(S.painel.quinta, 7);
   const corteTxt = d.corte ? `${diaSem(d.corte)} ${d.corte.slice(11, 16)}` : '';
   const depCorte = por.ok7.some(x => x.s._corte);
+  const exq = por.manual.filter(x => cxExcecaoDaQuinta(x.s)), exqV = exq.reduce((t, x) => t + x.s.valor, 0);
+  const totQ = por.ok.reduce((t, x) => t + x.s.valor, 0) + exqV;
   const dest = g => g === 'ok' ? `vão para ${diaSem(S.painel.quinta)} · comprovante no SSW até ${corteTxt}`
+      + (exq.length ? ` · + ${exq.length} exceção ${brlT(exqV, 0)} = ${brlT(totQ, 0)} na quinta` : '')
     : (g === 'ok7' ? (depCorte ? 'regra dos 7 dias e comprovante depois do corte' : 'regra dos 7 dias') : (g === 'manual' ? 'na data escolhida por quem liberou' : `vão para ${diaSem(q2)}`));
   const tit = g => g === 'ok' ? `Liberado · ${diaSem(S.painel.quinta)}` : (g === 'ok7' ? `Liberado · ${diaSem(q2)}` : CX_TXT[g]);
   $('#cxRes').innerHTML = `<div class="cp-res cx-res">${CX_ORD.map(g => {
