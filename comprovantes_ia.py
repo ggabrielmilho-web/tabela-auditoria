@@ -488,8 +488,7 @@ def _conferir_base(leituras, cte, exige):
         return 'ok_ressalva', f"{ressalva} + canhoto da NF {', '.join(sorted(bate))} — conferir à mão"
     if xml is None and not dacte_ok:
         # só canhoto, sem DACTE e sem a lista do XML: a NF do BI é UMA — o CT-e pode ter outras sem canhoto
-        return 'ok_ressalva', (f"canhoto da NF {', '.join(sorted(bate))}; a lista de NFs do CT-e ainda não foi lida "
-                               "(XML) — conferir à mão")
+        return 'ok_ressalva', f"canhoto da NF {', '.join(sorted(bate))}; {_sem_lista(cte)} — conferir à mão"
     return 'ok', (f"{dacte_txt} + canhoto da NF {', '.join(sorted(bate))}" if exige == 'nf_cte' and dacte_ok
                   else f"canhoto da NF {', '.join(sorted(bate))}") + nota
 
@@ -527,8 +526,7 @@ def _conferir_formulario(ls, cte):
         return 'canhoto_pendente', (f"formulário da NF {', '.join(sorted(ok)) or '—'}; falta o formulário da NF "
                                     f"{', '.join(sorted(falta))}")
     if xml is None:
-        return 'ok_ressalva', (f"formulário da NF {', '.join(sorted(ok))}; a lista de NFs do CT-e ainda não foi lida "
-                               "(XML) — conferir à mão")
+        return 'ok_ressalva', f"formulário da NF {', '.join(sorted(ok))}; {_sem_lista(cte)} — conferir à mão"
     return 'ok', f"formulário de entrega da NF {', '.join(sorted(ok))}"
 
 
@@ -588,18 +586,27 @@ def gravar_leitura_ia(cur, sha, leitura):
                 (json.dumps(leitura, ensure_ascii=False), leitura.get('_modelo'), sha))
 
 
+def _sem_lista(cte):
+    """10/12/2026: por que não há a lista de NFs do XML — ainda não lida, ou o SSW não tem XML deste documento."""
+    if cte.get('sem_xml'):
+        return 'documento sem XML no SSW (série de serviço): a lista de NFs não existe'
+    return 'a lista de NFs do CT-e ainda não foi lida (XML)'
+
+
 def ctes_a_conferir(cur, ctrcs=None):
     """CT-e com comprovante cujas imagens já foram todas lidas pela IA, com o veredito atual e a lista de NFs do XML.
     Todos, não só os sem veredito: a comparação é código, e quando ela melhora o veredito de quem já foi lido muda
     junto. `ctrcs`: só esses (a lista de NFs de um CT-e acabou de chegar)."""
-    cur.execute("""SELECT c.ctrc, c.veredito, c.motivo, array_agg(i.leitura) AS leituras, c.nfs, c.imagens, c.contagem
+    cur.execute("""SELECT c.ctrc, c.veredito, c.motivo, array_agg(i.leitura) AS leituras, c.nfs, c.imagens, c.contagem,
+                          c.sem_xml
                      FROM comprov_cte c JOIN comprov_imagem i ON i.sha256 = ANY(c.imagens)
                     WHERE cardinality(c.imagens) > 0""" +      # 08/12/2026: foto de ocorrência também (sem o link)
                 ("" if ctrcs is None else " AND c.ctrc = ANY(%s)") + """
-                    GROUP BY c.ctrc, c.veredito, c.motivo, c.nfs, c.imagens, c.contagem
+                    GROUP BY c.ctrc, c.veredito, c.motivo, c.nfs, c.imagens, c.contagem, c.sem_xml
                    HAVING bool_and(i.leitura IS NOT NULL)""", () if ctrcs is None else (sorted(ctrcs),))
     return [(r[0], r[1], r[2], [l if isinstance(l, dict) else json.loads(l) for l in r[3]],
-             r[4] if r[4] is None or isinstance(r[4], list) else json.loads(r[4]), contagem_em_vigor(r[6], r[5]))
+             r[4] if r[4] is None or isinstance(r[4], list) else json.loads(r[4]), contagem_em_vigor(r[6], r[5]),
+             bool(r[7]) if len(r) > 7 else False)
             for r in cur.fetchall()]
 
 
@@ -624,7 +631,7 @@ def conferir_cur(cur, pacote, regs, grupos, ctrcs=None):
     cur.execute("SELECT to_regclass('comprov_palete_local')")       # a tabela nasce no 1º acesso do painel
     r = cur.fetchone()
     locais = cp.palete_locais(cur) if r and r[0] else {}
-    for ctrc, v_atual, mot_atual, leituras, nfs, cont in ctes_a_conferir(cur, ctrcs):
+    for ctrc, v_atual, mot_atual, leituras, nfs, cont, sem_xml in ctes_a_conferir(cur, ctrcs):
         e = pacote['ctes'].get(ctrc)
         if not e:                                    # sem o CT-e no BI não há NF nem DACTE para comparar
             continue
@@ -643,7 +650,7 @@ def conferir_cur(cur, pacote, regs, grupos, ctrcs=None):
             v, mot = None, 'aguardando a releitura da IA (formulário por NF)'
         else:
             v, mot = conferir(leituras, {**e, **ctx, 'nfs_xml': cp.nfs_canhoto(nfs) if nfs is not None else None,
-                                         'contagem': cont}, exige)
+                                         'contagem': cont, 'sem_xml': sem_xml}, exige)
         if (v, (mot or '')[:300]) != (v_atual, mot_atual):
             gravar_veredito(cur, ctrc, v, mot)
             out[v] = out.get(v, 0) + 1
@@ -722,7 +729,7 @@ def contagens_a_fazer(cur, pacote, regs, grupos, ctrcs, limite=LIMITE_CONTAGEM):
     r = cur.fetchone()
     locais = cp.palete_locais(cur) if r and r[0] else {}
     out = []
-    for ctrc, _v, _m, leituras, nfs, cont in ctes_a_conferir(cur, ctrcs):
+    for ctrc, _v, _m, leituras, nfs, cont, _sx in ctes_a_conferir(cur, ctrcs):
         e = pacote['ctes'].get(ctrc)
         if cont or not e or nfs is None:
             continue

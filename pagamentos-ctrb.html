@@ -1279,7 +1279,7 @@ function cxDetalhe(ctrb, ctrc) {
   const lidas = new Set((l.ia || []).filter(Boolean).flatMap(x => (form ? (x.formularios || []) : [...(x.canhotos || []), ...(x.formularios || [])]).map(so)));
   const nfs = (l.nfs || []).filter(x => x.tipo !== 'outros');
   const nfHtml = nfs.length ? nfs.map(x => { const ok = lidas.has(so(x.numero)); const doc = form ? 'formulário' : 'canhoto'; return `<span class="${!cobra ? '' : (ok ? 'nf-ok' : 'nf-nao')}">NF ${esc(x.numero)}${cobra ? (ok ? ` ✓ ${doc}` : ` ✗ sem ${doc}`) : ''}</span>`; }).join(' · ')
-    : `NF ${esc(i.nf || '—')}${l.nfs ? '' : ' <span class="faint">(lista de NFs do XML ainda não lida)</span>'}`;
+    : `NF ${esc(i.nf || '—')}${l.nfs ? '' : (l.sem_xml ? ' <span class="faint">(documento sem XML no SSW — série de serviço)</span>' : ' <span class="faint">(lista de NFs do XML ainda não lida)</span>')}`;
   const fotos = (l.imagens || []).map((sh, n) => `<div><a href="/api/pagamentos-ctrb/comprovantes/imagem/${esc(sh)}" target="_blank" rel="noopener">foto ${n + 1}</a>${iaFoto((l.ia || [])[n])}</div>`).join('');
   const quem = ((l.autoria || {}).linhas || []).filter(x => x.tipo !== 'baixa' || !x.na_lista).slice(0, 4).map(x => `${esc(x.usuario || '?')}${x.tipo === 'app' ? ' (app)' : (x.na_lista ? ' ✓' : ' ✗ fora da lista')}`).join(' · ');
   return `<div>${nfHtml}</div><div class="faint">regra do cliente: ${esc(i.exige_texto || '—')}</div>

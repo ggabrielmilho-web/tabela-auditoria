@@ -258,6 +258,9 @@ ALTER TABLE comprov_cte ADD COLUMN IF NOT EXISTS imagens_info JSONB;      -- de 
 -- 07/12/2026: TODAS as NFs do CT-e, do XML oficial que o robô baixa na 101 (o BI traz só uma). NULL = não lida
 ALTER TABLE comprov_cte ADD COLUMN IF NOT EXISTS nfs JSONB;
 ALTER TABLE comprov_cte ADD COLUMN IF NOT EXISTS nfs_em TIMESTAMPTZ;
+-- 10/12/2026: o SSW não tem XML para este documento (série de serviço municipal, ex. UDS: o link "XML" da 101 vem
+-- escondido). O robô avisa uma vez e o painel para de pedir a lista de NFs a cada rodada.
+ALTER TABLE comprov_cte ADD COLUMN IF NOT EXISTS sem_xml BOOLEAN;
 -- 07/12/2026: regra 4 da diretoria — o manifesto assinado pelo operador logístico vale (além da regra `exige`)
 ALTER TABLE comprov_regras ADD COLUMN IF NOT EXISTS manifesto_vale BOOLEAN NOT NULL DEFAULT FALSE;
 -- 08/12/2026: palete e destino por cliente (planilha COMPROVANTES) e o palete por local de descarga (planilha de paletes)
@@ -555,7 +558,9 @@ def pendentes(pacote, regs, leit, grupos=None, quinta=None, agora=None):
                 ler.append(_cte_robo(e, ce))
                 if lt and lt.get('nfs') is not None:
                     com.append(_cte_robo(e, ce))   # a lista de NFs já está aqui (o XML não muda): o robô pula o XML
-            elif lt.get('nfs') is None:         # leitura em dia, mas sem a lista de NFs: só o XML
+                elif lt and lt.get('sem_xml'):
+                    com.append(_cte_robo(e, ce))   # 10/12/2026: o SSW não tem XML deste documento — nem tenta
+            elif lt.get('nfs') is None and not lt.get('sem_xml'):   # em dia, sem a lista de NFs: só o XML
                 ler.append(_cte_robo(e, ce))
                 so.append(_cte_robo(e, ce))
         if ler:
@@ -572,9 +577,12 @@ def gravar_leitura(cur, d, pasta=None):
     if not re.fullmatch(r'[A-Z]{3}\d{7}', ctrc):
         raise ValueError('CT-e inválido.')
     nfs = _nfs_validas(d.get('nfs'))
+    sem_xml = d.get('sem_xml') is True and nfs is None      # 10/12/2026: o link "XML" da 101 veio escondido
     if d.get('so_nfs'):                 # 07/12/2026: CT-e já lido, o robô só trouxe a lista de NFs do XML
         if nfs is None:
-            return {'ctrc': ctrc, 'so_nfs': True, 'nfs': None, 'nfs_mudou': False}
+            if sem_xml:
+                cur.execute("UPDATE comprov_cte SET sem_xml = TRUE WHERE ctrc = %s", (ctrc,))
+            return {'ctrc': ctrc, 'so_nfs': True, 'nfs': None, 'nfs_mudou': False, 'sem_xml': sem_xml}
         cur.execute("SELECT nfs FROM comprov_cte WHERE ctrc = %s", (ctrc,))
         r = cur.fetchone()
         if not r:
@@ -632,10 +640,11 @@ def gravar_leitura(cur, d, pasta=None):
     cur.execute("""
         INSERT INTO comprov_cte (ctrc, ctrb, tem_comprovante, entrega_em, baixa_texto, imagens, lido_em,
                                  situacao_atual, situacao_em, baixa_tipo, recebido_por, erro, ocorrencias, mobile,
-                                 captura_v, imagens_info, nfs, nfs_em)
+                                 captura_v, imagens_info, nfs, nfs_em, sem_xml)
         VALUES (%s, %s, %s, %s, %s, %s, NOW(), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                CASE WHEN %s::jsonb IS NULL THEN NULL ELSE NOW() END)
+                CASE WHEN %s::jsonb IS NULL THEN NULL ELSE NOW() END, %s)
         ON CONFLICT (ctrc) DO UPDATE SET
+            sem_xml = COALESCE(EXCLUDED.sem_xml, comprov_cte.sem_xml),
             nfs = COALESCE(EXCLUDED.nfs, comprov_cte.nfs),     -- XML que não baixou desta vez: fica a lista que havia
             nfs_em = COALESCE(EXCLUDED.nfs_em, comprov_cte.nfs_em),
             ctrb = EXCLUDED.ctrb, tem_comprovante = EXCLUDED.tem_comprovante, entrega_em = EXCLUDED.entrega_em,
@@ -651,9 +660,9 @@ def gravar_leitura(cur, d, pasta=None):
                  (d.get('situacao_atual') or '').strip()[:60] or None, _data_br(d.get('situacao_em')), baixa,
                  (d.get('recebido_por') or '').strip()[:80] or None, erro,
                  json.dumps(ocorr, ensure_ascii=False) if ocorr is not None else None, mobile,
-                 captura, json.dumps(info, ensure_ascii=False), nfs_js, nfs_js))
+                 captura, json.dumps(info, ensure_ascii=False), nfs_js, nfs_js, True if sem_xml else None))
     return {'ctrc': ctrc, 'imagens': len(shas), 'tem_comprovante': tem,
-            'nfs': len(nfs) if nfs is not None else None, 'nfs_mudou': nfs_mudou}
+            'nfs': len(nfs) if nfs is not None else None, 'nfs_mudou': nfs_mudou, 'sem_xml': sem_xml}
 
 
 MAX_NFS_CTE = 1000
@@ -805,10 +814,10 @@ def leituras(cur, ctrcs):
     us = {u['login'] for u in usuarios(cur)}
     cur.execute("""SELECT ctrc, ctrb, tem_comprovante, entrega_em, baixa_texto, cardinality(imagens), lido_em,
                           veredito, motivo, conferido_em, situacao_atual, situacao_em, baixa_tipo, recebido_por,
-                          erro, imagens, ocorrencias, mobile, captura_v, imagens_info, nfs
+                          erro, imagens, ocorrencias, mobile, captura_v, imagens_info, nfs, sem_xml
                      FROM comprov_cte WHERE ctrc = ANY(%s)""", (ks,))
     out = {r[0]: {'autoria': autoria(r[16], us), 'mobile': r[17], 'captura_v': r[18], 'imagens_info': r[19],
-                  'nfs': r[20],
+                  'nfs': r[20], 'sem_xml': bool(r[21]) if len(r) > 21 else False,
                   'ctrb': r[1], 'tem_comprovante': r[2], 'entrega_em': r[3].isoformat() if r[3] else None,
                   'baixa_texto': r[4], 'n_imagens': r[5], 'lido_em': r[6].isoformat() if r[6] else None,
                   'veredito': r[7], 'motivo': r[8], 'conferido_em': r[9].isoformat() if r[9] else None,
