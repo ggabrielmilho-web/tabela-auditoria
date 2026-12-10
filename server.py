@@ -180,7 +180,7 @@ PAGINAS_VALIDAS = {'auditoria', 'tarifas', 'embarques', 'reuniao', 'dre',
                    'despesas', 'conhecimentos', 'faturamento', 'contratos', 'veiculos',
                    'pgr', 'contabil', 'verda', 'jornada', 'ciot', 'projecao', 'crm_documentos', 'cte_nestle',
                    'contas_receber', 'comissoes', 'canhotos', 'fechamento_autonomos', 'pagamentos_ctrb',
-                   'rh_admissoes', 'acompanhamento', 'consumo', 'cais',
+                   'rh_admissoes', 'acompanhamento', 'consumo', 'cais', 'manutencao',
                    'pagamentos_ctrb_liberar',   # 08/12/2026: não é aba — a flag dos botões de liberar exceção / 7 dias
                    'pagamentos_ctrb_475'}       # 09/12/2026: não é aba — a flag dos botões que rodam a 475 no SSW
 # O de-para aba → rota e a ordem de preferência viviam aqui para escolher em qual
@@ -13300,6 +13300,14 @@ _consumo.registrar(app, page_required, lambda q: _dax_rows(get_token(), q), get_
 # em _custo_frota_por_cavalo e no detalhe do cavalo.
 import cais_custo as _cais_custo
 _cais_custo.registrar(app, page_required, lambda q: _dax_rows(get_token(), q), get_db)
+
+
+# ── Manutenção (aba `manutencao`, 03/12/2026) — o que o Fleetcon tem por veículo e a conciliação nota a nota com
+# o 477 (5150/5154 cavalo, 5153/5155 carreta). Lógica e rotas em manutencao.py (/manutencao, /api/manutencao,
+# /api/manutencao/acao, /api/manutencao/xlsx); o Fleetcon vem do dataset `fleetcon`, o 477 do DRE.
+import manutencao as _manutencao
+_manutencao.registrar(app, page_required, lambda q: contabil_dax(q, dataset_id=_manutencao.DATASET), _crm_dax_dre,
+                      lambda q: _dax_rows(get_token(), q), get_db)
 
 
 if __name__ == '__main__':

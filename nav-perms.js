@@ -97,6 +97,8 @@
     // Preço do diesel do CAIS pela nota do 477 + conferência das cobranças dos agregados no 455 (01/12/26).
     // 🛢 (U+1F6E2) é Unicode 7 / Emoji 1.0 (glifo no Windows 10).
     { id: 'cais',          page: 'cais',          href: '/cais',              label: '🛢 CAIS' },
+    // O que o Fleetcon tem por veículo + conciliação nota a nota com o 477 (03/12/26). 🔧 é Emoji 1.0 (glifo no Windows 10).
+    { id: 'manutencao',    page: 'manutencao',    href: '/manutencao',        label: '🔧 Manutenção' },
     // 🌱 e não ♻/🌍: é inventário de emissão, não reciclagem nem "planeta".
     // Emoji de bloco antigo, pela mesma razão do 🚛 acima (glifo no Windows 10).
     { id: 'verda',         page: 'verda',         href: '/verda',             label: '🌱 Verda' },
@@ -113,7 +115,7 @@
   // Grupos da barra E dos cards do /inicio — uma lista só, para os dois não divergirem
   // no dia em que alguém mover uma aba de grupo.
   var GRUPOS = [
-    { nome: 'Operação',   abas: ['torre', 'acompanhamento', 'viagem', 'canhotos', 'embarques', 'ordens', 'semordem', 'sm', 'mapa', 'pgr', 'jornada', 'ciot', 'veiculos', 'consumo', 'cais', 'verda'] },
+    { nome: 'Operação',   abas: ['torre', 'acompanhamento', 'viagem', 'canhotos', 'embarques', 'ordens', 'semordem', 'sm', 'mapa', 'pgr', 'jornada', 'ciot', 'veiculos', 'consumo', 'cais', 'manutencao', 'verda'] },
     { nome: 'RH',         abas: ['rh_admissoes'] },
     { nome: 'Comercial',  abas: ['tarifas', 'faturamento', 'contratos'] },
     { nome: 'Financeiro', abas: ['auditoria', 'dre', 'projecao', 'despesas', 'conhecimentos', 'contabil', 'contas_receber', 'comissoes', 'pagamentos_ctrb', 'fechamento_autonomos', 'crm_documentos', 'cte_nestle'] },

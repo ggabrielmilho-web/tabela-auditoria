@@ -1,0 +1,670 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Manutenção — Rizza Log</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%2338bdf8'/%3E%3Ctext x='50' y='72' font-family='Arial,sans-serif' font-size='68' font-weight='900' text-anchor='middle' fill='%230a0e17'%3ER%3C/text%3E%3C/svg%3E">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/tema.css">
+<script>try{if(localStorage.getItem("rizza:tema")==="claro")document.documentElement.dataset.tema="claro"}catch(e){}</script>
+<script src="/tema.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'DM Sans', sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+  .loading-screen { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 70vh; gap: 18px; }
+  .spinner { --t: 64px; }   /* o mapa girando: tema.css */
+  .loading-screen p { color: var(--text-dim); font-size: 0.85rem; }
+  .error-box { padding: 14px 20px; background: rgba(var(--red-rgb),0.08); border: 1px solid rgba(var(--red-rgb),0.25); border-radius: 10px; color: var(--red-txt); font-size: 0.82rem; max-width: 620px; text-align: center; line-height: 1.5; }
+  .dashboard { padding: 22px; }
+  .topo { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+  .topo h1 { font-size: 1.45rem; font-weight: 700; background: linear-gradient(135deg, var(--accent), var(--accent2)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .topo .sub { font-size: 0.78rem; color: var(--text-dim); margin-top: 4px; }
+  .controles { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .meses, .seg { display: flex; flex-wrap: wrap; background: var(--surface2); border: 1px solid var(--border); border-radius: 9px; overflow: hidden; }
+  .meses button, .seg button { background: none; border: none; color: var(--text-dim); font: 600 0.74rem 'DM Sans'; padding: 7px 10px; cursor: pointer; }
+  .meses button.on, .seg button.on { background: var(--accent); color: var(--sobre-accent); }
+  .meses button:hover:not(.on), .seg button:hover:not(.on) { color: var(--text); }
+  .busca { background: var(--surface2); border: 1px solid var(--border); border-radius: 9px; color: var(--text); padding: 7px 12px; font: 0.8rem 'DM Sans'; width: 230px; }
+
+  .abas { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 16px; }
+  .abas button { background: none; border: none; border-bottom: 2px solid transparent; color: var(--text-dim); font: 700 0.86rem 'DM Sans'; padding: 9px 16px; cursor: pointer; margin-bottom: -1px; }
+  .abas button.on { color: var(--accent-txt); border-bottom-color: var(--accent); }
+  .abas button:hover:not(.on) { color: var(--text); }
+  .abas .cont { font: 600 0.68rem 'JetBrains Mono', monospace; color: var(--text-faint); margin-left: 4px; }
+
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 14px; }
+  .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; position: relative; }
+  .kpi .l { font-size: 0.64rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-dim); font-weight: 600; display: flex; align-items: center; gap: 6px; }
+  .kpi .v { font-size: 1.35rem; font-weight: 700; font-family: 'JetBrains Mono', monospace; margin-top: 4px; }
+  .kpi .v small { font-size: 0.72rem; color: var(--text-dim); font-weight: 500; }
+  .kpi .s { font-size: 0.7rem; color: var(--text-dim); margin-top: 4px; line-height: 1.35; }
+  .kpi.clica { cursor: pointer; } .kpi.clica:hover { border-color: var(--border-hover); }
+  .kpi.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; background: linear-gradient(160deg, rgba(var(--accent-rgb),0.10), var(--surface) 60%); }
+  .luz { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+  .luz.ok { background: var(--green); } .luz.parcial { background: var(--yellow); } .luz.sug { background: var(--violet); }
+  .luz.falta { background: var(--red); } .luz.na { background: var(--gray); } .luz.fl { background: var(--orange); } .luz.nfe { background: var(--accent); }
+  .resumo { font-size: 0.78rem; color: var(--text-dim); margin: -4px 0 12px; }
+  .resumo b { color: var(--text); font-family: 'JetBrains Mono', monospace; }
+  .barra-cob { height: 6px; border-radius: 4px; background: rgba(var(--text-dim-rgb),0.15); overflow: hidden; margin-top: 8px; display: flex; }
+  .barra-cob span { display: block; height: 100%; }
+
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+  .card-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+  .card-top .expl { font-size: 0.74rem; color: var(--text-dim); line-height: 1.4; max-width: 760px; }
+  .vazio-msg { font-size: 0.78rem; color: var(--text-dim); padding: 14px 0; line-height: 1.45; }
+  .caixa { overflow: auto; max-height: calc(100vh - 330px); border-radius: 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
+  th { position: sticky; top: 0; background: var(--cab-tabela, var(--surface2)); color: var(--text-dim); font-size: 0.64rem; text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600; text-align: left; padding: 8px 8px; white-space: nowrap; z-index: 1; }
+  th.n, td.n { text-align: right; }
+  td { padding: 7px 8px; border-top: 1px solid var(--border); white-space: nowrap; }
+  tr.clica { cursor: pointer; } tr.clica:hover { background: rgba(var(--accent-rgb),0.06); }
+  tr.apagada td { color: var(--text-faint); }
+  .mono, .placa { font-family: 'JetBrains Mono', monospace; }
+  .placa { font-weight: 600; }
+  .dim { color: var(--text-dim); } .faint { color: var(--text-faint); }
+  .corta { max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
+  .corta.it { max-width: 190px; } .corta.fo { max-width: 200px; }
+  .quebra { white-space: normal; min-width: 220px; max-width: 460px; line-height: 1.35; }
+  .up { color: var(--green-txt); } .down { color: var(--red-txt); } .warn { color: var(--yellow-txt); }
+  .chip { display: inline-flex; align-items: center; gap: 4px; font-size: 0.64rem; font-weight: 700; border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
+  .chip.ok { background: rgba(var(--green-rgb),0.12); color: var(--green-txt); }
+  .chip.parcial { background: rgba(var(--yellow-rgb),0.14); color: var(--yellow-txt); }
+  .chip.sug { background: rgba(var(--violet-rgb),0.16); color: var(--violet-txt); }
+  .chip.falta { background: rgba(var(--red-rgb),0.13); color: var(--red-txt); }
+  .chip.na { background: rgba(var(--text-dim-rgb),0.12); color: var(--text-dim); }
+  .chip.fl { background: rgba(var(--orange-rgb),0.14); color: var(--orange-txt); }
+  .chip.cav { background: rgba(var(--accent-rgb),0.12); color: var(--accent-txt); }
+  .chip.car { background: rgba(var(--accent2-rgb),0.14); color: var(--accent2-txt); }
+  .chip.nfe { background: rgba(var(--accent-rgb),0.10); color: var(--accent-txt); font-weight: 600; }
+  button.acao { background: var(--surface2); border: 1px solid var(--border); color: var(--text); border-radius: 7px; font: 600 0.7rem 'DM Sans'; padding: 4px 9px; cursor: pointer; white-space: nowrap; }
+  button.acao:hover { border-color: var(--accent); color: var(--accent-txt); }
+  button.acao.sim:hover { border-color: var(--green); color: var(--green-txt); }
+  button.acao.nao:hover { border-color: var(--red); color: var(--red-txt); }
+  button.acao + button.acao { margin-left: 4px; }
+  .filtros { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .chk { font-size: 0.74rem; color: var(--text-dim); display: flex; gap: 6px; align-items: center; cursor: pointer; }
+  details.metodo { margin-top: 14px; }
+  details.metodo summary { cursor: pointer; font-size: 0.78rem; color: var(--text-dim); }
+  details.metodo div { font-size: 0.76rem; line-height: 1.6; color: var(--text-dim); margin-top: 8px; max-width: 980px; }
+  details.metodo b { color: var(--text); }
+  .rodape { font-size: 0.68rem; color: var(--text-faint); margin-top: 10px; }
+
+  .veu { position: fixed; inset: 0; background: rgba(var(--sombra-rgb),0.55); z-index: 200; opacity: 0; pointer-events: none; transition: opacity 0.2s; }
+  .veu.open { opacity: 1; pointer-events: auto; }
+  .drawer { position: fixed; top: 0; right: 0; height: 100vh; width: min(980px, 96vw); z-index: 201; background: var(--gaveta, var(--surface)); border-left: 1px solid var(--border); transform: translateX(100%); transition: transform 0.25s ease; display: flex; flex-direction: column; }
+  .drawer.open { transform: translateX(0); }
+  .drawer-head { display: flex; justify-content: space-between; gap: 12px; padding: 18px 22px; border-bottom: 1px solid var(--border); }
+  .drawer-head h2 { font-size: 1.15rem; font-weight: 700; }
+  .drawer-head .sub { font-size: 0.76rem; color: var(--text-dim); margin-top: 4px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .fechar { background: var(--surface2); border: 1px solid var(--border); color: var(--text); width: 32px; height: 32px; border-radius: 8px; cursor: pointer; font-size: 1.1rem; flex-shrink: 0; }
+  .fechar:hover { border-color: var(--accent); color: var(--accent); }
+  .drawer-body { overflow-y: auto; padding: 16px 22px 40px; flex: 1; }
+  .bloco { margin-top: 20px; } .bloco:first-child { margin-top: 0; }
+  .bloco h4 { font-size: 0.8rem; font-weight: 700; margin-bottom: 6px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .bloco .expl { font-size: 0.72rem; color: var(--text-dim); margin-bottom: 8px; line-height: 1.4; }
+  .campos { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px 16px; font-size: 0.78rem; }
+  .campos .l { font-size: 0.62rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-dim); font-weight: 600; }
+  .hist { font-size: 0.76rem; color: var(--text-dim); background: var(--surface2); border-radius: 8px; padding: 8px 10px; margin-top: 10px; line-height: 1.45; }
+  .serv { border: 1px solid var(--border); border-radius: 10px; margin-bottom: 10px; overflow: hidden; }
+  .serv-cab { display: flex; justify-content: space-between; gap: 10px; align-items: center; padding: 9px 12px; background: var(--surface2); font-size: 0.78rem; flex-wrap: wrap; }
+  .serv-cab .tot { font-family: 'JetBrains Mono', monospace; font-weight: 700; }
+  .serv-cab .tot small { color: var(--text-dim); font-weight: 500; }
+  .serv table td { border-top: 1px solid var(--border); }
+  a.lk { color: var(--accent-txt); cursor: pointer; text-decoration: none; } a.lk:hover { text-decoration: underline; }
+  .toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: var(--toast, var(--surface2)); border: 1px solid var(--border); border-radius: 10px; padding: 9px 16px; font-size: 0.8rem; z-index: 300; opacity: 0; transition: opacity 0.2s; pointer-events: none; }
+  .toast.on { opacity: 1; }
+
+  /* ── Frota: um bloco para os cavalos, um para as carretas; a lista abre no clique ── */
+  /* peça × mão de obra: par validado no validate_palette.js (escuro sobre #111827, claro sobre #fff) */
+  :root { --c-peca: #0284c7; --c-mo: #ea580c; --c-477: rgba(var(--text-dim-rgb),0.16); }
+  html[data-tema="claro"] { --c-peca: #075f94; --c-mo: #b13a0b; --c-477: rgba(var(--text-dim-rgb),0.13); }
+  .tipos { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 14px; margin-bottom: 14px; }
+  .tipo-bl { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px 12px; cursor: pointer; transition: border-color .15s, box-shadow .15s; }
+  .tipo-bl:hover { border-color: var(--border-hover); }
+  .tipo-bl.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; background: linear-gradient(160deg, rgba(var(--accent-rgb),0.08), var(--surface) 55%); }
+  .tb-cab { display: flex; gap: 16px; align-items: center; }
+  .silh { width: 112px; height: 48px; flex-shrink: 0; }
+  .silh .c { fill: rgba(var(--accent-rgb),0.10); stroke: var(--accent); stroke-width: 1.6; stroke-linejoin: round; }
+  .silh.car .c { fill: rgba(var(--accent2-rgb),0.10); stroke: var(--accent2); }
+  .silh .r { fill: var(--surface); stroke: var(--text-dim); stroke-width: 1.6; }
+  .silh .h { fill: var(--text-dim); } .silh .f { stroke: rgba(var(--text-dim-rgb),0.35); stroke-width: 1; }
+  .tb-tit { flex: 1; min-width: 0; }
+  .tb-tit .l { font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.07em; color: var(--text-dim); font-weight: 700; }
+  .tb-tit .v { font: 700 1.55rem 'JetBrains Mono', monospace; margin-top: 2px; }
+  .tb-tit .s { font-size: 0.72rem; color: var(--text-dim); margin-top: 2px; }
+  .abre { font: 600 0.72rem 'DM Sans'; color: var(--accent-txt); border: 1px solid var(--border); border-radius: 8px; padding: 5px 10px; white-space: nowrap; align-self: flex-start; }
+  .tipo-bl.on .abre { border-color: var(--accent); }
+  .split { display: flex; gap: 2px; height: 10px; margin-top: 14px; border-radius: 5px; overflow: hidden; background: rgba(var(--text-dim-rgb),0.10); }
+  .split span { display: block; height: 100%; }
+  .leg { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 0.74rem; color: var(--text-dim); margin-top: 7px; align-items: center; }
+  .leg b { color: var(--text); font-family: 'JetBrains Mono', monospace; font-weight: 600; }
+  .sw { width: 10px; height: 10px; border-radius: 3px; display: inline-block; margin-right: 5px; vertical-align: -1px; }
+  .sw.p { background: var(--c-peca); } .sw.m { background: var(--c-mo); } .sw.g { background: var(--c-477); border: 1px dashed rgba(var(--text-dim-rgb),0.55); }
+  .graf { display: flex; align-items: flex-end; gap: 6px; height: 132px; margin-top: 14px; padding-top: 4px; border-bottom: 1px solid var(--border); }
+  .col { flex: 1; height: 100%; display: flex; align-items: flex-end; justify-content: center; position: relative; cursor: pointer; border-radius: 6px 6px 0 0; }
+  .col:hover { background: rgba(var(--accent-rgb),0.05); }
+  .col .g477 { position: absolute; bottom: 0; left: 8%; right: 8%; background: var(--c-477); border: 1px dashed rgba(var(--text-dim-rgb),0.45); border-bottom: none; border-radius: 4px 4px 0 0; }
+  .col .fl { position: relative; width: 46%; display: flex; flex-direction: column-reverse; gap: 2px; }
+  .col .fl span { display: block; width: 100%; }
+  .col .fl span:last-child { border-radius: 4px 4px 0 0; }
+  .graf.foco .col:not(.on) { opacity: 0.4; }
+  .eixo { display: flex; gap: 6px; margin-top: 5px; }
+  .eixo span { flex: 1; text-align: center; font-size: 0.66rem; color: var(--text-faint); font-family: 'JetBrains Mono', monospace; }
+  .eixo span.on { color: var(--accent-txt); font-weight: 700; }
+  .tb-rod { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 0.72rem; color: var(--text-dim); margin-top: 10px; line-height: 1.4; }
+  .tb-rod b { color: var(--text); font-family: 'JetBrains Mono', monospace; }
+  .tb-rod a.lk { white-space: nowrap; }
+  .dica-lista { font-size: 0.8rem; color: var(--text-dim); text-align: center; padding: 18px; }
+  .comp { display: flex; gap: 2px; height: 8px; width: 150px; border-radius: 4px; overflow: hidden; }
+  .comp span { display: block; height: 100%; }
+  .tip { position: fixed; z-index: 400; pointer-events: none; background: var(--toast, var(--surface2)); border: 1px solid var(--border); border-radius: 9px; padding: 8px 11px; font-size: 0.74rem; line-height: 1.5; opacity: 0; transition: opacity .1s; max-width: 320px; box-shadow: 0 8px 24px rgba(var(--sombra-rgb),0.35); }
+  .tip.on { opacity: 1; }
+  .tip b { font-family: 'JetBrains Mono', monospace; }
+  @media (max-width: 520px) { .tipos { grid-template-columns: 1fr; } .tipo-bl { padding: 14px 14px 10px; } .tb-cab { flex-wrap: wrap; gap: 10px 14px; }
+    .silh { width: 84px; height: 36px; } .tb-tit { flex: 1 1 calc(100% - 100px); } .tb-tit .v { font-size: 1.3rem; } .abre { order: 3; margin-left: auto; }
+    .graf { gap: 3px; height: 112px; } .eixo { gap: 3px; } .eixo span { font-size: 0.58rem; } }
+  .tb-tit .v { white-space: nowrap; }
+</style>
+</head>
+<body>
+<div id="carregando" class="loading-screen"><div class="spinner"></div><p>Lendo o Fleetcon e as notas de manutenção do 477…</p></div>
+
+<div class="dashboard" id="app" style="display:none">
+  <div class="topo">
+    <div>
+      <h1>Manutenção</h1>
+      <div class="sub">O que o <b>Fleetcon</b> tem por veículo e a conciliação <b>nota a nota</b> com o 477 (cavalo e carreta, peça e serviço)</div>
+    </div>
+    <div class="controles">
+      <div class="meses" id="meses"></div>
+      <input class="busca" id="busca" placeholder="Buscar placa, fornecedor, NF…">
+      <span data-nav-menu data-nav-style="btn-anchor" data-nav-active="manutencao"></span>
+    </div>
+  </div>
+
+  <div class="abas" id="abas">
+    <button data-a="frota">Frota <span class="cont" id="contFrota"></span></button>
+    <button data-a="conc">Conciliação 477 × Fleetcon <span class="cont" id="contConc"></span></button>
+  </div>
+
+  <div id="kpis" class="kpis"></div>
+  <div id="resumo"></div>
+  <div class="card" id="painel"></div>
+  <details class="metodo"><summary>De onde vêm os números e como a conciliação funciona</summary><div id="metodo"></div></details>
+  <div class="rodape" id="rodape"></div>
+</div>
+
+<div class="veu" id="veu"></div>
+<aside class="drawer" id="drawer" aria-hidden="true">
+  <div class="drawer-head"><div><h2 id="dTit"></h2><div class="sub" id="dSub"></div></div><button class="fechar" id="fechar" aria-label="Fechar">×</button></div>
+  <div class="drawer-body" id="dBody"></div>
+</aside>
+<div class="toast" id="toast"></div>
+<div class="tip" id="tip"></div>
+<form id="fx" method="post" action="/api/manutencao/xlsx" style="display:none"><input name="chaves"><input name="docs"><input name="nfes"></form>
+
+<script src="/nav-perms.js"></script>
+<script>
+let D = null, NOTA = {}, DOC = {}, SERV = {}, NFE = {};
+let MES = 'tudo', BUSCA = '', TIPO = 'todos', SO_COM = true, GAV = null;
+let ABA = localStorage.getItem('rizza:manut:aba') || 'frota';
+let SIT = 'falta';
+const NOME_MES = ['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
+const nm = m => m === 'tudo' ? 'Tudo' : NOME_MES[+m.slice(5) - 1] + '/' + m.slice(2, 4);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const brl = v => v == null ? '—' : 'R$ ' + Number(v).toLocaleString('pt-BR', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const brl0 = v => v == null ? '—' : 'R$ ' + Math.round(v).toLocaleString('pt-BR');
+const int = v => v == null ? '—' : Math.round(v).toLocaleString('pt-BR');
+const dBR = s => s ? s.slice(8, 10) + '/' + s.slice(5, 7) + '/' + s.slice(2, 4) : '—';
+const noMes = m => MES === 'tudo' || m === MES;
+const casa = (...xs) => !BUSCA || xs.some(s => String(s ?? '').toLowerCase().includes(BUSCA));
+const soma = (a, f) => a.reduce((s, x) => s + (f(x) || 0), 0);
+
+const SITS = [
+  {id: 'conciliado', rot: 'Conciliado',        luz: 'ok',     txt: 'Fleetcon tem a nota inteira (mesma NF ou mesmo valor), ou alguém confirmou.'},
+  {id: 'parcial',    rot: 'Parcial',           luz: 'parcial', txt: 'O Fleetcon tem só parte da nota. A diferença ainda falta lançar.'},
+  {id: 'sugestao',   rot: 'Sugestão',          luz: 'sug',    txt: 'Ligou por fornecedor e data, ou mão de obra pelo valor. Confirme ou recuse.'},
+  {id: 'falta',      rot: 'Falta no Fleetcon', luz: 'falta',  txt: 'Nota de manutenção no 477 sem nada no Fleetcon. É a lista do que falta lançar.'},
+  {id: 'nao_aplica', rot: 'Não se aplica',     luz: 'na',     txt: 'Marcadas por alguém: não é manutenção de veículo para o Fleetcon.'},
+];
+const SIT_ROT = Object.fromEntries(SITS.map(s => [s.id, s]));
+const chipSit = s => { const x = SIT_ROT[s]; return x ? `<span class="chip ${x.luz}">${esc(x.rot)}</span>` : ''; };
+const chipDoc = f => f.situacao === 'casado' ? '<span class="chip ok">casado</span>' : f.situacao === 'interno' ? '<span class="chip na">interno</span>' : '<span class="chip fl">só no Fleetcon</span>';
+const chipTipo = t => t === 'CARRETA' ? '<span class="chip car">carreta</span>' : t === 'CAVALO' ? '<span class="chip cav">cavalo</span>' : '';
+const tipoNota = n => `${n.classe === 'CARRETA' ? 'Carreta' : 'Cavalo'} · ${n.natureza}`;
+const COMO = {'manual': 'vinculado à mão', 'CNPJ + NF': 'mesmo fornecedor e NF', 'CNPJ + mesmo valor': 'mesmo fornecedor e valor',
+              'CNPJ + data (parte da nota)': 'mesmo fornecedor, data próxima (parte da nota)', 'valor + data (mão de obra)': 'mão de obra pelo valor e data'};
+const fornDoc = f => f.forn || (f.tipo === 'peça' ? '(fornecedor sem nome)' : 'Mão de obra externa');
+const itensNfe = k => (NFE[k]?.itens || []).map(i => i.desc).join('; ');
+const qtd = v => v ? Number(v).toLocaleString('pt-BR', {maximumFractionDigits: 3}) : '—';
+// placa da nota: a do Fleetcon; senão a escrita na NF-e; senão a citada no histórico do 477
+const placaNota = n => n.placas.length ? n.placas.map(esc).join(' ')
+  : n.placa_nf.length ? `<span title="placa escrita na NF-e (informações complementares)">${n.placa_nf.map(esc).join(' ')} <span class="chip nfe">NF-e</span></span>`
+  : n.placa_hist.length ? `<span class="dim" title="placa citada no histórico do 477">${n.placa_hist.map(esc).join(' ')}</span>` : '<span class="faint">—</span>';
+
+function toast(t) { const el = document.getElementById('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 2200); }
+
+async function carregar(recarregar) {
+  const r = await fetch('/api/manutencao' + (recarregar ? '?recarregar=1' : '')); const d = await r.json();
+  if (!d.ok) throw new Error(d.error || 'falha ao carregar');
+  D = d;
+  NOTA = Object.fromEntries(D.notas.map(n => [n.chave, n]));
+  DOC = Object.fromEntries(D.docs.map(f => [f.id, f]));
+  SERV = Object.fromEntries(D.servicos.map(s => [s.ime, s]));
+  NFE = D.nfes || {};
+}
+
+async function iniciar() {
+  try {
+    await carregar();
+    const ms = D.meses.slice(-8);
+    if (MES !== 'tudo' && !ms.includes(MES)) MES = 'tudo';
+    document.getElementById('meses').innerHTML = [...ms, 'tudo'].map(m => `<button data-m="${m}" class="${m === MES ? 'on' : ''}">${nm(m)}</button>`).join('');
+    document.getElementById('carregando').style.display = 'none';
+    document.getElementById('app').style.display = '';
+    desenhar();
+  } catch (e) {
+    document.getElementById('carregando').innerHTML = `<div class="error-box">${esc(e.message)}</div>`;
+  }
+}
+
+// ───────── recortes ─────────
+const notasMes = () => D.notas.filter(n => noMes(n.mes));
+const docsMes = () => D.docs.filter(f => noMes(f.mes));
+const servMes = () => D.servicos.filter(s => noMes(s.mes));
+const nfeSem = () => Object.values(NFE).filter(x => x.sem_477 && noMes(x.mes));
+
+function cobertura(ns) {
+  const base = ns.filter(n => n.situacao !== 'nao_aplica');
+  const tot = soma(base, n => n.v), lig = soma(base.filter(n => n.situacao !== 'falta'), n => n.v);
+  return {tot, lig, pct: tot ? 100 * lig / tot : 0, falta: tot - lig};
+}
+
+function porVeiculo() {
+  const g = {};
+  for (const v of D.veiculos) g[v.placa] = {placa: v.placa, tipo: v.tipo, serv: [], paradas: new Set(), pecas: 0, mo_ext: 0, mo_int: 0, total: 0, ultima: null, km: null, pc: {}, nf: 0};
+  for (const s of servMes()) {
+    const x = g[s.placa || '—'] ??= {placa: s.placa || '—', tipo: s.tipo, serv: [], paradas: new Set(), pecas: 0, mo_ext: 0, mo_int: 0, total: 0, ultima: null, km: null, pc: {}, nf: 0};
+    x.serv.push(s); x.paradas.add(s.parada);
+    x.pecas += s.pecas_ext + s.pecas_int; x.mo_ext += s.mo_ext; x.mo_int += s.mo_int; x.total += s.total;
+    if (!x.ultima || s.data > x.ultima) { x.ultima = s.data; if (s.km) x.km = s.km; }
+    const k = s.prev_corr ?? '—'; x.pc[k] = (x.pc[k] || 0) + 1;
+    if (s.falta_nf_peca || s.falta_nf_mo) x.nf++;
+  }
+  return Object.values(g);
+}
+
+// ───────── desenho ─────────
+function desenhar() {
+  document.querySelectorAll('#abas button').forEach(b => b.classList.toggle('on', b.dataset.a === ABA));
+  const ns = notasMes(), cob = cobertura(ns), sv = servMes();
+  document.getElementById('contFrota').textContent = new Set(sv.map(s => s.placa)).size + ' veíc.';
+  document.getElementById('contConc').textContent = ns.filter(n => ['falta', 'sugestao', 'parcial'].includes(n.situacao)).length + ' a tratar';
+  document.getElementById('kpis').className = ABA === 'frota' ? 'tipos' : 'kpis';
+  if (ABA === 'frota') desenharFrota(sv, cob); else desenharConc(ns, cob);
+  document.getElementById('metodo').innerHTML = `
+    <b>Fleetcon.</b> Cada serviço é um item executado (ARQIME), no veículo da parada. Custo = peças de fora + peças do estoque + mão de obra de fora + mão de obra interna. As peças trazem descrição, fornecedor e NF. Começa em ${dBR(D.inicio)}, o 1º lançamento. <b>PREV_CORR</b> é o código do próprio Fleetcon (ainda sem a legenda de preventiva/corretiva). <b>NF pendente</b> = o Fleetcon marcou que a NF da peça ou da mão de obra não foi informada.<br>
+    <b>477.</b> Eventos de manutenção da aba Veículos: ${Object.entries(D.parametros.eventos).map(([k, v]) => `${k} ${v}`).join(', ')}. Uma nota por lançamento (as parcelas somam), pela <b>data da NF</b>, a partir de ${dBR(D.inicio)}.<br>
+    <b>Conciliação.</b> Nesta ordem: (1) mesmo fornecedor (CNPJ) e mesmo nº de NF; (2) mesmo fornecedor e mesmo valor (±${Math.round(D.parametros.tol_valor * 100)}%) até ${D.parametros.janela_valor} dias; (3) mesmo fornecedor até ${D.parametros.janela_parte} dias, quando o Fleetcon é só parte da nota; (4) mão de obra de fora (no Fleetcon não tem fornecedor nem NF) pelo mesmo valor até ${D.parametros.janela_mo} dias, só em nota de serviço. (1) e (2) contam como <b>conciliado</b>; (3) e (4) são <b>sugestão</b> até alguém confirmar. Nota com diferença acima de ${Math.round(D.parametros.tol_fecha * 100)}% entre o 477 e o Fleetcon fica <b>parcial</b>. Peça de fornecedor RIZZA é estoque próprio (<b>interno</b>, não tem nota no 477).<br>
+    <b>NF-e.</b> ${D.nfe_ok ? `O robô do SSW (relatório 695) traz o XML de cada NF-e de despesa; aqui ele entra pela chave do 477 e mostra os itens, quantidades e valores, e a placa, o km e a OS que a oficina escreveu nas informações complementares (vem em cerca de 1/3 das notas). Nota de serviço quase sempre é NFS-e ou recibo e não vem. <b>NF-e sem 477</b> = XML sem nenhum lançamento do 477 com a mesma chave, em qualquer evento.` : 'As tabelas do robô do 695 (XML das NF-e) ainda não existem neste servidor.'}<br>
+    <b>O que você faz aqui vale daqui em diante:</b> vincular à mão, recusar uma sugestão, marcar "não se aplica" ou "interno". O automático é refeito a cada leitura e nunca passa por cima disso.`;
+  document.getElementById('rodape').textContent = `Gerado em ${D.gerado} · Fleetcon: ${D.servicos.length} serviços, ${D.docs.length} documentos · 477: ${D.notas.length} notas desde ${dBR(D.inicio)}` + (D.nfe_ok ? ` · NF-e (695): ${Object.keys(NFE).length}, última leitura do robô ${D.nfe_vista ? dBR(D.nfe_vista) + ' ' + D.nfe_vista.slice(11) : '—'}` : '');
+}
+
+// silhuetas de lado, de frente para a esquerda (só desenho, sem dado)
+const SILH = {
+  CAVALO: `<svg class="silh" viewBox="0 0 120 50" aria-hidden="true">
+    <rect class="c" x="42" y="5" width="3" height="27" rx="1"/>
+    <path class="c" d="M6 34 V16 L14 6 H40 V34 Z"/><path class="f" d="M13 10 H33 V19 H9" fill="none"/>
+    <rect class="c" x="6" y="31" width="106" height="5" rx="1.5"/><rect class="c" x="76" y="27" width="24" height="4" rx="1"/>
+    <rect class="c" x="48" y="24" width="18" height="7" rx="2"/>
+    <circle class="r" cx="22" cy="40" r="7"/><circle class="h" cx="22" cy="40" r="2.2"/>
+    <circle class="r" cx="84" cy="40" r="7"/><circle class="h" cx="84" cy="40" r="2.2"/>
+    <circle class="r" cx="101" cy="40" r="7"/><circle class="h" cx="101" cy="40" r="2.2"/></svg>`,
+  CARRETA: `<svg class="silh car" viewBox="0 0 120 50" aria-hidden="true">
+    <rect class="c" x="3" y="4" width="114" height="26" rx="2"/>
+    <path class="f" d="M31 7 V27 M59 7 V27 M87 7 V27"/>
+    <rect class="c" x="68" y="30" width="49" height="4" rx="1"/>
+    <path class="f" d="M24 30 V42" style="stroke-width:2.4"/><rect class="c" x="19" y="42" width="10" height="2.5" rx="1"/>
+    <circle class="r" cx="80" cy="40" r="6"/><circle class="h" cx="80" cy="40" r="2"/>
+    <circle class="r" cx="95" cy="40" r="6"/><circle class="h" cx="95" cy="40" r="2"/>
+    <circle class="r" cx="110" cy="40" r="6"/><circle class="h" cx="110" cy="40" r="2"/></svg>`,
+};
+const TIPOS = [{id: 'CAVALO', rot: 'Cavalos', um: 'cavalo', art: 'os'}, {id: 'CARRETA', rot: 'Carretas', um: 'carreta', art: 'as'}];
+const pct = (a, b) => b ? Math.round(100 * a / b) : 0;
+const fatias = (p, m) => (p > 0 ? `<span style="flex:${p};background:var(--c-peca)"></span>` : '') + (m > 0 ? `<span style="flex:${m};background:var(--c-mo)"></span>` : '');
+const pecaS = s => s.pecas_ext + s.pecas_int, moS = s => s.mo_ext + s.mo_int;
+const n477 = n => n.situacao !== 'nao_aplica';
+
+// mês a mês de um tipo: Fleetcon (peça, M.O.) e o 477 (peça, serviço) — o gráfico mostra todos os meses, o resto obedece ao filtro
+function meses(tipo) {
+  return D.meses.map(m => {
+    const sv = D.servicos.filter(s => s.tipo === tipo && s.mes === m), ns = D.notas.filter(n => n.classe === tipo && n.mes === m && n477(n));
+    const p = soma(sv, pecaS), mo = soma(sv, moS);
+    const np = soma(ns.filter(n => n.natureza === 'peça'), n => n.v), nt = soma(ns, n => n.v);
+    return {m, p, mo, fl: p + mo, np, ns: nt - np, n477: nt};
+  });
+}
+
+function blocoTipo(T, escala) {
+  const sv = servMes().filter(s => s.tipo === T.id);
+  const p = soma(sv, pecaS), mo = soma(sv, moS), moe = soma(sv, s => s.mo_ext), moi = soma(sv, s => s.mo_int), tot = p + mo;
+  const placas = new Set(sv.map(s => s.placa)), frota = D.veiculos.filter(v => v.tipo === T.id).length;
+  const nf = sv.filter(s => s.falta_nf_peca || s.falta_nf_mo).length;
+  const cob = cobertura(notasMes().filter(n => n.classe === T.id));
+  const ms = meses(T.id);
+  const h = v => escala ? Math.max(v > 0 ? 1.5 : 0, 100 * v / escala) : 0;
+  const graf = ms.map(x => {
+    const tip = `<b>${nm(x.m)} · ${T.rot.toLowerCase()}</b><br>Fleetcon ${brl0(x.fl)}: peças ${brl0(x.p)} · mão de obra ${brl0(x.mo)}<br>477 ${brl0(x.n477)}: peça ${brl0(x.np)} · serviço ${brl0(x.ns)}`
+      + `<br><span class="faint">clique para ver só ${nm(x.m)}</span>`;
+    return `<div class="col ${x.m === MES ? 'on' : ''}" data-mesg="${x.m}" data-tip="${esc(tip)}">
+      <div class="g477" style="height:${h(x.n477)}%"></div>
+      <div class="fl" style="height:${h(x.fl)}%">${x.p > 0 ? `<span style="flex:${x.p};background:var(--c-peca)"></span>` : ''}${x.mo > 0 ? `<span style="flex:${x.mo};background:var(--c-mo)"></span>` : ''}</div></div>`;
+  }).join('');
+  const on = TIPO === T.id;
+  return `<div class="tipo-bl ${on ? 'on' : ''}" data-tipo="${T.id}">
+    <div class="tb-cab">${SILH[T.id]}
+      <div class="tb-tit"><div class="l">${T.rot} · ${nm(MES)} · no Fleetcon</div><div class="v">${brl0(tot)}</div>
+        <div class="s">${placas.size} de ${frota} com manutenção · ${sv.length} serviços${nf ? ` · <span class="warn">${nf} com NF pendente</span>` : ''}</div></div>
+      <span class="abre">${on ? 'fechar a lista ▴' : `ver ${T.art} ${placas.size} ▾`}</span></div>
+    <div class="split" data-tip="${esc(`<b>${T.rot}</b> · ${nm(MES)}<br>Peças ${brl0(p)} (${pct(p, tot)}%)<br>Mão de obra ${brl0(mo)} (${pct(mo, tot)}%): de fora ${brl0(moe)} · interna ${brl0(moi)}`)}">${fatias(p, mo)}</div>
+    <div class="leg"><span><i class="sw p"></i>Peças <b>${brl0(p)}</b> ${pct(p, tot)}%</span><span><i class="sw m"></i>Mão de obra <b>${brl0(mo)}</b> ${pct(mo, tot)}%</span>
+      <span class="faint">M.O. de fora ${brl0(moe)} · interna ${brl0(moi)}</span></div>
+    <div class="graf ${MES !== 'tudo' ? 'foco' : ''}">${graf}</div>
+    <div class="eixo">${ms.map(x => `<span class="${x.m === MES ? 'on' : ''}">${nm(x.m)}</span>`).join('')}</div>
+    <div class="tb-rod"><span><i class="sw g"></i>atrás, tracejado: o que o 477 pagou de manutenção de ${T.um}. ${nm(MES)}: <b>${brl0(cob.tot)}</b>, o Fleetcon cobre <b>${Math.round(cob.pct)}%</b></span>
+      <a class="lk" data-ir="conc">ver o que falta →</a></div>
+  </div>`;
+}
+
+function desenharFrota(sv, cob) {
+  // escala comum aos dois blocos: cavalo e carreta comparam na mesma régua
+  const escala = Math.max(1, ...TIPOS.flatMap(T => meses(T.id).map(x => Math.max(x.n477, x.fl))));
+  document.getElementById('kpis').innerHTML = TIPOS.map(T => blocoTipo(T, escala)).join('');
+  document.getElementById('resumo').innerHTML = '';
+  const painel = document.getElementById('painel');
+  if (TIPO === 'todos' && !BUSCA) {
+    painel.innerHTML = `<div class="dica-lista">Clique em <b>Cavalos</b> ou <b>Carretas</b> para abrir a lista dos veículos, do que mais gastou para o que menos gastou. Clique numa barra do gráfico para ver só aquele mês.</div>`;
+    return;
+  }
+  const veic = porVeiculo();
+  let lista = veic.filter(x => (TIPO === 'todos' || x.tipo === TIPO) && (!SO_COM || x.serv.length) && casa(x.placa, ...x.serv.flatMap(s => s.itens.map(i => i.desc + ' ' + (i.forn || '')))));
+  lista.sort((a, b) => b.total - a.total || a.placa.localeCompare(b.placa));
+  const maxT = Math.max(1, ...lista.map(x => x.total));
+  const T = TIPOS.find(t => t.id === TIPO);
+  const pcTxt = pc => Object.entries(pc).map(([k, v]) => `${esc(k)}×${v}`).join(' · ');
+  painel.innerHTML = `
+    <div class="card-top"><div class="filtros">
+        <b style="font-size:.86rem">${T ? T.rot : 'Veículos'}${BUSCA ? ` <span class="dim" style="font-weight:500">· busca "${esc(BUSCA)}"</span>` : ''}</b>
+        <label class="chk"><input type="checkbox" id="soCom" ${SO_COM ? 'checked' : ''}> só quem teve manutenção no período</label></div>
+      <div class="filtros"><span class="expl">Clique no veículo para ver cada serviço, as peças e a nota do 477 ligada a ele.</span>
+        ${T ? '<button class="acao" data-tipo="todos">fechar ✕</button>' : ''}</div></div>
+    ${!lista.length ? '<div class="vazio-msg">Nenhum veículo com manutenção lançada no Fleetcon neste período.</div>' : `
+    <div class="caixa"><table><thead><tr><th>Placa</th>${T ? '' : '<th>Tipo</th>'}<th>Peça | mão de obra</th><th class="n">Total</th><th class="n">Peças</th><th class="n">M.O. de fora</th><th class="n">M.O. interna</th><th class="n">Serviços</th><th>Última manutenção</th><th>PREV_CORR</th><th class="n">NF pendente</th></tr></thead><tbody>
+    ${lista.map(x => `<tr class="clica ${x.serv.length ? '' : 'apagada'}" data-placa="${esc(x.placa)}"><td class="placa">${esc(x.placa)}</td>${T ? '' : `<td>${chipTipo(x.tipo)}</td>`}
+      <td><div class="comp" style="width:${Math.max(2, 150 * x.total / maxT)}px" data-tip="${esc(`<b>${x.placa}</b><br>Peças ${brl0(x.pecas)} (${pct(x.pecas, x.total)}%)<br>Mão de obra ${brl0(x.mo_ext + x.mo_int)} (${pct(x.mo_ext + x.mo_int, x.total)}%)`)}">${fatias(x.pecas, x.mo_ext + x.mo_int)}</div></td>
+      <td class="n mono"><b>${x.total ? brl0(x.total) : '—'}</b></td>
+      <td class="n mono">${x.pecas ? brl0(x.pecas) : '—'}</td><td class="n mono">${x.mo_ext ? brl0(x.mo_ext) : '—'}</td><td class="n mono">${x.mo_int ? brl0(x.mo_int) : '—'}</td>
+      <td class="n mono">${x.serv.length || '—'}</td><td>${x.ultima ? dBR(x.ultima) + (x.km ? ` <span class="dim">· ${int(x.km)} km</span>` : '') : '<span class="faint">—</span>'}</td>
+      <td class="dim mono">${pcTxt(x.pc) || '—'}</td><td class="n mono ${x.nf ? 'warn' : 'faint'}">${x.nf || '—'}</td></tr>`).join('')}
+    </tbody></table></div>`}`;
+}
+
+function desenharConc(ns, cob) {
+  if (SIT === 'nfe' && !D.nfe_ok) SIT = 'falta';
+  const grupos = Object.fromEntries(SITS.map(s => [s.id, ns.filter(n => n.situacao === s.id)]));
+  const ds = docsMes(), semPar = ds.filter(f => f.situacao === 'sem_par'), internos = ds.filter(f => f.situacao === 'interno');
+  document.getElementById('kpis').innerHTML = SITS.map(s => { const g = grupos[s.id]; return `
+    <div class="kpi clica ${SIT === s.id ? 'on' : ''}" data-sit="${s.id}" title="${esc(s.txt)}"><div class="l"><span class="luz ${s.luz}"></span>${esc(s.rot)}</div>
+      <div class="v">${brl0(soma(g, n => n.v))}</div><div class="s">${g.length} nota${g.length === 1 ? '' : 's'} do 477</div></div>`; }).join('') + `
+    <div class="kpi clica ${SIT === 'fleet' ? 'on' : ''}" data-sit="fleet" title="Lançado no Fleetcon sem nota no 477 que case."><div class="l"><span class="luz fl"></span>Só no Fleetcon</div>
+      <div class="v">${brl0(soma(semPar, f => f.v))}</div><div class="s">${semPar.length} documentos${internos.length ? ` · + ${internos.length} internos (${brl0(soma(internos, f => f.v))})` : ''}</div></div>` + (D.nfe_ok ? (() => {
+      const xs = nfeSem().filter(x => x.marca !== 'nao_aplica'); return `
+    <div class="kpi clica ${SIT === 'nfe' ? 'on' : ''}" data-sit="nfe" title="NF-e de despesa que o SSW tem (relatório 695) e que não está lançada em nenhum evento do 477."><div class="l"><span class="luz nfe"></span>NF-e sem 477</div>
+      <div class="v">${brl0(soma(xs, x => x.v_nf))}</div><div class="s">${xs.length} NF-e que chegaram e não foram lançadas</div></div>`; })() : '');
+  const seg = [['conciliado', 'var(--green)'], ['parcial', 'var(--yellow)'], ['sugestao', 'var(--violet)']].map(([k, c]) => `<span style="width:${cob.tot ? 100 * soma(grupos[k], n => n.v) / cob.tot : 0}%;background:${c}"></span>`).join('');
+  document.getElementById('resumo').innerHTML = `<div class="resumo">477 no período: <b>${brl0(cob.tot)}</b> em ${ns.filter(n => n.situacao !== 'nao_aplica').length} notas · o Fleetcon tem algo de <b>${Math.round(cob.pct)}%</b> delas<div class="barra-cob">${seg}</div></div>`;
+
+  const el = document.getElementById('painel');
+  if (SIT === 'fleet') {
+    const lista = [...semPar, ...internos].filter(f => casa(f.forn, f.nf, f.cnpj, ...f.placas, ...f.itens.map(i => i.desc)));
+    el.innerHTML = `<div class="card-top"><div class="expl"><b>Só no Fleetcon:</b> lançado no Fleetcon e nenhuma nota do 477 casou. Mão de obra de fora não tem fornecedor nem NF no Fleetcon, então só casa pelo valor. Peça de estoque próprio fica como <b>interno</b>. Clique para ver as notas que podem ser.</div>
+      <button class="acao" data-xlsx="docs">⬇ Excel</button></div>
+      ${!lista.length ? '<div class="vazio-msg">Nada no Fleetcon sem nota neste período.</div>' : `<div class="caixa"><table><thead><tr><th>Data</th><th>Tipo</th><th>Fornecedor</th><th>NF</th><th class="n">Valor</th><th>Placas</th><th>Itens</th><th></th></tr></thead><tbody>
+      ${lista.map(f => `<tr class="clica ${f.situacao === 'interno' ? 'apagada' : ''}" data-doc="${esc(f.id)}"><td>${dBR(f.data)}</td><td>${esc(f.tipo)}</td><td class="corta" title="${esc(fornDoc(f))}">${esc(fornDoc(f))}</td><td class="mono">${esc(f.nf || '—')}</td>
+        <td class="n mono">${brl(f.v)}</td><td class="placa">${f.placas.map(esc).join(' ')}</td><td class="quebra dim">${esc(f.itens.map(i => i.desc).join('; ')) || '—'}</td>
+        <td>${f.situacao === 'interno' ? `<span class="chip na">interno</span> <button class="acao" data-marca-doc="${esc(f.id)}" data-m="${f.auto_interno ? 'nao_interno' : ''}">Não é interno</button>` : `<button class="acao" data-marca-doc="${esc(f.id)}" data-m="interno">Interno</button>`}</td></tr>`).join('')}</tbody></table></div>`}`;
+    el.dataset.lista = JSON.stringify(lista.map(f => f.id));
+    return;
+  }
+  if (SIT === 'nfe') {
+    const lista = nfeSem().filter(x => casa(x.forn, x.razao, x.numero, x.cnpj, x.inf_cpl, ...x.placas, ...x.itens.map(i => i.desc)))
+      .sort((a, b) => (a.marca === 'nao_aplica') - (b.marca === 'nao_aplica') || (b.data || '').localeCompare(a.data || ''));
+    el.innerHTML = `<div class="card-top"><div class="expl"><b>NF-e sem 477:</b> o SSW tem o XML da NF-e (relatório 695), mas nenhum lançamento do 477, em evento nenhum, tem a chave dela. Ou falta lançar a despesa, ou a chave foi digitada errada no lançamento. Se não for manutenção, marque "Não se aplica".</div>
+      <button class="acao" data-xlsx="nfes">⬇ Excel</button></div>
+      ${!lista.length ? '<div class="vazio-msg">Nenhuma NF-e sem lançamento neste período.</div>' : `<div class="caixa"><table><thead><tr><th>Emissão</th><th>Fornecedor</th><th>NF</th><th class="n">Valor</th><th>Placa na NF</th><th>Itens</th><th></th></tr></thead><tbody>
+      ${lista.map(x => `<tr class="clica ${x.marca === 'nao_aplica' ? 'apagada' : ''}" data-nfe="${esc(x.chave)}"><td>${dBR(x.data)}</td><td class="corta" title="${esc(x.razao)}">${esc(x.forn)}</td><td class="mono">${esc(x.numero)}</td>
+        <td class="n mono">${brl(x.v_nf)}</td><td class="placa">${x.placas.map(esc).join(' ') || '<span class="faint">—</span>'}</td><td class="corta it dim" title="${esc(itensNfe(x.chave))}">${esc(itensNfe(x.chave)) || '—'}</td>
+        <td>${x.marca === 'nao_aplica' ? `<span class="chip na">não se aplica</span> <button class="acao" data-desmarcar="${esc(x.chave)}">Desfazer</button>` : `<button class="acao" data-naoaplica="${esc(x.chave)}">Não se aplica</button>`}</td></tr>`).join('')}</tbody></table></div>`}`;
+    el.dataset.lista = JSON.stringify(lista.map(x => x.chave));
+    return;
+  }
+  const s = SIT_ROT[SIT];
+  const lista = grupos[SIT].filter(n => casa(n.forn, n.nf, n.cnpj, n.lanc, n.hist, ...n.placas, ...n.placa_hist, ...n.placa_nf, itensNfe(n.nfe))).sort((a, b) => (b.data || '').localeCompare(a.data || '') || b.v - a.v);
+  const comFleet = !['falta', 'nao_aplica'].includes(SIT);
+  const acoes = n => SIT === 'sugestao' ? `<button class="acao sim" data-confirmar="${esc(n.chave)}">Confirmar</button><button class="acao nao" data-recusar="${esc(n.chave)}">Recusar</button>`
+    : SIT === 'falta' ? `<button class="acao" data-naoaplica="${esc(n.chave)}" title="Não é manutenção para lançar no Fleetcon">Não se aplica</button>`
+    : SIT === 'nao_aplica' ? `<button class="acao" data-desmarcar="${esc(n.chave)}">Desfazer</button>` : '';
+  el.innerHTML = `<div class="card-top"><div class="expl"><b>${esc(s.rot)}:</b> ${esc(s.txt)} Clique na nota para ver os dois lados e vincular à mão.</div>
+      <button class="acao" data-xlsx="notas">⬇ Excel</button></div>
+    ${!lista.length ? '<div class="vazio-msg">Nenhuma nota nesta situação no período.</div>' : `<div class="caixa"><table><thead><tr><th>Data NF</th><th>Tipo</th><th>Fornecedor</th><th>NF</th><th class="n">Valor 477</th>${comFleet ? '<th class="n">No Fleetcon</th><th class="n">Diferença</th>' : ''}<th>Placa</th>${comFleet ? '' : '<th>Itens da NF-e</th>'}<th></th></tr></thead><tbody>
+    ${lista.map(n => { const df = n.v - n.fleet; return `<tr class="clica" data-nota="${esc(n.chave)}" title="Lançamento ${esc(n.lanc)}"><td>${dBR(n.data)}</td><td>${esc(tipoNota(n))}</td><td class="corta${comFleet ? '' : ' fo'}" title="${esc(n.forn)}">${esc(n.forn)}</td><td class="mono">${esc(n.nf || '—')}</td>
+      <td class="n mono">${brl(n.v)}</td>${comFleet ? `<td class="n mono">${n.fleet ? brl(n.fleet) : '<span class="faint">—</span>'}</td><td class="n mono ${n.fleet && Math.abs(df) > 1 ? 'warn' : 'faint'}">${n.fleet ? brl(df) : '—'}</td>` : ''}
+      <td class="placa">${placaNota(n)}</td>${comFleet ? '' : `<td class="corta it dim" title="${esc(itensNfe(n.nfe))}">${n.nfe ? esc(itensNfe(n.nfe)) : `<span class="faint">${n.natureza === 'serviço' ? 'serviço: sem NF-e' : 'sem XML'}</span>`}</td>`}
+      <td>${acoes(n)}</td></tr>`; }).join('')}</tbody></table></div>`}`;
+  el.dataset.lista = JSON.stringify(lista.map(n => n.chave));
+}
+
+// ───────── gavetas ─────────
+function abrir() { document.getElementById('veu').classList.add('open'); document.getElementById('drawer').classList.add('open'); }
+function fechar() { GAV = null; document.getElementById('veu').classList.remove('open'); document.getElementById('drawer').classList.remove('open'); }
+function reabrir() { if (!GAV) return; const [t, k] = GAV; if (t === 'placa') gavPlaca(k); else if (t === 'nota' && NOTA[k]) gavNota(k); else if (t === 'doc' && DOC[k]) gavDoc(k); else if (t === 'nfe' && NFE[k]) gavNfe(k); else fechar(); }
+
+// bloco com a NF-e (XML do SSW 695): o que a oficina escreveu (placa, km, OS) e os itens
+function blocoNfe(x, titulo) {
+  const ajustes = [['desconto', -x.v_desc], ['frete', x.v_frete], ['IPI', x.v_ipi], ['ICMS-ST', x.v_st], ['outras', x.v_outro]].filter(([, v]) => v);
+  return `<div class="bloco"><h4><span>${titulo || 'Na NF-e'} <span class="dim">· ${x.itens.length} ite${x.itens.length === 1 ? 'm' : 'ns'} · ${brl(x.v_nf)}</span></span></h4>
+    <div class="campos">
+      <div><div class="l">NF · série</div><span class="mono">${esc(x.numero)} · ${esc(x.serie ?? '—')}</span></div><div><div class="l">Emissão</div>${dBR(x.data)}</div>
+      <div><div class="l">Emitente</div>${esc(x.razao || x.forn)}${x.uf ? ` <span class="dim">· ${esc(x.uf)}</span>` : ''}</div>
+      <div><div class="l">Placa na NF</div><span class="placa">${x.placas.map(esc).join(' ') || '—'}</span></div>
+      <div><div class="l">Km na NF</div><span class="mono">${x.km ? int(x.km) : '—'}</span></div><div><div class="l">OS citada</div><span class="mono">${esc(x.os || '—')}</span></div></div>
+    ${x.inf_cpl ? `<div class="hist" title="Informações complementares da NF-e">${esc(x.inf_cpl)}</div>` : ''}
+    <table style="margin-top:10px"><thead><tr><th>#</th><th>Descrição</th><th>Código</th><th class="n">Qtd</th><th>Un</th><th class="n">Unitário</th><th class="n">Desconto</th><th class="n">Valor</th></tr></thead><tbody>
+    ${x.itens.map(i => `<tr><td class="dim mono">${i.n}</td><td class="quebra">${esc(i.desc)}${i.ped ? ` <span class="dim">· pedido ${esc(i.ped)}</span>` : ''}</td><td class="mono dim">${esc(i.cod || '')}</td>
+      <td class="n mono">${qtd(i.qt)}</td><td class="dim">${esc(i.un || '')}</td><td class="n mono">${brl(i.vu)}</td><td class="n mono dim">${i.vdesc ? brl(-i.vdesc) : ''}</td><td class="n mono">${brl(i.v)}</td></tr>`).join('')}
+    </tbody></table>
+    ${ajustes.length ? `<div class="expl" style="margin-top:6px">Produtos ${brl(x.v_prod)} · ${ajustes.map(([k, v]) => `${k} ${brl(v)}`).join(' · ')} → total ${brl(x.v_nf)}. O valor de cada item já inclui a parte dele.</div>` : ''}
+    <div class="expl mono" style="margin-top:6px;font-size:0.66rem">${esc(x.chave)}</div></div>`;
+}
+
+function gavNfe(k) {
+  GAV = ['nfe', k];
+  const x = NFE[k], ps = (x.parecidas || []).map(c => NOTA[c]).filter(Boolean), fs = (x.docs || []).map(i => DOC[i]).filter(Boolean);
+  document.getElementById('dTit').textContent = x.forn || 'NF-e';
+  document.getElementById('dSub').innerHTML = `${x.marca === 'nao_aplica' ? '<span class="chip na">não se aplica</span>' : '<span class="chip nfe">sem lançamento no 477</span>'} <span>NF ${esc(x.numero)} · ${dBR(x.data)} · ${brl(x.v_nf)}</span>`;
+  document.getElementById('dBody').innerHTML = blocoNfe(x) + `
+    <div class="bloco"><h4>No 477</h4>
+      <div class="expl">Nenhum lançamento do 477 (em evento nenhum) tem a chave desta NF-e.${ps.length ? ' Notas de manutenção do mesmo fornecedor até 30 dias. Se uma delas tem o mesmo valor, pode ser esta NF lançada com a chave ou o nº errado:' : ''}</div>
+      ${ps.length ? `<table><thead><tr><th>Data NF</th><th>Tipo</th><th>NF</th><th class="n">Valor</th><th>Situação</th><th>Lançamento</th><th></th></tr></thead><tbody>${ps.map(n => `<tr class="clica" data-nota="${esc(n.chave)}"><td>${dBR(n.data)}</td><td>${esc(tipoNota(n))}</td><td class="mono">${esc(n.nf || '—')}</td><td class="n mono">${brl(n.v)}</td><td>${chipSit(n.situacao)}</td><td class="mono dim">${esc(n.lanc)}</td><td>${(x.mesmo_valor || []).includes(n.chave) ? '<span class="chip parcial">mesmo valor</span>' : ''}</td></tr>`).join('')}</tbody></table>` : ''}</div>
+    ${fs.length ? `<div class="bloco"><h4>No Fleetcon</h4><div class="caixa" style="max-height:none" data-tabela-larga="0"><table>${cabDoc}<tbody>${fs.map(f => linhaDoc(f, '')).join('')}</tbody></table></div></div>` : ''}
+    <div class="bloco"><h4>Situação</h4>
+      ${x.marca === 'nao_aplica' ? `<div class="expl">Marcada como "não se aplica".</div><button class="acao" data-desmarcar="${esc(k)}">Desfazer "não se aplica"</button>`
+        : `<div class="expl">Se não é despesa de manutenção (combustível, Arla, material de escritório…), tire da lista.</div><button class="acao" data-naoaplica="${esc(k)}">Não se aplica</button>`}</div>`;
+  abrir();
+}
+
+function ligNota(did) {
+  const f = DOC[did]; if (!f) return '';
+  if (f.situacao === 'interno') return '<span class="chip na">interno</span>';
+  if (!f.par) return `<a class="lk" data-doc="${esc(did)}"><span class="chip fl">sem nota no 477</span></a>`;
+  const n = NOTA[f.par];
+  return n ? `<a class="lk" data-nota="${esc(n.chave)}">NF ${esc(n.nf || 's/nº')} · ${esc(n.lanc)}</a> ${chipSit(n.situacao)}` : '';
+}
+
+function gavPlaca(placa) {
+  GAV = ['placa', placa];
+  const ss = servMes().filter(s => (s.placa || '—') === placa).sort((a, b) => (b.data || '').localeCompare(a.data || ''));
+  const v = D.veiculos.find(x => x.placa === placa) || {};
+  document.getElementById('dTit').textContent = placa;
+  document.getElementById('dSub').innerHTML = `${chipTipo(v.tipo)} <span>${nm(MES)} · ${ss.length} serviço${ss.length === 1 ? '' : 's'} · ${brl(soma(ss, s => s.total))}</span>`;
+  const pend = notasMes().filter(n => ['falta', 'parcial'].includes(n.situacao) && (n.placa_nf.includes(placa) || n.placa_hist.includes(placa)))
+    .sort((a, b) => (b.data || '').localeCompare(a.data || ''));
+  const pendHtml = !pend.length ? '' : `<div class="bloco" style="margin-bottom:16px"><h4><span>Notas com esta placa que faltam no Fleetcon <span class="dim">· ${pend.length} · ${brl(soma(pend, n => n.v - n.fleet))}</span></span></h4>
+    <div class="expl">A placa está escrita na NF-e ou no histórico do 477, e a nota não está (toda) no Fleetcon.</div>
+    <table><thead><tr><th>Data NF</th><th>Tipo</th><th>Fornecedor</th><th>NF</th><th class="n">Falta</th><th>Itens da NF-e</th></tr></thead><tbody>
+    ${pend.map(n => `<tr class="clica" data-nota="${esc(n.chave)}"><td>${dBR(n.data)}</td><td>${esc(tipoNota(n))}</td><td class="corta">${esc(n.forn)}</td><td class="mono">${esc(n.nf || '—')}</td><td class="n mono">${brl(n.v - n.fleet)}</td><td class="quebra dim">${esc(itensNfe(n.nfe)) || '—'}</td></tr>`).join('')}</tbody></table></div>`;
+  document.getElementById('dBody').innerHTML = pendHtml + (!ss.length ? '<div class="vazio-msg">Nenhum serviço lançado no Fleetcon neste período.</div>' : ss.map(s => {
+    const moDoc = s.docs.find(d => d.startsWith('M|'));
+    return `<div class="serv"><div class="serv-cab"><div><b>${dBR(s.data)}</b>${s.os ? ` · OS ${esc(s.os)}` : ''}${s.km ? ` · ${int(s.km)} km` : ''} <span class="dim">· PREV_CORR ${esc(s.prev_corr ?? '—')}</span>
+        ${s.falta_nf_peca ? ' <span class="chip parcial">NF da peça pendente</span>' : ''}${s.falta_nf_mo ? ' <span class="chip parcial">NF da M.O. pendente</span>' : ''}</div>
+      <div class="tot">${brl(s.total)} <small>peças ${brl0(s.pecas_ext + s.pecas_int)} · M.O. ${brl0(s.mo_ext + s.mo_int)}</small></div></div>
+      ${s.itens.length || s.mo_ext || s.mo_int ? `<table><thead><tr><th>Item</th><th class="n">Qtd</th><th class="n">Valor</th><th>Fornecedor</th><th>NF</th><th>No 477</th></tr></thead><tbody>
+      ${s.itens.map(i => `<tr><td class="quebra">${esc(i.desc || '—')}</td><td class="n mono">${i.qt ? Number(i.qt).toLocaleString('pt-BR') : '—'}</td><td class="n mono">${brl(i.v)}</td><td>${esc(i.forn || '—')}</td><td class="mono">${esc(i.nf || '—')}</td><td>${ligNota(i.doc)}</td></tr>`).join('')}
+      ${s.mo_ext ? `<tr><td class="quebra"><i>Mão de obra de fora</i></td><td></td><td class="n mono">${brl(s.mo_ext)}</td><td class="faint">sem fornecedor no Fleetcon</td><td></td><td>${moDoc ? ligNota(moDoc) : ''}</td></tr>` : ''}
+      ${s.mo_int ? `<tr><td class="quebra"><i>Mão de obra interna</i></td><td></td><td class="n mono">${brl(s.mo_int)}</td><td class="faint">oficina própria</td><td></td><td class="faint">não passa pelo 477</td></tr>` : ''}
+      </tbody></table>` : '<div class="vazio-msg" style="padding:8px 12px">Sem itens.</div>'}</div>`; }).join(''));
+  abrir();
+}
+
+function linhaDoc(f, extra) {
+  return `<tr><td>${dBR(f.data)}</td><td>${esc(f.tipo)}</td><td>${esc(fornDoc(f))}</td><td class="mono">${esc(f.nf || '—')}</td><td class="n mono">${brl(f.v)}</td>
+    <td class="placa">${f.placas.map(esc).join(' ') || '—'}</td><td class="quebra dim">${esc(f.itens.map(i => i.desc).join('; ')) || '—'}</td><td>${extra}</td></tr>`;
+}
+const cabDoc = `<thead><tr><th>Data</th><th>Tipo</th><th>Fornecedor</th><th>NF</th><th class="n">Valor</th><th>Placas</th><th>Itens</th><th></th></tr></thead>`;
+
+function gavNota(chave) {
+  GAV = ['nota', chave];
+  const n = NOTA[chave], fs = n.filhos.map(i => DOC[i]).filter(Boolean), cs = n.candidatos.map(i => DOC[i]).filter(Boolean);
+  document.getElementById('dTit').textContent = n.forn || 'Nota do 477';
+  document.getElementById('dSub').innerHTML = `${chipSit(n.situacao)} <span>NF ${esc(n.nf || 's/nº')} · ${dBR(n.data)} · ${brl(n.v)} · ${esc(tipoNota(n))}</span>`;
+  const sug = fs.filter(f => f.como !== 'manual' && !['CNPJ + NF', 'CNPJ + mesmo valor'].includes(f.como));
+  document.getElementById('dBody').innerHTML = `
+    <div class="bloco"><h4>No 477</h4><div class="campos">
+      <div><div class="l">Lançamento</div><span class="mono">${esc(n.lanc)}</span></div><div><div class="l">Evento</div>${esc(n.ev)} · ${esc(tipoNota(n).toLowerCase())}</div>
+      <div><div class="l">Fornecedor</div>${esc(n.forn)}</div><div><div class="l">CNPJ</div><span class="mono">${esc(n.cnpj || '—')}</span></div>
+      <div><div class="l">NF</div><span class="mono">${esc(n.nf || '—')}</span></div><div><div class="l">Emissão · competência</div>${dBR(n.data)} · ${esc(n.comp || '—')}</div>
+      <div><div class="l">Valor</div><b class="mono">${brl(n.v)}</b></div><div><div class="l">Placa no histórico</div><span class="placa">${n.placa_hist.map(esc).join(' ') || '—'}</span></div></div>
+      ${n.hist ? `<div class="hist">${esc(n.hist)}</div>` : ''}</div>
+    ${n.nfe && NFE[n.nfe] ? blocoNfe(NFE[n.nfe], n.nfe_como === 'chave' ? 'Na NF-e' : 'Na NF-e <span class="dim">(ligada por CNPJ + nº: o 477 não tem a chave)</span>')
+      : D.nfe_ok ? `<div class="bloco"><h4>Na NF-e</h4><div class="expl">${n.natureza === 'serviço' ? 'Nota de serviço: costuma ser NFS-e ou recibo, que o relatório 695 do SSW não traz.' : 'O XML desta NF ainda não veio no relatório 695 do SSW (ou o lançamento não tem a chave).'}</div></div>` : ''}
+    <div class="bloco"><h4><span>No Fleetcon ${fs.length ? `<span class="dim">· ${brl(n.fleet)}${Math.abs(n.v - n.fleet) > 1 ? ` · diferença ${brl(n.v - n.fleet)}` : ''}</span>` : ''}</span>
+      ${sug.length ? `<span><button class="acao sim" data-confirmar="${esc(n.chave)}">Confirmar</button><button class="acao nao" data-recusar="${esc(n.chave)}">Recusar</button></span>` : ''}</h4>
+      ${!fs.length ? '<div class="vazio-msg">Nada no Fleetcon ligado a esta nota.</div>' : `<div class="caixa" style="max-height:none" data-tabela-larga="0"><table>${cabDoc}<tbody>
+      ${fs.map(f => linhaDoc(f, `<span class="dim" style="font-size:0.7rem">${esc(COMO[f.como] || f.como)}</span> ` + (f.como === 'manual'
+        ? `<button class="acao" data-desfazer="${esc(n.chave)}" data-d="${esc(f.id)}">Desfazer</button>`
+        : `<button class="acao nao" data-recusar-um="${esc(n.chave)}" data-d="${esc(f.id)}">Não é desta nota</button>`))).join('')}</tbody></table></div>`}</div>
+    ${n.situacao === 'conciliado' || n.situacao === 'nao_aplica' ? '' : `<div class="bloco"><h4>Pode ser</h4>
+      <div class="expl">Do Fleetcon, mesmo fornecedor até 45 dias (ou mão de obra de valor parecido, se a nota é de serviço). Os mais próximos primeiro.</div>
+      ${!cs.length ? '<div class="vazio-msg">Nenhum lançamento do Fleetcon parecido. Se é manutenção, falta lançar no Fleetcon.</div>' : `<div class="caixa" style="max-height:none" data-tabela-larga="0"><table>${cabDoc}<tbody>
+      ${cs.map(f => linhaDoc(f, (f.par ? `<span class="dim" style="font-size:0.7rem">já em ${esc(NOTA[f.par] ? 'NF ' + (NOTA[f.par].nf || 's/nº') : 'outra nota')}</span> ` : '')
+        + `<button class="acao sim" data-vincular="${esc(n.chave)}" data-d="${esc(f.id)}">Vincular</button>`)).join('')}</tbody></table></div>`}</div>`}
+    <div class="bloco"><h4>Situação</h4>
+      ${n.situacao === 'nao_aplica' ? `<div class="expl">Marcada como "não se aplica".</div><button class="acao" data-desmarcar="${esc(n.chave)}">Desfazer "não se aplica"</button>`
+        : `<div class="expl">Se esta nota não é manutenção de veículo para o Fleetcon, tire ela da conta.</div><button class="acao" data-naoaplica="${esc(n.chave)}">Não se aplica</button>`}</div>`;
+  abrir();
+}
+
+function gavDoc(id) {
+  GAV = ['doc', id];
+  const f = DOC[id], n = f.par && NOTA[f.par], cs = f.candidatos.map(k => NOTA[k]).filter(Boolean);
+  const ss = f.servicos.map(i => SERV[i]).filter(Boolean);
+  document.getElementById('dTit').textContent = fornDoc(f);
+  document.getElementById('dSub').innerHTML = `${chipDoc(f)} <span>${esc(f.tipo)} · ${f.nf ? 'NF ' + esc(f.nf) + ' · ' : ''}${dBR(f.data)} · ${brl(f.v)}</span>`;
+  const linhaN = (x, extra) => `<tr><td>${dBR(x.data)}</td><td>${esc(tipoNota(x))}</td><td>${esc(x.forn)}</td><td class="mono">${esc(x.nf || '—')}</td><td class="n mono">${brl(x.v)}</td><td>${chipSit(x.situacao)}</td><td class="mono dim">${esc(x.lanc)}</td><td>${extra}</td></tr>`;
+  const cabN = '<thead><tr><th>Data NF</th><th>Tipo</th><th>Fornecedor</th><th>NF</th><th class="n">Valor</th><th>Situação</th><th>Lançamento</th><th></th></tr></thead>';
+  document.getElementById('dBody').innerHTML = `
+    <div class="bloco"><h4>No Fleetcon</h4>
+      ${f.itens.length ? `<table><thead><tr><th>Item</th><th class="n">Qtd</th><th class="n">Valor</th></tr></thead><tbody>${f.itens.map(i => `<tr><td class="quebra">${esc(i.desc || '—')}</td><td class="n mono">${i.qt ? Number(i.qt).toLocaleString('pt-BR') : '—'}</td><td class="n mono">${brl(i.v)}</td></tr>`).join('')}</tbody></table>` : `<div class="expl">Mão de obra de fora: no Fleetcon não tem fornecedor nem NF.</div>`}
+      ${f.nfe && NFE[f.nfe] ? `<div class="expl" style="margin-top:8px">NF-e ${esc(NFE[f.nfe].numero)}: ${NFE[f.nfe].itens.length} itens, ${brl(NFE[f.nfe].v_nf)} — <a class="lk" data-${NFE[f.nfe].sem_477 ? 'nfe' : 'nota'}="${esc(NFE[f.nfe].sem_477 ? f.nfe : NFE[f.nfe].notas[0] || '')}">ver a NF-e</a></div>` : ''}
+      <div class="expl" style="margin-top:8px">Serviços: ${ss.map(s => `<a class="lk" data-placa="${esc(s.placa || '—')}">${esc(s.placa || '—')}</a> em ${dBR(s.data)}${s.os ? ' (OS ' + esc(s.os) + ')' : ''}`).join(' · ') || '—'}</div></div>
+    <div class="bloco"><h4>No 477</h4>
+      ${n ? `<table>${cabN}<tbody>${linhaN(n, `<span class="dim" style="font-size:0.7rem">${esc(COMO[f.como] || f.como)}</span> ` + (f.como === 'manual'
+          ? `<button class="acao" data-desfazer="${esc(n.chave)}" data-d="${esc(f.id)}">Desfazer</button>` : `<button class="acao nao" data-recusar-um="${esc(n.chave)}" data-d="${esc(f.id)}">Não é desta nota</button>`))}</tbody></table>`
+        : !cs.length ? '<div class="vazio-msg">Nenhuma nota do 477 parecida (mesmo fornecedor até 45 dias, ou serviço de valor parecido).</div>'
+        : `<div class="expl">Notas que podem ser deste lançamento:</div><div class="caixa" style="max-height:none" data-tabela-larga="0"><table>${cabN}<tbody>${cs.map(x => linhaN(x, `<button class="acao sim" data-vincular="${esc(x.chave)}" data-d="${esc(f.id)}">Vincular</button>`)).join('')}</tbody></table></div>`}</div>
+    ${f.tipo === 'peça' ? `<div class="bloco"><h4>Estoque próprio</h4>
+      ${f.situacao === 'interno' ? `<div class="expl">${f.auto_interno ? 'Fornecedor da própria Rizza: tratado como peça do estoque, sem nota no 477.' : 'Marcado como interno.'}</div><button class="acao" data-marca-doc="${esc(f.id)}" data-m="${f.auto_interno ? 'nao_interno' : ''}">Não é interno</button>`
+        : `<div class="expl">Peça que saiu do estoque próprio não tem nota de fornecedor no 477.</div><button class="acao" data-marca-doc="${esc(f.id)}" data-m="interno">Marcar como interno</button>`}</div>` : ''}`;
+  abrir();
+}
+
+// ───────── ações ─────────
+async function acao(b, msg) {
+  try {
+    const r = await fetch('/api/manutencao/acao', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(b)});
+    const d = await r.json();
+    if (!d.ok) { alert(d.error || 'não foi possível salvar'); return; }
+    await carregar(); desenhar(); reabrir(); toast(msg || 'Salvo');
+  } catch (e) { alert('Falha ao salvar: ' + e.message); }
+}
+const sugDe = c => NOTA[c].filhos.filter(i => DOC[i] && !['manual', 'CNPJ + NF', 'CNPJ + mesmo valor'].includes(DOC[i].como));
+
+function exportar(tipo) {
+  const lista = JSON.parse(document.getElementById('painel').dataset.lista || '[]');
+  const fx = document.getElementById('fx');
+  fx.chaves.value = tipo === 'notas' ? JSON.stringify(lista) : '';
+  fx.docs.value = tipo === 'docs' ? JSON.stringify(lista) : '';
+  fx.nfes.value = tipo === 'nfes' ? JSON.stringify(lista) : '';
+  fx.submit();
+}
+
+document.addEventListener('click', e => {
+  const q = s => e.target.closest(s);
+  let t;
+  if ((t = q('#meses button'))) { MES = t.dataset.m; document.querySelectorAll('#meses button').forEach(b => b.classList.toggle('on', b === t)); desenhar(); return; }
+  if ((t = q('#abas button'))) { ABA = t.dataset.a; localStorage.setItem('rizza:manut:aba', ABA); desenhar(); return; }
+  if ((t = q('[data-ir]'))) { ABA = t.dataset.ir; localStorage.setItem('rizza:manut:aba', ABA); desenhar(); return; }
+  if ((t = q('[data-sit]'))) { SIT = t.dataset.sit; desenhar(); return; }
+  if ((t = q('[data-mesg]'))) {   // barra do gráfico: só aquele mês (clicar de novo volta para Tudo)
+    MES = t.dataset.mesg === MES ? 'tudo' : t.dataset.mesg;
+    if (!document.querySelector(`#meses button[data-m="${MES}"]`)) MES = 'tudo';
+    document.querySelectorAll('#meses button').forEach(b => b.classList.toggle('on', b.dataset.m === MES)); desenhar(); return;
+  }
+  if ((t = q('[data-tipo]'))) {   // bloco do cavalo/carreta abre a lista; clicar de novo fecha
+    const antes = TIPO; TIPO = t.dataset.tipo === TIPO ? 'todos' : t.dataset.tipo; desenhar();
+    if (TIPO !== 'todos' && TIPO !== antes) document.getElementById('painel').scrollIntoView({behavior: 'smooth', block: 'start'});
+    return;
+  }
+  if ((t = q('[data-xlsx]'))) { exportar(t.dataset.xlsx); return; }
+  if ((t = q('[data-confirmar]'))) { const c = t.dataset.confirmar; acao({acao: 'vincular', chave: c, docs: sugDe(c)}, 'Confirmado'); return; }
+  if ((t = q('[data-recusar]'))) { const c = t.dataset.recusar; acao({acao: 'recusar', chave: c, docs: sugDe(c)}, 'Sugestão recusada'); return; }
+  if ((t = q('[data-recusar-um]'))) { acao({acao: 'recusar', chave: t.dataset.recusarUm, docs: [t.dataset.d]}, 'Desligado'); return; }
+  if ((t = q('[data-vincular]'))) { acao({acao: 'vincular', chave: t.dataset.vincular, docs: [t.dataset.d]}, 'Vinculado'); return; }
+  if ((t = q('[data-desfazer]'))) { acao({acao: 'desfazer', chave: t.dataset.desfazer, docs: [t.dataset.d]}, 'Desfeito'); return; }
+  if ((t = q('[data-naoaplica]'))) { acao({acao: 'marcar', chave: t.dataset.naoaplica, marca: 'nao_aplica'}, 'Marcada: não se aplica'); return; }
+  if ((t = q('[data-desmarcar]'))) { acao({acao: 'marcar', chave: t.dataset.desmarcar, marca: null}, 'Desfeito'); return; }
+  if ((t = q('[data-marca-doc]'))) { acao({acao: 'marcar', chave: t.dataset.marcaDoc, marca: t.dataset.m || null}, 'Salvo'); return; }
+  if ((t = q('[data-placa]'))) { gavPlaca(t.dataset.placa); return; }
+  if ((t = q('[data-nota]'))) { gavNota(t.dataset.nota); return; }
+  if ((t = q('[data-doc]'))) { gavDoc(t.dataset.doc); return; }
+  if ((t = q('[data-nfe]'))) { gavNfe(t.dataset.nfe); return; }
+  if (e.target.id === 'veu' || e.target.id === 'fechar') fechar();
+});
+document.addEventListener('change', e => { if (e.target.id === 'soCom') { SO_COM = e.target.checked; desenhar(); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') fechar(); });
+document.addEventListener('mousemove', e => {   // dica dos gráficos
+  const tip = document.getElementById('tip'), t = e.target.closest('[data-tip]');
+  if (!t) { tip.classList.remove('on'); return; }
+  if (tip.dataset.de !== t.dataset.tip) { tip.innerHTML = t.dataset.tip; tip.dataset.de = t.dataset.tip; }
+  const w = tip.offsetWidth, hh = tip.offsetHeight;
+  tip.style.left = Math.min(e.clientX + 14, innerWidth - w - 8) + 'px';
+  tip.style.top = (e.clientY + 16 + hh > innerHeight ? e.clientY - hh - 10 : e.clientY + 16) + 'px';
+  tip.classList.add('on');
+});
+document.getElementById('busca').addEventListener('input', e => { BUSCA = e.target.value.trim().toLowerCase(); desenhar(); });
+iniciar();
+</script>
+</body>
+</html>
