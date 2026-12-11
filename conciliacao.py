@@ -244,6 +244,11 @@ def chave_ssw(linhas):
     return linhas
 
 
+def chave_nome(nome):
+    """As duas primeiras palavras que identificam (sem DE/DA/LTDA…): 'Maria de Souza Olive' -> 'MARIA SOUZA'."""
+    return ' '.join(_tokens(nome)[:2])
+
+
 def _prova(b, s):
     """Segundo sinal além do valor. Devolve (peso, rótulo)."""
     docs = ' '.join(_dig(s.get(k)) for k in ('cnpj', 'cnpj_favorecido', 'cnpj_fornecedor') if s.get(k))
@@ -260,6 +265,12 @@ def _prova(b, s):
                                     ('nome', 'cliente_fornecedor', 'nome_favorecido', 'historico'))))
     if len(tb) >= 2 and tb[0] in alvo.split() and tb[1] in alvo.split():
         return 2, 'nome'
+    # par aprendido numa conciliação anterior: o PIX vai para alguém diferente do fornecedor do SSW
+    # (ex.: o PIX do saldo vai para a conta de um parente do motorista)
+    for f in b.get('aprendidos') or ():
+        ft = f.split()
+        if ft and all(x in alvo.split() for x in ft):
+            return 2, 'nome (par já conciliado)'
     if s.get('transferencia_interna') and ('MESMA TIT' in (b.get('memo') or '').upper()
                                           or 'RIZZA' in _norm_nome(cp['nome'])):
         return 2, 'transferência própria'
@@ -290,7 +301,8 @@ def _somas(itens, k):
         yield _r2(sum(x['valor'] for x in combo)), combo
 
 
-def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=None, pendentes=None):
+def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=None, pendentes=None,
+              outras=None, aprendidos=None):
     """
     banco       [{'id','data','valor','memo','nome','documento','ordem'}] — o extrato importado
     ssw         [{'id','data','valor','orig','nlanca','cliente_fornecedor','historico','cnpj',
@@ -303,10 +315,18 @@ def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=
     pendentes   despesas PENDENTES do 477 em volta do período ({'id': 'P<uni>-<nl>-<parc>', 'valor' < 0,
                 'data' = data de pagamento, ...}). Débito do banco que casa com uma delas fica "baixar" — pago no
                 banco e ainda não baixado no SSW: é a fila do robô da 476.
+    outras      liquidações do 477 baixadas em OUTRA conta do SSW ({'id': 'O…', 'valor' < 0, 'data' = data do
+                extrato, 'conta_label', …}). Débito daqui que só casa com uma delas = "outra": o dinheiro saiu
+                desta conta e a baixa foi lançada na outra (medido 10/12/2026: 4 adiantamentos do Sicoob baixados
+                no Bradesco/BB).
+    aprendidos  {chave do nome no banco: {chave do fornecedor no SSW}} das conciliações gravadas (vale como prova).
 
     Devolve {'banco': [...linhas com 'status'], 'ssw': {id: linha com 'usado_por'}, 'sobras': [...]}.
     """
     B = {b['id']: dict(b, cp=contraparte(b.get('nome'), b.get('memo'))) for b in banco}
+    for b in B.values():
+        b['aprendidos'] = (aprendidos or {}).get(chave_nome(b['cp']['nome']), set())
+    O = {o['id']: dict(o) for o in (outras or [])}
     S = {s['id']: dict(s) for s in ssw}
     comp = {}
     for dia, lista in (componentes or {}).items():
@@ -529,6 +549,19 @@ def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=
                 casar([b['id']], [p['id'] for p in combo], 'sug', f'soma de {len(combo)} pendentes do mesmo fornecedor')
                 break
 
+    # 7. baixado no SSW em OUTRA conta (o dinheiro saiu daqui) — só com prova de nome/documento
+    for b in sorted([x for x in livres_b() if x['valor'] < 0], key=lambda x: x['ordem']):
+        cands = [o for o in O.values() if o['id'] not in usado_s and _r2(o['valor']) == b['valor']
+                 and abs((_data(o['data']) - b['data']).days) <= JANELA_DIAS and (b['id'], o['id']) not in recusas]
+        if not cands:
+            continue
+        prov = sorted(((o, _prova(b, o)) for o in cands),
+                      key=lambda x: (-x[1][0], abs((_data(x[0]['data']) - b['data']).days)))
+        o, (peso, rot) = prov[0]
+        # só com prova: valor igual em outra conta, sem nome/documento, é coincidência (visto em 10/12/2026)
+        if peso:
+            casar([b['id']], [o['id']], 'outra', f"baixado no SSW em {o.get('conta_label') or o.get('conta')} · {rot}")
+
     # o que sobrou do banco
     for bid, b in B.items():
         if not res[bid]['status']:
@@ -538,7 +571,7 @@ def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=
     linhas = []
     for bid, b in sorted(B.items(), key=lambda x: (x[1]['data'], x[1]['ordem'])):
         r = res[bid]
-        linhas.append({**{k: v for k, v in b.items() if k != 'cp'}, 'contraparte': b['cp'], **r,
+        linhas.append({**{k: v for k, v in b.items() if k not in ('cp', 'aprendidos')}, 'contraparte': b['cp'], **r,
                        'decisao': _resumo_decisao(r.get('decisao'))})
 
     dias_b = set(dias_banco or dias)
@@ -563,9 +596,9 @@ def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=
     sobras.sort(key=lambda x: (_data(x['data']), -abs(_r2(x['valor']))))
     for s in list(S.values()) + list(comp.values()):
         s['usado_por'] = usado_s.get(s['id'])
-    for p in P.values():
+    for p in list(P.values()) + list(O.values()):
         p['usado_por'] = usado_s.get(p['id'])
-    return {'banco': linhas, 'sobras': sobras, 'ssw': S, 'componentes': comp, 'pendentes': P}
+    return {'banco': linhas, 'sobras': sobras, 'ssw': S, 'componentes': comp, 'pendentes': P, 'outras': O}
 
 
 def _resumo_decisao(d):
@@ -588,6 +621,7 @@ def kpis(res):
         'marcado': soma([x for x in L if x['status'] == 'marcado']),
         'aguarda': soma([x for x in L if x['status'] == 'aguarda']),
         'baixar': soma([x for x in L if x['status'] == 'baixar']),
+        'outra': soma([x for x in L if x['status'] == 'outra']),
         'sobra': soma([x for x in res['sobras'] if x['status'] == 'sobra']),
     }
 
@@ -627,6 +661,13 @@ CREATE TABLE IF NOT EXISTS conc_decisao (
     desfeito_por TEXT, desfeito_em TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS conc_decisao_conta ON conc_decisao (conta) WHERE ativo;
+-- par "nome no banco -> fornecedor no SSW" aprendido numa conciliação; vale enquanto a decisão estiver ativa
+CREATE TABLE IF NOT EXISTS conc_par_nome (
+    decisao_id INT NOT NULL REFERENCES conc_decisao(id),
+    banco_chave TEXT NOT NULL,
+    forn_chave TEXT NOT NULL,
+    PRIMARY KEY (decisao_id, banco_chave, forn_chave)
+);
 """
 _PRONTO = {'ok': False}
 
@@ -695,6 +736,22 @@ def ler_banco(get_db, conta, de, ate):
         conn.close()
 
 
+def pares_aprendidos(get_db):
+    """{chave do nome no banco: {chave do fornecedor}} — só de decisões ativas (desfazer desaprende)."""
+    conn = get_db()
+    try:
+        _garantir(conn)
+        with conn.cursor() as cur:
+            cur.execute("""SELECT p.banco_chave, p.forn_chave FROM conc_par_nome p
+                           JOIN conc_decisao d ON d.id = p.decisao_id AND d.ativo""")
+            saida = {}
+            for bch, fch in cur.fetchall():
+                saida.setdefault(bch, set()).add(fch)
+            return saida
+    finally:
+        conn.close()
+
+
 def contas_importadas(get_db):
     conn = get_db()
     try:
@@ -750,6 +807,15 @@ def gravar(get_db, b, quem):
                         (conta, acao, bancos, ssws, b.get('motivo') or None, (b.get('obs') or '').strip() or None,
                          quem))
             novo = cur.fetchone()[0]
+            # aprende o par só quando o nome do banco é DIFERENTE do fornecedor (o caso que precisa aprender)
+            ap = b.get('aprender') or {}
+            bch = chave_nome(ap.get('banco'))
+            if acao == 'vincular' and len(bch.split()) == 2:
+                for forn in ap.get('fornecedores') or []:
+                    fch = chave_nome(forn)
+                    if fch and fch != bch:
+                        cur.execute("""INSERT INTO conc_par_nome (decisao_id, banco_chave, forn_chave)
+                                       VALUES (%s,%s,%s) ON CONFLICT DO NOTHING""", (novo, bch, fch))
         conn.commit()
         return None, novo
     finally:
@@ -804,36 +870,47 @@ def dados_bi(dax456, dax477, conta, de, ate):
         s['valor'] = _r2(s['valor'])
     chave_ssw(ssw)
 
-    componentes = {}
+    # Liquidações do 477 em volta do período, de TODAS as contas — uma consulta só para duas coisas:
+    #  · desta conta, sem linha CPG no 456: os componentes do lote "DEBITO VIA RET BCO";
+    #  · de OUTRAS contas: a baixa lançada na conta errada (o dinheiro saiu daqui, a baixa foi para lá).
+    liq = dax477(f'EVALUATE SELECTCOLUMNS(FILTER(ALL({T477}), {T477}[liq_data_extrato] >= {_dax_data(ini)} '
+                 f'&& {T477}[liq_data_extrato] <= {_dax_data(fim)}), {_sel(T477, _COLS_LIQ)})')
+
+    def item_liq(r, k, prefixo, orig):
+        return {
+            'id': f'{prefixo}{k[0]}-{k[1]}-{k[2]}',
+            'valor': -_r2(r.get('liq_valor') or r.get('vlr_final')),
+            'orig': orig, 'nlanca': f'{k[0]} {k[1]}-{k[2].zfill(2)}',
+            'nome': (r.get('nome_favorecido') or r.get('nome_fornecedor') or '').strip(),
+            'cliente_fornecedor': (r.get('nome_fornecedor') or '').strip(),
+            'nome_favorecido': (r.get('nome_favorecido') or '').strip(),
+            'cnpj_favorecido': r.get('cnpj_favorecido'), 'cnpj_fornecedor': r.get('cnpj_fornecedor'),
+            'historico': f"{r.get('evento') or ''} {(r.get('historico_despesa') or '').strip()}".strip(),
+            'forma': r.get('liq_formaliquid'),
+        }
+
+    componentes, outras = {}, []
     lotes = [s for s in ssw if _eh_lote(s) and de - timedelta(days=JANELA_DIAS) <= s['data'] <= ate + timedelta(days=JANELA_DIAS)]
+    dias_lote = {s['data'] for s in lotes}
+    com_linha = set()
     if lotes:
         cpg = dax456(f'EVALUATE SUMMARIZE(FILTER({T456}, {f} && {T456}[orig] = "CPG"), '
                      f'{T456}[ref_477_uni], {T456}[ref_477_numlancto], {T456}[ref_477_parcela])')
         com_linha = {(str(r['ref_477_uni'] or '').strip().upper(), _sem_zero(r['ref_477_numlancto']),
                       _sem_zero(r['ref_477_parcela'])) for r in cpg}
-        dias = sorted({s['data'] for s in lotes})
-        liq = dax477(f'EVALUATE SELECTCOLUMNS(FILTER(ALL({T477}), {T477}[liq_data_extrato] >= {_dax_data(dias[0])} '
-                     f'&& {T477}[liq_data_extrato] <= {_dax_data(dias[-1])}), {_sel(T477, _COLS_LIQ)})')
-        for r in liq:
-            if chave_conta(r.get('liq_ban'), r.get('liq_agen'), r.get('liq_ctacorrent')) != conta:
-                continue
-            k = (str(r['uni'] or '').strip().upper(), _sem_zero(r['numlancto']), _sem_zero(r['parcela']))
-            if k in com_linha:
-                continue
-            dia = _data(r['liq_data_extrato'])
-            if dia not in dias:
-                continue
-            componentes.setdefault(dia, []).append({
-                'id': f'L{k[0]}-{k[1]}-{k[2]}',
-                'valor': -_r2(r.get('liq_valor') or r.get('vlr_final')),
-                'orig': 'LOTE', 'nlanca': f'{k[0]} {k[1]}-{k[2]}',
-                'nome': (r.get('nome_favorecido') or r.get('nome_fornecedor') or '').strip(),
-                'cliente_fornecedor': (r.get('nome_fornecedor') or '').strip(),
-                'nome_favorecido': (r.get('nome_favorecido') or '').strip(),
-                'cnpj_favorecido': r.get('cnpj_favorecido'), 'cnpj_fornecedor': r.get('cnpj_fornecedor'),
-                'historico': f"{r.get('evento') or ''} {(r.get('historico_despesa') or '').strip()}".strip(),
-                'forma': r.get('liq_formaliquid'),
-            })
+    for r in liq:
+        if not r.get('liq_ban'):
+            continue
+        k = (str(r['uni'] or '').strip().upper(), _sem_zero(r['numlancto']), _sem_zero(r['parcela']))
+        dia = _data(r['liq_data_extrato'])
+        cr = chave_conta(r.get('liq_ban'), r.get('liq_agen'), r.get('liq_ctacorrent'))
+        if cr == conta:
+            if dia in dias_lote and k not in com_linha:
+                componentes.setdefault(dia, []).append(item_liq(r, k, 'L', 'LOTE'))
+        else:
+            o = item_liq(r, k, 'O', 'LIQU')
+            o.update({'data': dia, 'conta': cr})
+            outras.append(o)
     # despesas PENDENTES do 477 com pagamento em volta do período (a fila da 476). O 477 é carregado de
     # madrugada: o que o financeiro baixar durante o dia só sai daqui na carga seguinte.
     pend = dax477(f'EVALUATE SELECTCOLUMNS(FILTER(ALL({T477}), {T477}[sit_des] = "PEND" && '
@@ -854,7 +931,7 @@ def dados_bi(dax456, dax477, conta, de, ate):
         })
     foto = dax477(f'EVALUATE ROW("foto", MAX({T477}[data_importacao]))')
     foto_477 = (foto[0].get('foto') if foto else None)
-    return {'ssw': ssw, 'cobertura': cobertura, 'componentes': componentes, 'pendentes': pendentes,
+    return {'ssw': ssw, 'cobertura': cobertura, 'componentes': componentes, 'pendentes': pendentes, 'outras': outras,
             'foto_477': str(foto_477)[:16] if foto_477 else None}
 
 
@@ -912,8 +989,10 @@ def montar(get_db, dax456, dax477, conta, de, ate, recarregar=False):
     dias_banco |= {b['data'] for b in banco}
     ssw = [dict(s) for s in bi['ssw']]
     comp = {d: [dict(c) for c in cs] for d, cs in bi['componentes'].items()}
+    rotulo = {c['chave']: c['apelido'] for c in contas}
+    outras = [dict(o, conta_label=rotulo.get(o['conta'], o['conta'])) for o in bi.get('outras') or []]
     res = conciliar(banco, ssw, comp, decisoes, bi['cobertura'], dias_banco,
-                    [dict(p) for p in bi.get('pendentes') or []])
+                    [dict(p) for p in bi.get('pendentes') or []], outras, pares_aprendidos(get_db))
     # saldo do banco: o do último arquivo que fecha no último dia do período com movimento
     ult = max(dias_banco) if dias_banco else None
     saldo_b = None
@@ -922,7 +1001,7 @@ def montar(get_db, dax456, dax477, conta, de, ate, recarregar=False):
             saldo_b = _r2(a['saldo_final'])
     candidatos = [s for s in list(res['ssw'].values()) + list(res['componentes'].values())
                   + list(res['pendentes'].values()) if not s.get('usado_por') and not _eh_lote(s)]
-    todos = {**res['ssw'], **res['componentes'], **res['pendentes']}
+    todos = {**res['ssw'], **res['componentes'], **res['pendentes'], **res['outras']}
     usados = {i for l in res['banco'] for i in (l.get('ssw') or [])}
     return _json({
         'ok': True, 'conta': conta, 'apelido': apelido, 'de': de, 'ate': ate,

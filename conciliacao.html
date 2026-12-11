@@ -44,6 +44,7 @@
   .luz { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
   .luz.ok { background: var(--green); } .luz.sug { background: var(--violet); } .luz.falta { background: var(--red); }
   .luz.baixar { background: var(--accent); }
+  .luz.outra { background: var(--orange); }
   .luz.marcado { background: var(--gray); } .luz.aguarda { background: var(--yellow); } .luz.sobra { background: var(--orange); }
   .barra { height: 6px; border-radius: 4px; background: rgba(var(--text-dim-rgb),0.15); overflow: hidden; margin-top: 8px; display: flex; }
   .barra span { display: block; height: 100%; }
@@ -77,6 +78,7 @@
   .chip.sobra { background: rgba(var(--orange-rgb),0.14); color: var(--orange-txt); }
   .chip.man { background: rgba(var(--accent-rgb),0.12); color: var(--accent-txt); }
   .chip.baixar { background: rgba(var(--accent-rgb),0.16); color: var(--accent-txt); }
+  .chip.outra { background: rgba(var(--orange-rgb),0.16); color: var(--orange-txt); }
   .chip.pend { background: rgba(var(--yellow-rgb),0.14); color: var(--yellow-txt); font-weight: 600; }
   .chip.baixada { background: rgba(var(--green-rgb),0.10); color: var(--green-txt); font-weight: 600; }
   .prova { font-size: 0.7rem; color: var(--text-dim); }
@@ -169,6 +171,8 @@
       O SSW é o relatório <b>456</b> (conta corrente do banco no SSW), que o robô traz todo dia até ontem. O <b>DEBITO VIA RET BCO-LIQUIDACAO</b> do 456 é um lote: a tela abre o lote pelas liquidações do <b>477</b> daquela conta e dia, e cada PIX/boleto do banco casa com a sua despesa.<br>
       <b>Conciliado (automático)</b> — mesmo dia e mesmo valor. Quando há mais de um com o mesmo valor no dia, quem decide o par é a prova: CNPJ, os 6 dígitos visíveis do CPF ou o nome.<br>
       <b>A baixar na 476</b> — o banco pagou e a despesa ainda está <b>pendente</b> no 477 (foto da madrugada). Vai para a fila do robô da 476, que confere no SSW na hora: se já tiver sido baixada à mão, ele não mexe. No dia seguinte, com a baixa no 456, a linha vira Conciliado sozinha.<br>
+      <b>Baixado em outra conta</b> — o dinheiro saiu deste banco, mas a baixa foi lançada no SSW em outra conta (ex.: adiantamento pago pelo Sicoob e baixado no Bradesco). Só aparece com prova de nome ou documento. Corrija a conta da baixa no SSW.<br>
+      <b>Par já conciliado</b> — quando você confirma que um PIX para uma pessoa é a despesa de outra (ex.: o PIX do saldo vai para a conta de um parente do motorista), a tela guarda o par e usa como prova das próximas vezes. Desfazer a conciliação desfaz o par.<br>
       <b>A confirmar</b> — a tela desconfia mas não garante: a soma de várias linhas de um lado dá uma do outro (ex.: dois débitos de TD contra o retorno + a tarifa), ou o mesmo valor em até 3 dias de diferença. <b>Confirmar</b> grava; <b>Não é este</b> grava a recusa e a tela nunca mais propõe aquele par.<br>
       <b>Falta no SSW</b> — nada no SSW bate. Concilie à mão escolhendo os lançamentos (a soma tem de bater) ou marque o motivo (ex.: falta lançar no SSW).<br>
       <b>Aguarda o 456</b> — o movimento é de um dia que o 456 ainda não trouxe (o robô carrega até ontem, de madrugada).<br>
@@ -202,7 +206,7 @@ const iso = d => d.toISOString().slice(0, 10);
 const r2 = v => Math.round((v || 0) * 100) / 100;
 function toast(t, ms) { const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), ms || 2600); }
 
-const ROT = {ok: 'Conciliado', baixar: 'A baixar na 476', sug: 'A confirmar', falta: 'Falta no SSW', marcado: 'Marcado', aguarda: 'Aguarda o 456', sobra: 'Só no SSW'};
+const ROT = {ok: 'Conciliado', baixar: 'A baixar na 476', outra: 'Baixado em outra conta', sug: 'A confirmar', falta: 'Falta no SSW', marcado: 'Marcado', aguarda: 'Aguarda o 456', sobra: 'Só no SSW'};
 
 // ── contas e período ────────────────────────────────────────────────────────
 async function carregarContas(escolher) {
@@ -277,6 +281,7 @@ function desenhar() {
        <div class="barra"><span style="width:${pct(k.ok.n)}%;background:var(--green)"></span><span style="width:${pct(k.baixar.n)}%;background:var(--accent)"></span><span style="width:${pct(k.sug.n)}%;background:var(--violet)"></span><span style="width:${pct(k.marcado.n)}%;background:var(--gray)"></span><span style="width:${pct(k.falta.n)}%;background:var(--red)"></span></div></div>` +
     kp('ok', 'ok', 'Conciliado', k.ok.n, k.ok.v, `${pct(k.ok.n)}% · R$ ${brl(k.ok.v)}`) +
     kp('baixar', 'baixar', 'A baixar na 476', k.baixar.n, k.baixar.v) +
+    (k.outra.n ? kp('outra', 'outra', 'Baixado em outra conta', k.outra.n, k.outra.v) : '') +
     kp('sug', 'sug', 'A confirmar', k.sug.n, k.sug.v) +
     kp('falta', 'falta', 'Falta no SSW', k.falta.n, k.falta.v) +
     kp('marcado', 'marcado', 'Marcado', k.marcado.n, k.marcado.v) +
@@ -292,7 +297,7 @@ function desenhar() {
   });
 
   const cont = s => D.banco.filter(x => x.status === s).length;
-  $('filtros').innerHTML = ['', 'ok', 'baixar', 'sug', 'falta', 'marcado', 'aguarda'].filter(s => s === '' || cont(s))
+  $('filtros').innerHTML = ['', 'ok', 'baixar', 'outra', 'sug', 'falta', 'marcado', 'aguarda'].filter(s => s === '' || cont(s))
     .map(s => `<button class="${FILTRO === s ? 'on' : ''}" data-f="${s}">${s ? ROT[s] : 'Todos'}<b>${s ? cont(s) : D.banco.length}</b></button>`).join('');
   document.querySelectorAll('#filtros button').forEach(b => b.onclick = () => { FILTRO = b.dataset.f; ROLAGEM.tabBanco = 0; desenhar(); });
 
@@ -312,6 +317,7 @@ function textoBusca(l) {
 function no477(s) {
   if (!s) return '';
   if (s.pendente) return '<span class="chip pend">Pendente no 477</span>';
+  if (s.orig === 'LIQU') return `<span class="chip outra">Baixada em ${esc(s.conta_label || s.conta || 'outra conta')}</span>`;
   if (s.orig === 'CPG' || s.orig === 'LOTE') return '<span class="chip baixada">Baixada</span>';
   return '';
 }
@@ -392,6 +398,13 @@ function detalheBanco(l) {
       ${tabelaSSW(itens)}
       <div class="acoes">${botoes}</div>${manual ? quemQuando(l.decisao) : ''}</div></div>`;
   }
+  if (l.status === 'outra') {
+    const o = itens[0] || {};
+    return `<div class="det">${campos}<div class="bloco"><h4>O dinheiro saiu de ${esc(D.apelido)}, mas a baixa foi lançada no SSW em ${esc(o.conta_label || o.conta || 'outra conta')}</h4>
+      <div class="soma" style="margin:0 0 6px">Corrija a conta da baixa no SSW. Depois disso, o 456 da madrugada traz a linha para esta conta e ela vira "Conciliado" sozinha. A conta errada também fica com um lançamento que não aparece no banco dela.</div>
+      ${tabelaSSW(itens)}
+      <div class="acoes"><button class="acao nao" data-acao="recusar">Não é este</button></div></div></div>`;
+  }
   if (l.status === 'marcado') {
     return `<div class="det">${campos}<div class="bloco"><h4>Marcado: ${esc(D.motivos_banco[l.motivo] || l.motivo || '')}</h4>
       ${quemQuando(l.decisao)}<div class="acoes"><button class="acao nao" data-acao="desfazer" data-dec="${l.decisao.id}">Desfazer</button></div></div></div>`;
@@ -445,7 +458,10 @@ function ligarDetalhe() {
     ev.stopPropagation();
     const a = b.dataset.acao;
     let corpo = {conta: D.conta};
-    if (a === 'confirmar') corpo = {...corpo, acao: 'vincular', banco: l.banco_grupo || [l.id], ssw: l.ssw};
+    // o par "nome no banco -> fornecedor no SSW" fica aprendido (a tela usa como prova nas próximas vezes)
+    const aprender = ids => ({banco: quemBanco(l), fornecedores: ids.map(id => (D.ssw_por_id[id] || D.candidatos.find(c => c.id === id) || {}))
+                                                              .map(s => s.cliente_fornecedor || s.nome).filter(Boolean)});
+    if (a === 'confirmar') corpo = {...corpo, acao: 'vincular', banco: l.banco_grupo || [l.id], ssw: l.ssw, aprender: aprender(l.ssw)};
     else if (a === 'recusar') {
       // recusa todos os pares do grupo: a tela não propõe de novo nenhum deles
       for (const bid of (l.banco_grupo || [l.id])) {
@@ -457,6 +473,7 @@ function ligarDetalhe() {
     else if (a === 'vincular') corpo = {...corpo, acao: 'vincular',
       banco: [l.id, ...[...det.querySelectorAll('.ck-banco:checked')].map(c => c.value)],
       ssw: [...det.querySelectorAll('.ck-ssw:checked')].map(c => c.value)};
+    if (a === 'vincular') corpo.aprender = aprender(corpo.ssw);
     else if (a === 'marcar') corpo = {...corpo, acao: 'marcar', banco: [l.id],
       motivo: det.querySelector('[data-motivo]').value, obs: det.querySelector('[data-obs]').value};
     b.disabled = true;
