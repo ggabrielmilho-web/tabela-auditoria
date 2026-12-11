@@ -177,6 +177,17 @@
 <script>
 const $ = id => document.getElementById(id);
 let CONTAS = [], D = null, FILTRO = '', BUSCA = '', ABERTA = null, ABERTA_SOBRA = null, PEND_ARQ = {};
+// Abrir uma linha redesenha a tabela e a caixa com rolagem nasce de novo no topo: a posição fica guardada aqui
+// (pelo evento scroll — com a tela escondida durante o recarregar, o scrollTop lido seria 0) e volta depois.
+const ROLAGEM = {tabBanco: 0, tabSobras: 0};
+function guardarRolagem(id) {
+  const cx = document.querySelector('#' + id + ' .caixa');
+  if (cx) cx.addEventListener('scroll', () => { ROLAGEM[id] = cx.scrollTop; });
+}
+function voltarRolagem(id) {
+  const cx = document.querySelector('#' + id + ' .caixa');
+  if (cx) cx.scrollTop = ROLAGEM[id];
+}
 
 const esc = t => String(t ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const brl = v => (v < 0 ? '-' : '') + Math.abs(v || 0).toLocaleString('pt-BR', {minimumFractionDigits: 2, maximumFractionDigits: 2});
@@ -270,13 +281,13 @@ function desenhar() {
        ${dif != null && Math.abs(dif) >= 0.01 ? '<div class="s" style="font-family:inherit">Diferença acumulada: inclui o que ficou sem conciliar nos dias anteriores, não só neste extrato.</div>' : ''}</div>`;
   document.querySelectorAll('#kpis .kpi.clica').forEach(el => el.onclick = () => {
     if (el.dataset.f === 'sobras') { document.getElementById('tabSobras').scrollIntoView({behavior: 'smooth'}); return; }
-    FILTRO = el.dataset.f; desenhar();
+    FILTRO = el.dataset.f; ROLAGEM.tabBanco = 0; desenhar();
   });
 
   const cont = s => D.banco.filter(x => x.status === s).length;
   $('filtros').innerHTML = ['', 'ok', 'sug', 'falta', 'marcado', 'aguarda'].filter(s => s === '' || cont(s))
     .map(s => `<button class="${FILTRO === s ? 'on' : ''}" data-f="${s}">${s ? ROT[s] : 'Todos'}<b>${s ? cont(s) : D.banco.length}</b></button>`).join('');
-  document.querySelectorAll('#filtros button').forEach(b => b.onclick = () => { FILTRO = b.dataset.f; desenhar(); });
+  document.querySelectorAll('#filtros button').forEach(b => b.onclick = () => { FILTRO = b.dataset.f; ROLAGEM.tabBanco = 0; desenhar(); });
 
   desenharBanco(); desenharSobras();
 }
@@ -323,6 +334,7 @@ function desenharBanco() {
   $('tabBanco').innerHTML = `<div class="caixa" data-congelar="0"><table>
     <thead><tr><th>Data</th><th class="n">Valor</th><th>No banco</th><th>Situação</th><th>No SSW</th><th>Prova</th></tr></thead>
     <tbody>${linhas}</tbody></table></div>`;
+  voltarRolagem('tabBanco'); guardarRolagem('tabBanco');
   document.querySelectorAll('#tabBanco tr.lin').forEach(tr => tr.onclick = () => { ABERTA = ABERTA === tr.dataset.id ? null : tr.dataset.id; desenharBanco(); });
   ligarDetalhe();
 }
@@ -462,6 +474,7 @@ function desenharSobras() {
         <td><span class="chip ${s.status}">${s.status === 'marcado' ? esc(D.motivos_ssw[s.motivo] || 'Marcado') : 'Só no SSW'}</span></td></tr>` +
         (aberta ? `<tr class="det"><td colspan="7">${detalheSobra(s)}</td></tr>` : '');
     }).join('') + '</tbody></table></div>';
+  voltarRolagem('tabSobras'); guardarRolagem('tabSobras');
   document.querySelectorAll('#tabSobras tr.lin').forEach(tr => tr.onclick = () => { ABERTA_SOBRA = ABERTA_SOBRA === tr.dataset.id ? null : tr.dataset.id; desenharSobras(); });
   const det = document.querySelector('#tabSobras tr.det .det');
   if (!det) return;
@@ -525,7 +538,7 @@ async function anexar(arquivos, contaEscolhida) {
 }
 
 // ── eventos ─────────────────────────────────────────────────────────────────
-$('conta').onchange = () => { ABERTA = null; periodo('dia'); };
+$('conta').onchange = () => { ABERTA = null; ROLAGEM.tabBanco = ROLAGEM.tabSobras = 0; periodo('dia'); };
 document.querySelectorAll('#atalhos button').forEach(b => b.onclick = () => periodo(b.dataset.p));
 $('de').onchange = $('ate').onchange = () => { document.querySelectorAll('#atalhos button').forEach(b => b.classList.remove('on')); carregar(); };
 $('busca').oninput = () => { BUSCA = $('busca').value.trim().toLowerCase(); if (D) { desenharBanco(); desenharSobras(); } };
