@@ -71,6 +71,9 @@
     { id: 'faturamento',   page: 'faturamento',   href: '/faturamento',       label: '📊 Faturamento' },
     // Fecha a família financeira. A contadora externa recebe SÓ esta aba.
     { id: 'contabil',      page: 'contabil',      href: '/contabil',          label: '📒 Contábil' },
+    // O extrato do banco (OFX) contra o que está lançado no SSW (456 + lotes do 477) (11/12/26).
+    // 🏦 é Emoji 1.0 (glifo no Windows 10).
+    { id: 'conciliacao',   page: 'conciliacao',   href: '/conciliacao',       label: '🏦 Conciliação Bancária' },
     // Os CT-e dos clientes que pagam por portal (Nestlé, Química Amparo, Unilever, Ambev): era
     // a planilha do CRM, que o faturamento seguia depois. 📄 é Emoji 1.0 (glifo no Windows 10).
     { id: 'crm_documentos', page: 'crm_documentos', href: '/crm-documentos', label: '📄 CRM - Documentos' },
@@ -118,7 +121,7 @@
     { nome: 'Operação',   abas: ['torre', 'acompanhamento', 'viagem', 'canhotos', 'embarques', 'ordens', 'semordem', 'sm', 'mapa', 'pgr', 'jornada', 'ciot', 'veiculos', 'consumo', 'cais', 'manutencao', 'verda'] },
     { nome: 'RH',         abas: ['rh_admissoes'] },
     { nome: 'Comercial',  abas: ['tarifas', 'faturamento', 'contratos'] },
-    { nome: 'Financeiro', abas: ['auditoria', 'dre', 'projecao', 'despesas', 'conhecimentos', 'contabil', 'contas_receber', 'comissoes', 'pagamentos_ctrb', 'fechamento_autonomos', 'crm_documentos', 'cte_nestle'] },
+    { nome: 'Financeiro', abas: ['auditoria', 'dre', 'projecao', 'despesas', 'conhecimentos', 'contabil', 'conciliacao', 'contas_receber', 'comissoes', 'pagamentos_ctrb', 'fechamento_autonomos', 'crm_documentos', 'cte_nestle'] },
     { nome: 'Sistema',    abas: ['reuniao', 'admin', 'uso', 'ssw_codigos'] }
   ];
 

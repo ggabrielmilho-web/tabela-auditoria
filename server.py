@@ -181,6 +181,7 @@ PAGINAS_VALIDAS = {'auditoria', 'tarifas', 'embarques', 'reuniao', 'dre',
                    'pgr', 'contabil', 'verda', 'jornada', 'ciot', 'projecao', 'crm_documentos', 'cte_nestle',
                    'contas_receber', 'comissoes', 'canhotos', 'fechamento_autonomos', 'pagamentos_ctrb',
                    'rh_admissoes', 'acompanhamento', 'consumo', 'cais', 'manutencao',
+                   'conciliacao',               # 11/12/2026: conciliação bancária (OFX × 456)
                    'pagamentos_ctrb_liberar',   # 08/12/2026: não é aba — a flag dos botões de liberar exceção / 7 dias
                    'pagamentos_ctrb_475'}       # 09/12/2026: não é aba — a flag dos botões que rodam a 475 no SSW
 # O de-para aba → rota e a ordem de preferência viviam aqui para escolher em qual
@@ -13308,6 +13309,14 @@ _cais_custo.registrar(app, page_required, lambda q: _dax_rows(get_token(), q), g
 import manutencao as _manutencao
 _manutencao.registrar(app, page_required, lambda q: contabil_dax(q, dataset_id=_manutencao.DATASET), _crm_dax_dre,
                       lambda q: _dax_rows(get_token(), q), get_db)
+
+
+# ── Conciliação bancária (aba `conciliacao`, 11/12/2026) — o financeiro anexa o OFX do banco e a tela casa cada
+# movimento com o 456 (dataset contábil) e, nos lotes "DEBITO VIA RET BCO", com as liquidações do 477 (DRE).
+# Lógica e rotas em conciliacao.py (/conciliacao, /api/conciliacao, /importar, /acao, /contas).
+import conciliacao as _conciliacao
+_conciliacao.registrar(app, page_required, contabil_dax,
+                       lambda q: contabil_dax(q, dataset_id=CONFIG['dre_dataset_id']), get_db)
 
 
 if __name__ == '__main__':

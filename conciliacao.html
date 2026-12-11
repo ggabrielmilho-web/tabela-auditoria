@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Conciliação Bancária — Rizza Log</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%2338bdf8'/%3E%3Ctext x='50' y='72' font-family='Arial,sans-serif' font-size='68' font-weight='900' text-anchor='middle' fill='%230a0e17'%3ER%3C/text%3E%3C/svg%3E">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/tema.css">
+<script>try{if(localStorage.getItem("rizza:tema")==="claro")document.documentElement.dataset.tema="claro"}catch(e){}</script>
+<script src="/tema.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'DM Sans', sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+  .loading-screen { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 50vh; gap: 18px; }
+  .spinner { --t: 64px; }
+  .loading-screen p { color: var(--text-dim); font-size: 0.85rem; }
+  .error-box { padding: 14px 20px; background: rgba(var(--red-rgb),0.08); border: 1px solid rgba(var(--red-rgb),0.25); border-radius: 10px; color: var(--red-txt); font-size: 0.82rem; max-width: 720px; line-height: 1.5; margin: 10px 0; }
+  .dashboard { padding: 22px; }
+  .topo { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+  .topo h1 { font-size: 1.45rem; font-weight: 700; background: linear-gradient(135deg, var(--accent), var(--accent2)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .topo .sub { font-size: 0.78rem; color: var(--text-dim); margin-top: 4px; }
+  .controles { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .seg { display: flex; background: var(--surface2); border: 1px solid var(--border); border-radius: 9px; overflow: hidden; }
+  .seg button { background: none; border: none; color: var(--text-dim); font: 600 0.74rem 'DM Sans'; padding: 7px 10px; cursor: pointer; }
+  .seg button.on { background: var(--accent); color: var(--sobre-accent); }
+  .seg button:hover:not(.on) { color: var(--text); }
+  select, input[type=date], input[type=text], .busca { background: var(--surface2); border: 1px solid var(--border); border-radius: 9px; color: var(--text); padding: 7px 10px; font: 0.8rem 'DM Sans'; }
+  .busca { width: 220px; }
+  #conta { min-width: 260px; }
+  .anexar { background: var(--accent); color: var(--sobre-accent); border: none; border-radius: 9px; font: 700 0.8rem 'DM Sans'; padding: 8px 14px; cursor: pointer; white-space: nowrap; }
+  .anexar:hover { filter: brightness(1.08); }
+  .info { font-size: 0.76rem; color: var(--text-dim); margin: -2px 0 14px; display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
+  .info b { color: var(--text); font-family: 'JetBrains Mono', monospace; font-weight: 600; }
+  .info .alerta { color: var(--yellow-txt); }
+
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 14px; }
+  .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; }
+  .kpi .l { font-size: 0.64rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-dim); font-weight: 600; display: flex; align-items: center; gap: 6px; }
+  .kpi .v { font-size: 1.35rem; font-weight: 700; font-family: 'JetBrains Mono', monospace; margin-top: 4px; }
+  .kpi .s { font-size: 0.7rem; color: var(--text-dim); margin-top: 4px; line-height: 1.35; font-family: 'JetBrains Mono', monospace; }
+  .kpi.clica { cursor: pointer; } .kpi.clica:hover { border-color: var(--border-hover); }
+  .kpi.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; background: linear-gradient(160deg, rgba(var(--accent-rgb),0.10), var(--surface) 60%); }
+  .luz { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+  .luz.ok { background: var(--green); } .luz.sug { background: var(--violet); } .luz.falta { background: var(--red); }
+  .luz.marcado { background: var(--gray); } .luz.aguarda { background: var(--yellow); } .luz.sobra { background: var(--orange); }
+  .barra { height: 6px; border-radius: 4px; background: rgba(var(--text-dim-rgb),0.15); overflow: hidden; margin-top: 8px; display: flex; }
+  .barra span { display: block; height: 100%; }
+
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; }
+  .card-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+  .card-top h3 { font-size: 0.95rem; font-weight: 700; }
+  .card-top .expl { font-size: 0.74rem; color: var(--text-dim); line-height: 1.4; max-width: 820px; margin-top: 3px; }
+  .vazio-msg { font-size: 0.8rem; color: var(--text-dim); padding: 16px 0; line-height: 1.5; }
+  .caixa { overflow: auto; max-height: calc(100vh - 300px); border-radius: 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
+  th { position: sticky; top: 0; background: var(--cab-tabela, var(--surface2)); color: var(--text-dim); font-size: 0.64rem; text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600; text-align: left; padding: 8px; white-space: nowrap; z-index: 1; }
+  th.n, td.n { text-align: right; }
+  td { padding: 7px 8px; border-top: 1px solid var(--border); white-space: nowrap; vertical-align: top; }
+  tr.lin { cursor: pointer; } tr.lin:hover > td { background: rgba(var(--accent-rgb),0.05); }
+  tr.lin.aberta > td { background: rgba(var(--accent-rgb),0.08); }
+  tr.det > td { background: var(--surface2); white-space: normal; padding: 12px 16px 16px; }
+  .mono { font-family: 'JetBrains Mono', monospace; }
+  .dim { color: var(--text-dim); } .faint { color: var(--text-faint); }
+  .cr { color: var(--green-txt); } .db { color: var(--red-txt); }
+  .corta { max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
+  .sub2 { display: block; font-size: 0.7rem; color: var(--text-dim); max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
+  .seta { display: inline-block; width: 12px; color: var(--text-faint); transition: transform .15s; }
+  tr.aberta .seta { transform: rotate(90deg); color: var(--accent-txt); }
+  .chip { display: inline-flex; align-items: center; gap: 4px; font-size: 0.64rem; font-weight: 700; border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
+  .chip.ok { background: rgba(var(--green-rgb),0.12); color: var(--green-txt); }
+  .chip.sug { background: rgba(var(--violet-rgb),0.16); color: var(--violet-txt); }
+  .chip.falta { background: rgba(var(--red-rgb),0.13); color: var(--red-txt); }
+  .chip.marcado { background: rgba(var(--text-dim-rgb),0.13); color: var(--text-dim); }
+  .chip.aguarda { background: rgba(var(--yellow-rgb),0.14); color: var(--yellow-txt); }
+  .chip.sobra { background: rgba(var(--orange-rgb),0.14); color: var(--orange-txt); }
+  .chip.man { background: rgba(var(--accent-rgb),0.12); color: var(--accent-txt); }
+  .prova { font-size: 0.7rem; color: var(--text-dim); }
+  .aviso { color: var(--yellow-txt); font-size: 0.72rem; }
+  .filtros { display: flex; gap: 6px; flex-wrap: wrap; }
+  .filtros button { background: var(--surface2); border: 1px solid var(--border); color: var(--text-dim); border-radius: 999px; font: 600 0.72rem 'DM Sans'; padding: 4px 10px; cursor: pointer; }
+  .filtros button.on { border-color: var(--accent); color: var(--accent-txt); background: rgba(var(--accent-rgb),0.10); }
+  .filtros button b { font-family: 'JetBrains Mono', monospace; margin-left: 3px; }
+
+  .det h4 { font-size: 0.78rem; font-weight: 700; margin: 0 0 6px; }
+  .det .bloco + .bloco { margin-top: 14px; }
+  .det .campos { display: flex; gap: 6px 22px; flex-wrap: wrap; font-size: 0.76rem; margin-bottom: 10px; }
+  .det .campos .l { font-size: 0.6rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-dim); font-weight: 600; display: block; }
+  .det table { font-size: 0.75rem; background: var(--surface); border-radius: 8px; }
+  .det td { padding: 5px 8px; }
+  .det .acoes { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+  .det .soma { font-size: 0.76rem; color: var(--text-dim); margin-top: 8px; }
+  .det .soma b { font-family: 'JetBrains Mono', monospace; color: var(--text); }
+  .det .soma .bate { color: var(--green-txt); } .det .soma .nbate { color: var(--red-txt); }
+  .det .quem { font-size: 0.72rem; color: var(--text-dim); margin-top: 6px; }
+  .det input[type=text] { min-width: 280px; }
+  .det .filtro-cand { margin-bottom: 6px; }
+  button.acao { background: var(--surface); border: 1px solid var(--border); color: var(--text); border-radius: 7px; font: 600 0.74rem 'DM Sans'; padding: 6px 12px; cursor: pointer; white-space: nowrap; }
+  button.acao:hover:not(:disabled) { border-color: var(--accent); color: var(--accent-txt); }
+  button.acao.sim { border-color: rgba(var(--green-rgb),0.5); color: var(--green-txt); }
+  button.acao.sim:hover:not(:disabled) { background: rgba(var(--green-rgb),0.10); border-color: var(--green); }
+  button.acao.nao:hover:not(:disabled) { border-color: var(--red); color: var(--red-txt); }
+  button.acao:disabled { opacity: 0.45; cursor: not-allowed; }
+  .sep { width: 1px; height: 22px; background: var(--border); }
+
+  details.metodo { margin-top: 4px; }
+  details.metodo summary { cursor: pointer; font-size: 0.78rem; color: var(--text-dim); }
+  details.metodo div { font-size: 0.76rem; line-height: 1.65; color: var(--text-dim); margin-top: 8px; max-width: 980px; }
+  details.metodo b { color: var(--text); }
+  .toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: var(--toast, var(--surface2)); border: 1px solid var(--border); border-radius: 10px; padding: 9px 16px; font-size: 0.8rem; z-index: 300; opacity: 0; transition: opacity 0.2s; pointer-events: none; max-width: 90vw; }
+  .toast.on { opacity: 1; }
+  .importe { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; margin-bottom: 14px; font-size: 0.78rem; }
+  .importe .it { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 5px 0; }
+  .importe .it + .it { border-top: 1px solid var(--border); }
+  .importe .fechar-imp { float: right; background: none; border: none; color: var(--text-dim); cursor: pointer; font-size: 1rem; }
+  @media (max-width: 760px) {
+    .dashboard { padding: 14px; }
+    .controles { width: 100%; }
+    #conta, .busca, .anexar { width: 100%; min-width: 0; }
+    input[type=date] { flex: 1; min-width: 0; }
+  }
+</style>
+</head>
+<body>
+<div class="dashboard">
+  <div class="topo">
+    <div>
+      <h1>Conciliação Bancária</h1>
+      <div class="sub">O extrato do <b>banco</b> (OFX) contra o que está lançado no <b>SSW</b> (456 e os lotes do 477)</div>
+    </div>
+    <div class="controles">
+      <select id="conta" aria-label="Conta"></select>
+      <div class="seg" id="atalhos">
+        <button data-p="dia">Último dia</button><button data-p="7">7 dias</button><button data-p="mes">Mês</button>
+      </div>
+      <input type="date" id="de" aria-label="De"> <input type="date" id="ate" aria-label="Até">
+      <input class="busca" id="busca" placeholder="Buscar nome, valor, nº…">
+      <button class="anexar" id="btnAnexar">📎 Anexar extrato (OFX)</button>
+      <input type="file" id="arquivo" accept=".ofx,.OFX" multiple style="display:none">
+      <span data-nav-menu data-nav-style="btn-anchor" data-nav-active="conciliacao"></span>
+    </div>
+  </div>
+
+  <div id="importe"></div>
+  <div id="carregando" class="loading-screen" style="display:none"><div class="spinner"></div><p>Lendo o extrato e o que está lançado no SSW…</p></div>
+  <div id="erro"></div>
+  <div id="app" style="display:none">
+    <div class="info" id="info"></div>
+    <div class="kpis" id="kpis"></div>
+    <div class="card">
+      <div class="card-top">
+        <div><h3>Movimentos do banco</h3><div class="expl">Na ordem do extrato. Clique na linha para ver o lançamento do SSW, confirmar, recusar ou conciliar à mão.</div></div>
+        <div class="filtros" id="filtros"></div>
+      </div>
+      <div id="tabBanco"></div>
+    </div>
+    <div class="card">
+      <div class="card-top">
+        <div><h3>No SSW e não no banco</h3><div class="expl">Lançado no SSW nos dias deste extrato e sem movimento no banco. Para ligar a uma linha do banco, abra a linha do banco lá em cima.</div></div>
+      </div>
+      <div id="tabSobras"></div>
+    </div>
+    <details class="metodo"><summary>Como a tela concilia</summary><div>
+      <b>De onde vem cada lado.</b> O banco é o OFX que você anexa (Internet Banking → extrato → OFX/Money). A conta é reconhecida pelo próprio arquivo; anexar o mesmo arquivo de novo não duplica nada.
+      O SSW é o relatório <b>456</b> (conta corrente do banco no SSW), que o robô traz todo dia até ontem. O <b>DEBITO VIA RET BCO-LIQUIDACAO</b> do 456 é um lote: a tela abre o lote pelas liquidações do <b>477</b> daquela conta e dia, e cada PIX/boleto do banco casa com a sua despesa.<br>
+      <b>Conciliado (automático)</b> — mesmo dia e mesmo valor. Quando há mais de um com o mesmo valor no dia, quem decide o par é a prova: CNPJ, os 6 dígitos visíveis do CPF ou o nome.<br>
+      <b>A confirmar</b> — a tela desconfia mas não garante: a soma de várias linhas de um lado dá uma do outro (ex.: dois débitos de TD contra o retorno + a tarifa), ou o mesmo valor em até 3 dias de diferença. <b>Confirmar</b> grava; <b>Não é este</b> grava a recusa e a tela nunca mais propõe aquele par.<br>
+      <b>Falta no SSW</b> — nada no SSW bate. Concilie à mão escolhendo os lançamentos (a soma tem de bater) ou marque o motivo (ex.: falta lançar no SSW).<br>
+      <b>Aguarda o 456</b> — o movimento é de um dia que o 456 ainda não trouxe (o robô carrega até ontem, de madrugada).<br>
+      Tudo o que você grava fica com o seu nome e a hora, e pode ser desfeito. A tela não escreve nada no SSW.
+    </div></details>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script src="/nav-perms.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let CONTAS = [], D = null, FILTRO = '', BUSCA = '', ABERTA = null, ABERTA_SOBRA = null, PEND_ARQ = {};
+
+const esc = t => String(t ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const brl = v => (v < 0 ? '-' : '') + Math.abs(v || 0).toLocaleString('pt-BR', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const dm = s => s ? `${s.slice(8, 10)}/${s.slice(5, 7)}` : '—';
+const dma = s => s ? `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}` : '—';
+const iso = d => d.toISOString().slice(0, 10);
+const r2 = v => Math.round((v || 0) * 100) / 100;
+function toast(t, ms) { const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), ms || 2600); }
+
+const ROT = {ok: 'Conciliado', sug: 'A confirmar', falta: 'Falta no SSW', marcado: 'Marcado', aguarda: 'Aguarda o 456', sobra: 'Só no SSW'};
+
+// ── contas e período ────────────────────────────────────────────────────────
+async function carregarContas(escolher) {
+  const r = await fetch('/api/conciliacao/contas'); const d = await r.json();
+  if (!d.ok) { $('erro').innerHTML = `<div class="error-box">${esc(d.error)}</div>`; return; }
+  CONTAS = d.contas.sort((a, b) => (b.extrato ? 1 : 0) - (a.extrato ? 1 : 0) || a.apelido.localeCompare(b.apelido));
+  $('conta').innerHTML = '<option value="">Escolha a conta…</option>' + CONTAS.map(c =>
+    `<option value="${esc(c.chave)}">${esc(c.apelido)} · ${esc(c.chave)}${c.extrato ? ` · extrato até ${dm(c.extrato.ate)}` : ' · sem extrato'}</option>`).join('');
+  const url = new URLSearchParams(location.search);
+  const alvo = escolher || url.get('conta') || localStorage.getItem('rizza:conc:conta') || (CONTAS.find(c => c.extrato) || {}).chave || '';
+  if (alvo && CONTAS.some(c => c.chave === alvo)) $('conta').value = alvo;
+  if (url.get('de')) $('de').value = url.get('de');
+  if (url.get('ate')) $('ate').value = url.get('ate');
+  if (!$('ate').value) periodo('dia', false);
+  carregar();
+}
+
+function contaAtual() { return CONTAS.find(c => c.chave === $('conta').value); }
+
+function periodo(p, recarrega = true) {
+  const c = contaAtual();
+  const fim = c && c.extrato ? new Date(c.extrato.ate + 'T12:00:00') : new Date(Date.now() - 864e5);
+  let ini = new Date(fim);
+  if (p === '7') ini.setDate(ini.getDate() - 6);
+  if (p === 'mes') ini = new Date(fim.getFullYear(), fim.getMonth(), 1, 12);
+  $('de').value = iso(ini); $('ate').value = iso(fim);
+  document.querySelectorAll('#atalhos button').forEach(b => b.classList.toggle('on', b.dataset.p === p));
+  if (recarrega) carregar();
+}
+
+async function carregar(recarregar) {
+  const conta = $('conta').value;
+  if (!conta) { $('app').style.display = 'none'; $('erro').innerHTML = '<div class="vazio-msg">Escolha a conta ou anexe um extrato (OFX).</div>'; return; }
+  localStorage.setItem('rizza:conc:conta', conta);
+  const q = new URLSearchParams({conta, de: $('de').value, ate: $('ate').value});
+  history.replaceState(null, '', '?' + q.toString());
+  if (recarregar) q.set('recarregar', '1');
+  $('erro').innerHTML = ''; $('carregando').style.display = ''; $('app').style.display = 'none';
+  try {
+    const r = await fetch('/api/conciliacao?' + q); const d = await r.json();
+    if (!d.ok) throw new Error(d.error || 'erro');
+    D = d;
+    $('de').value = d.de; $('ate').value = d.ate;
+    desenhar();
+    $('app').style.display = '';
+  } catch (e) {
+    $('erro').innerHTML = `<div class="error-box">Não consegui montar a conciliação: ${esc(e.message)}</div>`;
+  } finally { $('carregando').style.display = 'none'; }
+}
+
+// ── desenho ─────────────────────────────────────────────────────────────────
+function desenhar() {
+  const k = D.kpis;
+  const ult = D.arquivos.length ? D.arquivos[D.arquivos.length - 1] : null;
+  const aviso456 = D.cobertura_456 && D.ate > D.cobertura_456;
+  $('info').innerHTML = `<span>${esc(D.apelido)} · <b>${esc(D.conta)}</b></span>
+    <span>Período <b>${dma(D.de)}</b> a <b>${dma(D.ate)}</b></span>
+    <span class="${aviso456 ? 'alerta' : ''}">456 carregado até <b>${dma(D.cobertura_456)}</b>${aviso456 ? ' — os dias depois disso aguardam o robô' : ''}</span>
+    <span>${D.arquivos.length} extrato(s) anexado(s)${ult ? ` · último por <b>${esc(ult.quem || '—')}</b> em ${dma(String(ult.quando).slice(0, 10))}` : ''}</span>
+    <a href="#" id="recarregar" class="dim" style="color:var(--accent-txt)">↻ reler o SSW</a>`;
+  $('recarregar').onclick = e => { e.preventDefault(); carregar(true); };
+
+  const tot = k.banco.n || 1, pct = n => Math.round(n * 100 / tot);
+  const kp = (id, luz, rot, n, v, s) => `<div class="kpi clica ${FILTRO === id ? 'on' : ''}" data-f="${id}">
+      <div class="l"><span class="luz ${luz}"></span>${rot}</div><div class="v">${n}</div><div class="s">${s ?? 'R$ ' + brl(v)}</div></div>`;
+  const sal = D.saldo || {};
+  const dif = sal.banco != null && sal.ssw != null ? r2(sal.banco - sal.ssw) : null;
+  $('kpis').innerHTML =
+    `<div class="kpi clica ${FILTRO === '' ? 'on' : ''}" data-f=""><div class="l">No banco</div><div class="v">${k.banco.n}</div>
+       <div class="s"><span class="cr">+${brl(k.entradas.v)}</span> · <span class="db">${brl(k.saidas.v)}</span></div>
+       <div class="barra"><span style="width:${pct(k.ok.n)}%;background:var(--green)"></span><span style="width:${pct(k.sug.n)}%;background:var(--violet)"></span><span style="width:${pct(k.marcado.n)}%;background:var(--gray)"></span><span style="width:${pct(k.falta.n)}%;background:var(--red)"></span></div></div>` +
+    kp('ok', 'ok', 'Conciliado', k.ok.n, k.ok.v, `${pct(k.ok.n)}% · R$ ${brl(k.ok.v)}`) +
+    kp('sug', 'sug', 'A confirmar', k.sug.n, k.sug.v) +
+    kp('falta', 'falta', 'Falta no SSW', k.falta.n, k.falta.v) +
+    kp('marcado', 'marcado', 'Marcado', k.marcado.n, k.marcado.v) +
+    (k.aguarda.n ? kp('aguarda', 'aguarda', 'Aguarda o 456', k.aguarda.n, k.aguarda.v) : '') +
+    `<div class="kpi clica" data-f="sobras"><div class="l"><span class="luz sobra"></span>Só no SSW</div><div class="v">${k.sobra.n}</div><div class="s">R$ ${brl(k.sobra.v)}</div></div>` +
+    `<div class="kpi"><div class="l">Saldo em ${dm(sal.dia)}: banco × SSW</div>
+       <div class="v" style="font-size:1.05rem">${sal.banco != null ? brl(sal.banco) : '—'}</div>
+       <div class="s">SSW ${sal.ssw != null ? brl(sal.ssw) : '—'}${dif != null ? ` · <span class="${Math.abs(dif) < 0.01 ? 'cr' : 'db'}">dif ${brl(dif)}</span>` : ''}</div>
+       ${dif != null && Math.abs(dif) >= 0.01 ? '<div class="s" style="font-family:inherit">Diferença acumulada: inclui o que ficou sem conciliar nos dias anteriores, não só neste extrato.</div>' : ''}</div>`;
+  document.querySelectorAll('#kpis .kpi.clica').forEach(el => el.onclick = () => {
+    if (el.dataset.f === 'sobras') { document.getElementById('tabSobras').scrollIntoView({behavior: 'smooth'}); return; }
+    FILTRO = el.dataset.f; desenhar();
+  });
+
+  const cont = s => D.banco.filter(x => x.status === s).length;
+  $('filtros').innerHTML = ['', 'ok', 'sug', 'falta', 'marcado', 'aguarda'].filter(s => s === '' || cont(s))
+    .map(s => `<button class="${FILTRO === s ? 'on' : ''}" data-f="${s}">${s ? ROT[s] : 'Todos'}<b>${s ? cont(s) : D.banco.length}</b></button>`).join('');
+  document.querySelectorAll('#filtros button').forEach(b => b.onclick = () => { FILTRO = b.dataset.f; desenhar(); });
+
+  desenharBanco(); desenharSobras();
+}
+
+function quemBanco(l) {
+  const cp = l.contraparte || {};
+  return cp.nome || l.nome || '';
+}
+
+function textoBusca(l) {
+  const s = (l.ssw_itens || []).map(x => `${x.nlanca || ''} ${x.cliente_fornecedor || x.nome || ''} ${x.historico || ''}`).join(' ');
+  return `${l.memo || ''} ${l.nome || ''} ${brl(l.valor)} ${l.valor} ${s}`.toLowerCase();
+}
+
+function descSSW(s) {
+  if (!s) return '<span class="faint">lançamento fora da janela</span>';
+  const nome = s.cliente_fornecedor || s.nome || '';
+  return `<span class="mono dim">${esc(s.orig || '')} ${esc(s.nlanca || '')}</span> ${esc(nome)}${s.historico ? `<span class="sub2">${esc(s.historico)}</span>` : ''}`;
+}
+
+function desenharBanco() {
+  let L = D.banco;
+  if (FILTRO) L = L.filter(x => x.status === FILTRO);
+  if (BUSCA) L = L.filter(x => textoBusca(x).includes(BUSCA));
+  if (!L.length) {
+    $('tabBanco').innerHTML = `<div class="vazio-msg">${D.banco.length ? 'Nada neste filtro.' : 'Nenhum movimento do banco neste período. Anexe o extrato (OFX) do dia.'}</div>`;
+    return;
+  }
+  const linhas = L.map(l => {
+    const itens = l.ssw_itens || [];
+    const sswTxt = itens.length ? (itens.length === 1 ? descSSW(itens[0]) : `<b>${itens.length} lançamentos</b> <span class="mono dim">R$ ${brl(itens.reduce((a, s) => a + (s.valor || 0), 0))}</span>`)
+      : l.status === 'marcado' ? `<span class="dim">${esc(D.motivos_banco[l.motivo] || l.motivo || '')}${l.obs ? ' — ' + esc(l.obs) : ''}</span>` : '<span class="faint">—</span>';
+    const grupo = (l.banco_grupo || []).length > 1 ? ` <span class="faint">(${l.banco_grupo.length} do banco)</span>` : '';
+    const man = l.decisao && l.decisao.acao === 'vincular' ? ' <span class="chip man">manual</span>' : '';
+    const aberta = ABERTA === l.id;
+    return `<tr class="lin ${aberta ? 'aberta' : ''}" data-id="${esc(l.id)}">
+      <td class="mono"><span class="seta">▸</span> ${dm(l.data)}</td>
+      <td class="n mono ${l.valor > 0 ? 'cr' : 'db'}">${brl(l.valor)}</td>
+      <td class="corta">${esc(l.memo || '')}<span class="sub2">${esc(quemBanco(l))}</span></td>
+      <td><span class="chip ${l.status}">${ROT[l.status]}</span>${man}${l.aviso ? `<span class="sub2 aviso">⚠ ${esc(l.aviso)}</span>` : ''}</td>
+      <td class="corta">${sswTxt}${grupo}</td>
+      <td class="prova">${esc(l.prova || '')}</td></tr>` + (aberta ? `<tr class="det"><td colspan="6">${detalheBanco(l)}</td></tr>` : '');
+  }).join('');
+  $('tabBanco').innerHTML = `<div class="caixa" data-congelar="0"><table>
+    <thead><tr><th>Data</th><th class="n">Valor</th><th>No banco</th><th>Situação</th><th>No SSW</th><th>Prova</th></tr></thead>
+    <tbody>${linhas}</tbody></table></div>`;
+  document.querySelectorAll('#tabBanco tr.lin').forEach(tr => tr.onclick = () => { ABERTA = ABERTA === tr.dataset.id ? null : tr.dataset.id; desenharBanco(); });
+  ligarDetalhe();
+}
+
+function tabelaSSW(itens, comCheck, marcados) {
+  if (!itens.length) return '<div class="vazio-msg">Nenhum lançamento.</div>';
+  return `<table><thead><tr>${comCheck ? '<th></th>' : ''}<th>Data</th><th class="n">Valor</th><th>Origem</th><th>Nº</th><th>Fornecedor / cliente</th><th>Histórico</th></tr></thead><tbody>` +
+    itens.map(s => `<tr>${comCheck ? `<td><input type="checkbox" class="ck-ssw" value="${esc(s.id)}" data-v="${s.valor}" ${marcados && marcados.has(s.id) ? 'checked' : ''}></td>` : ''}
+      <td class="mono">${dm(s.data)}</td><td class="n mono ${s.valor > 0 ? 'cr' : 'db'}">${brl(s.valor)}</td>
+      <td class="mono dim">${esc(s.orig || '')}</td><td class="mono">${esc(s.nlanca || '')}</td>
+      <td class="corta">${esc(s.cliente_fornecedor || s.nome || '')}</td><td style="white-space:normal;min-width:220px">${esc(s.historico || '')}</td></tr>`).join('') + '</tbody></table>';
+}
+
+function quemQuando(dc) {
+  if (!dc) return '';
+  return `<div class="quem">Gravado por <b>${esc(dc.quem || '—')}</b> em ${dma(String(dc.quando).slice(0, 10))} ${String(dc.quando).slice(11, 16)}${dc.obs ? ` · "${esc(dc.obs)}"` : ''}</div>`;
+}
+
+function detalheBanco(l) {
+  const cp = l.contraparte || {};
+  const campos = `<div class="campos">
+    <div><span class="l">Data</span><span class="mono">${dma(l.data)}</span></div>
+    <div><span class="l">Valor</span><span class="mono ${l.valor > 0 ? 'cr' : 'db'}">${brl(l.valor)}</span></div>
+    <div><span class="l">Histórico do banco</span>${esc(l.memo || '—')}</div>
+    <div><span class="l">Quem</span>${esc(cp.nome || l.nome || '—')}${cp.cnpj8 ? ` <span class="mono dim">CNPJ ${esc(cp.cnpj8)}…</span>` : ''}${cp.cpf6 ? ` <span class="mono dim">CPF ***${esc(cp.cpf6)}**</span>` : ''}</div>
+    <div><span class="l">Documento</span><span class="mono">${esc(l.documento || '—')}</span></div>
+    <div><span class="l">ID no banco</span><span class="mono dim">${esc(l.fitid)}</span></div></div>`;
+  const itens = l.ssw_itens || [];
+  const outrosBanco = (l.banco_grupo || []).filter(x => x !== l.id);
+
+  if (l.status === 'ok' || l.status === 'sug') {
+    const manual = l.decisao && l.decisao.acao === 'vincular';
+    const botoes = l.status === 'sug'
+      ? `<button class="acao sim" data-acao="confirmar">✓ Confirmar</button><button class="acao nao" data-acao="recusar">Não é este</button>`
+      : manual ? `<button class="acao nao" data-acao="desfazer" data-dec="${l.decisao.id}">Desfazer a conciliação</button>`
+               : `<button class="acao nao" data-acao="recusar">Não é este</button>`;
+    return `<div class="det">${campos}<div class="bloco"><h4>${l.status === 'sug' ? 'A tela sugere' : 'Conciliado com'} — ${esc(l.prova || '')}</h4>
+      ${outrosBanco.length ? `<div class="soma">Junto com mais ${outrosBanco.length} linha(s) do banco: ${outrosBanco.map(id => { const o = D.banco.find(x => x.id === id); return o ? `<b>${brl(o.valor)}</b> ${esc(o.memo || '')}` : ''; }).join(' · ')}</div>` : ''}
+      ${tabelaSSW(itens)}
+      <div class="acoes">${botoes}</div>${manual ? quemQuando(l.decisao) : ''}</div></div>`;
+  }
+  if (l.status === 'marcado') {
+    return `<div class="det">${campos}<div class="bloco"><h4>Marcado: ${esc(D.motivos_banco[l.motivo] || l.motivo || '')}</h4>
+      ${quemQuando(l.decisao)}<div class="acoes"><button class="acao nao" data-acao="desfazer" data-dec="${l.decisao.id}">Desfazer</button></div></div></div>`;
+  }
+  // falta / aguarda: conciliar à mão
+  const perto = D.candidatos.filter(s => Math.abs((new Date(s.data) - new Date(l.data)) / 864e5) <= 5 && (s.valor > 0) === (l.valor > 0))
+    .sort((a, b) => Math.abs(a.valor - l.valor) - Math.abs(b.valor - l.valor) || a.data.localeCompare(b.data));
+  const mesmoDia = D.banco.filter(x => x.id !== l.id && x.data === l.data && (x.status === 'falta' || x.status === 'aguarda'));
+  return `<div class="det">${campos}
+    ${l.status === 'aguarda' ? '<div class="aviso" style="margin-bottom:10px">O 456 ainda não trouxe este dia. Amanhã cedo o robô carrega e a tela concilia sozinha — dá para esperar.</div>' : ''}
+    <div class="bloco"><h4>Conciliar à mão</h4>
+      <div class="soma" style="margin:0 0 6px">Marque o(s) lançamento(s) do SSW (até 5 dias em volta, do mesmo sinal, os de valor mais perto primeiro). A soma tem de bater com o banco.</div>
+      <input type="text" class="filtro-cand" placeholder="Filtrar por nome, nº ou valor…" data-filtro-cand>
+      <div class="caixa" style="max-height:300px" data-tabela-larga="0" data-cands>${tabelaSSW(perto.slice(0, 200), true)}</div>
+      ${mesmoDia.length ? `<h4 style="margin-top:12px">Juntar com outras linhas do banco sem par no dia</h4>
+        <table><tbody>${mesmoDia.map(x => `<tr><td><input type="checkbox" class="ck-banco" value="${esc(x.id)}" data-v="${x.valor}"></td>
+          <td class="n mono ${x.valor > 0 ? 'cr' : 'db'}">${brl(x.valor)}</td><td>${esc(x.memo || '')}</td><td class="dim">${esc(quemBanco(x))}</td></tr>`).join('')}</tbody></table>` : ''}
+      <div class="soma" data-soma></div>
+      <div class="acoes"><button class="acao sim" data-acao="vincular" disabled>Conciliar com os marcados</button></div>
+    </div>
+    <div class="bloco"><h4>Ou marcar o motivo</h4>
+      <div class="acoes" style="margin-top:0">
+        <select data-motivo>${Object.entries(D.motivos_banco).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select>
+        <input type="text" data-obs placeholder="Observação (obrigatória em Outro)">
+        <button class="acao" data-acao="marcar">Marcar</button>
+      </div></div></div>`;
+}
+
+function ligarDetalhe() {
+  const det = document.querySelector('#tabBanco tr.det .det');
+  if (!det) return;
+  const l = D.banco.find(x => x.id === ABERTA);
+  const atualizaSoma = () => {
+    const sb = [...det.querySelectorAll('.ck-banco:checked')].reduce((a, c) => a + +c.dataset.v, l.valor);
+    const ss = [...det.querySelectorAll('.ck-ssw:checked')].reduce((a, c) => a + +c.dataset.v, 0);
+    const n = det.querySelectorAll('.ck-ssw:checked').length;
+    const el = det.querySelector('[data-soma]');
+    const btn = det.querySelector('[data-acao=vincular]');
+    if (!el) return;
+    const dif = r2(sb - ss);
+    el.innerHTML = n ? `Banco <b>${brl(sb)}</b> · SSW marcado <b>${brl(ss)}</b> · <span class="${Math.abs(dif) < 0.005 ? 'bate' : 'nbate'}">${Math.abs(dif) < 0.005 ? '✓ bate' : 'diferença ' + brl(dif)}</span>` : '';
+    btn.disabled = !(n && Math.abs(dif) < 0.005);
+  };
+  det.querySelectorAll('.ck-ssw, .ck-banco').forEach(c => c.onchange = atualizaSoma);
+  const f = det.querySelector('[data-filtro-cand]');
+  if (f) f.oninput = () => {
+    const q = f.value.toLowerCase();
+    det.querySelectorAll('[data-cands] tbody tr').forEach(tr => tr.style.display = !q || tr.textContent.toLowerCase().includes(q) ? '' : 'none');
+  };
+  det.querySelectorAll('button[data-acao]').forEach(b => b.onclick = async ev => {
+    ev.stopPropagation();
+    const a = b.dataset.acao;
+    let corpo = {conta: D.conta};
+    if (a === 'confirmar') corpo = {...corpo, acao: 'vincular', banco: l.banco_grupo || [l.id], ssw: l.ssw};
+    else if (a === 'recusar') {
+      // recusa todos os pares do grupo: a tela não propõe de novo nenhum deles
+      for (const bid of (l.banco_grupo || [l.id])) {
+        if (!await enviar({conta: D.conta, acao: 'recusar', banco: [bid], ssw: l.ssw})) return;
+      }
+      toast('Recusado. A tela não propõe mais este par.'); return carregar();
+    }
+    else if (a === 'desfazer') corpo = {...corpo, acao: 'desfazer', id: +b.dataset.dec};
+    else if (a === 'vincular') corpo = {...corpo, acao: 'vincular',
+      banco: [l.id, ...[...det.querySelectorAll('.ck-banco:checked')].map(c => c.value)],
+      ssw: [...det.querySelectorAll('.ck-ssw:checked')].map(c => c.value)};
+    else if (a === 'marcar') corpo = {...corpo, acao: 'marcar', banco: [l.id],
+      motivo: det.querySelector('[data-motivo]').value, obs: det.querySelector('[data-obs]').value};
+    b.disabled = true;
+    if (await enviar(corpo)) { toast({vincular: 'Conciliado.', marcar: 'Marcado.', desfazer: 'Desfeito.'}[corpo.acao] || 'Gravado.'); carregar(); }
+    else b.disabled = false;
+  });
+  det.onclick = ev => ev.stopPropagation();
+}
+
+async function enviar(corpo) {
+  const r = await fetch('/api/conciliacao/acao', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(corpo)});
+  const d = await r.json().catch(() => ({ok: false, error: 'resposta inválida'}));
+  if (!d.ok) { toast('Não gravou: ' + (d.error || r.status), 4000); return false; }
+  ABERTA = null; ABERTA_SOBRA = null;   // a linha muda de situação: fecha, para o próximo clique abrir
+  return true;
+}
+
+function desenharSobras() {
+  let L = D.sobras;
+  if (BUSCA) L = L.filter(s => `${s.nlanca || ''} ${s.cliente_fornecedor || s.nome || ''} ${s.historico || ''} ${brl(s.valor)}`.toLowerCase().includes(BUSCA));
+  if (!L.length) { $('tabSobras').innerHTML = '<div class="vazio-msg">Nada. Tudo o que o SSW lançou nestes dias apareceu no banco.</div>'; return; }
+  $('tabSobras').innerHTML = `<div class="caixa" data-congelar="0" style="max-height:420px"><table>
+    <thead><tr><th>Data</th><th class="n">Valor</th><th>Origem</th><th>Nº</th><th>Fornecedor / cliente</th><th>Histórico</th><th>Situação</th></tr></thead><tbody>` +
+    L.map(s => {
+      const aberta = ABERTA_SOBRA === s.id;
+      const lote = s.lote ? `<span class="sub2">lote: ${s.lote.casados} de ${s.lote.componentes} despesas do 477 casadas · 477 soma ${brl(s.lote.soma)}</span>` : '';
+      return `<tr class="lin ${aberta ? 'aberta' : ''}" data-id="${esc(s.id)}">
+        <td class="mono"><span class="seta">▸</span> ${dm(s.data)}</td><td class="n mono ${s.valor > 0 ? 'cr' : 'db'}">${brl(s.valor)}</td>
+        <td class="mono dim">${esc(s.orig || '')}</td><td class="mono">${esc(s.nlanca || '')}</td>
+        <td class="corta">${esc(s.cliente_fornecedor || s.nome || '')}</td><td class="corta">${esc(s.historico || '')}${lote}</td>
+        <td><span class="chip ${s.status}">${s.status === 'marcado' ? esc(D.motivos_ssw[s.motivo] || 'Marcado') : 'Só no SSW'}</span></td></tr>` +
+        (aberta ? `<tr class="det"><td colspan="7">${detalheSobra(s)}</td></tr>` : '');
+    }).join('') + '</tbody></table></div>';
+  document.querySelectorAll('#tabSobras tr.lin').forEach(tr => tr.onclick = () => { ABERTA_SOBRA = ABERTA_SOBRA === tr.dataset.id ? null : tr.dataset.id; desenharSobras(); });
+  const det = document.querySelector('#tabSobras tr.det .det');
+  if (!det) return;
+  det.onclick = ev => ev.stopPropagation();
+  const s = D.sobras.find(x => x.id === ABERTA_SOBRA);
+  det.querySelectorAll('button[data-acao]').forEach(b => b.onclick = async () => {
+    const corpo = b.dataset.acao === 'desfazer' ? {conta: D.conta, acao: 'desfazer', id: +b.dataset.dec}
+      : {conta: D.conta, acao: 'marcar', ssw: [s.id], motivo: det.querySelector('[data-motivo]').value, obs: det.querySelector('[data-obs]').value};
+    b.disabled = true;
+    if (await enviar(corpo)) { toast(corpo.acao === 'desfazer' ? 'Desfeito.' : 'Marcado.'); carregar(); } else b.disabled = false;
+  });
+}
+
+function detalheSobra(s) {
+  const cab = `<div class="campos"><div><span class="l">Lançamento</span><span class="mono">${esc(s.orig || '')} ${esc(s.nlanca || '—')}</span></div>
+    <div><span class="l">Data</span><span class="mono">${dma(s.data)}</span></div><div><span class="l">Valor</span><span class="mono">${brl(s.valor)}</span></div>
+    <div><span class="l">Histórico</span>${esc(s.historico || '—')}</div></div>`;
+  if (s.status === 'marcado') return `<div class="det">${cab}<div class="bloco"><h4>Marcado: ${esc(D.motivos_ssw[s.motivo] || s.motivo)}</h4>${quemQuando(s.decisao)}
+    <div class="acoes"><button class="acao nao" data-acao="desfazer" data-dec="${s.decisao.id}">Desfazer</button></div></div></div>`;
+  return `<div class="det">${cab}<div class="bloco"><h4>Marcar o motivo</h4>
+    <div class="soma" style="margin:0 0 8px">Se este lançamento é de um movimento do banco, concilie pela linha do banco (lá em cima). Aqui é para o que não vai aparecer no banco.</div>
+    <div class="acoes" style="margin-top:0"><select data-motivo>${Object.entries(D.motivos_ssw).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select>
+    <input type="text" data-obs placeholder="Observação (obrigatória em Outro)"><button class="acao" data-acao="marcar">Marcar</button></div></div></div>`;
+}
+
+// ── anexar o extrato ────────────────────────────────────────────────────────
+async function anexar(arquivos, contaEscolhida) {
+  const fd = new FormData();
+  for (const f of arquivos) fd.append('arquivos', f);
+  if (contaEscolhida) fd.append('conta', contaEscolhida);
+  toast('Lendo o extrato…', 8000);
+  const r = await fetch('/api/conciliacao/importar', {method: 'POST', body: fd});
+  const d = await r.json().catch(() => ({ok: false, error: 'resposta inválida'}));
+  if (!d.arquivos) { toast('Não importou: ' + (d.error || r.status), 5000); return; }
+  PEND_ARQ = {};
+  $('importe').innerHTML = `<div class="importe"><button class="fechar-imp" aria-label="Fechar">×</button><b>Extrato anexado</b>` + d.arquivos.map((x, i) => {
+    if (x.ok) return `<div class="it">✅ <b>${esc(x.arquivo)}</b> · ${esc(x.apelido)} · ${dma(x.ini)}${x.fim !== x.ini ? ' a ' + dma(x.fim) : ''} ·
+      ${x.repetido ? 'este arquivo já tinha sido anexado — nada mudou' : `${x.movimentos} movimento(s), ${x.novos} novo(s)`}</div>`;
+    if (x.opcoes && x.opcoes.length) {
+      PEND_ARQ[i] = arquivos[i];
+      return `<div class="it">⚠️ <b>${esc(x.arquivo)}</b>: ${esc(x.error)}. De qual conta é?
+        <select data-arq="${i}">${x.opcoes.map(o => `<option value="${esc(o.chave)}">${esc(o.apelido)} · ${esc(o.chave)}</option>`).join('')}</select>
+        <button class="acao" data-reenviar="${i}">Anexar nesta conta</button></div>`;
+    }
+    return `<div class="it">❌ <b>${esc(x.arquivo)}</b>: ${esc(x.error)}</div>`;
+  }).join('') + '</div>';
+  document.querySelector('#importe .fechar-imp').onclick = () => $('importe').innerHTML = '';
+  document.querySelectorAll('#importe [data-reenviar]').forEach(b => b.onclick = () => {
+    const i = b.dataset.reenviar; anexar([PEND_ARQ[i]], document.querySelector(`#importe select[data-arq="${i}"]`).value);
+  });
+  const bons = d.arquivos.filter(x => x.ok);
+  if (bons.length) {
+    const u = bons[bons.length - 1];
+    const ini = bons.filter(x => x.conta === u.conta).map(x => x.ini).sort()[0];
+    const fim = bons.filter(x => x.conta === u.conta).map(x => x.fim).sort().slice(-1)[0];
+    toast(`${bons.length} extrato(s) anexado(s).`);
+    $('de').value = ini; $('ate').value = fim;
+    document.querySelectorAll('#atalhos button').forEach(b => b.classList.remove('on'));
+    await carregarContas(u.conta);
+  }
+}
+
+// ── eventos ─────────────────────────────────────────────────────────────────
+$('conta').onchange = () => { ABERTA = null; periodo('dia'); };
+document.querySelectorAll('#atalhos button').forEach(b => b.onclick = () => periodo(b.dataset.p));
+$('de').onchange = $('ate').onchange = () => { document.querySelectorAll('#atalhos button').forEach(b => b.classList.remove('on')); carregar(); };
+$('busca').oninput = () => { BUSCA = $('busca').value.trim().toLowerCase(); if (D) { desenharBanco(); desenharSobras(); } };
+$('btnAnexar').onclick = () => $('arquivo').click();
+$('arquivo').onchange = () => { const fs = [...$('arquivo').files]; $('arquivo').value = ''; if (fs.length) anexar(fs); };
+document.addEventListener('dragover', e => e.preventDefault());
+document.addEventListener('drop', e => { e.preventDefault(); const fs = [...e.dataTransfer.files].filter(f => /\.ofx$/i.test(f.name)); if (fs.length) anexar(fs); });
+
+// o servidor manda os ids; os itens do SSW de cada linha ficam à mão para o desenho
+const _desenhar = desenhar;
+desenhar = function () {
+  const idx = {};
+  for (const s of D.candidatos) idx[s.id] = s;
+  for (const s of D.sobras) idx[s.id] = s;
+  for (const [id, s] of Object.entries(D.ssw_por_id || {})) idx[id] = s;
+  for (const l of D.banco) l.ssw_itens = (l.ssw || []).map(id => idx[id]).filter(Boolean);
+  _desenhar();
+};
+carregarContas();
+</script>
+</body>
+</html>
