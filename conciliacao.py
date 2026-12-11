@@ -290,7 +290,7 @@ def _somas(itens, k):
         yield _r2(sum(x['valor'] for x in combo)), combo
 
 
-def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=None):
+def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=None, pendentes=None):
     """
     banco       [{'id','data','valor','memo','nome','documento','ordem'}] — o extrato importado
     ssw         [{'id','data','valor','orig','nlanca','cliente_fornecedor','historico','cnpj',
@@ -300,6 +300,9 @@ def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=
     decisoes    [{'id','acao','banco':[ids],'ssw':[ids],'motivo','obs','quem','quando'}] ativas
     cobertura_456  último dia que o 456 já trouxe (depois disso o banco "aguarda" o SSW)
     dias_banco  dias com extrato importado (só neles uma linha do SSW sem banco é "sobra")
+    pendentes   despesas PENDENTES do 477 em volta do período ({'id': 'P<uni>-<nl>-<parc>', 'valor' < 0,
+                'data' = data de pagamento, ...}). Débito do banco que casa com uma delas fica "baixar" — pago no
+                banco e ainda não baixado no SSW: é a fila do robô da 476.
 
     Devolve {'banco': [...linhas com 'status'], 'ssw': {id: linha com 'usado_por'}, 'sobras': [...]}.
     """
@@ -309,6 +312,15 @@ def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=
     for dia, lista in (componentes or {}).items():
         for c in lista:
             comp[c['id']] = dict(c, data=dia, componente=True)
+    P = {p['id']: dict(p, pendente=True) for p in (pendentes or [])}
+    # despesa que já foi baixada (saiu do PEND) aparece no 456 como CPG com a mesma chave do 477: um vínculo
+    # gravado com a pendente passa sozinho para a linha baixada — vira "Conciliado" no dia seguinte
+    cpg_por_chave = {}
+    for s in S.values():
+        if s.get('ref_477_numlancto'):
+            k = f"P{str(s.get('ref_477_uni') or '').strip().upper()}-{_sem_zero(s['ref_477_numlancto'])}-" \
+                f"{_sem_zero(s.get('ref_477_parcela'))}"
+            cpg_por_chave[k] = s['id']
     res = {bid: {'status': None} for bid in B}
     usado_s = {}                      # id ssw -> grupo
     recusas = set()
@@ -316,6 +328,9 @@ def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=
     grupo_seq = itertools.count(1)
 
     def casar(bids, sids, status, prova, decisao=None):
+        # com despesa pendente do 477 do lado do SSW, o que está "ok" é a ligação — a baixa ainda falta
+        if status == 'ok' and any(x in P for x in sids):
+            status = 'baixar'
         g = decisao['id'] if decisao else f'a{next(grupo_seq)}'
         for bid in bids:
             aviso = res[bid].get('aviso')
@@ -335,8 +350,9 @@ def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=
     for d in decisoes:
         bids = [x for x in (d.get('banco') or []) if x in B]
         if d['acao'] == 'vincular':
-            sids = d.get('ssw') or []
-            faltam = [x for x in sids if x not in S and x not in comp]
+            sids = [x if x in P or x in S or x in comp or x not in cpg_por_chave else cpg_por_chave[x]
+                    for x in (d.get('ssw') or [])]
+            faltam = [x for x in sids if x not in S and x not in comp and x not in P]
             if faltam or not bids or any(res[b]['status'] for b in bids) or any(x in usado_s for x in sids):
                 for b in bids:
                     if not res[b]['status']:
@@ -482,6 +498,37 @@ def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=
                 if _eh_lote(s) and _data(s['data']) == dia and s['id'] not in usado_s:
                     usado_s[s['id']] = 'lote'
 
+    # 6. pago no banco e PENDENTE no 477 — a fila da 476
+    def perto(b, p):
+        return abs((_data(p['data']) - b['data']).days) <= JANELA_CANDIDATOS
+
+    for b in sorted([x for x in livres_b() if x['valor'] < 0], key=lambda x: x['ordem']):
+        cands = [p for p in P.values() if p['id'] not in usado_s and _r2(p['valor']) == b['valor']
+                 and perto(b, p) and (b['id'], p['id']) not in recusas]
+        if not cands:
+            continue
+        prov = sorted(((p, _prova(b, p)) for p in cands),
+                      key=lambda x: (-x[1][0], abs((_data(x[0]['data']) - b['data']).days)))
+        p, (peso, rot) = prov[0]
+        if peso:
+            casar([b['id']], [p['id']], 'baixar', f'pendente no 477 · {rot}')
+        elif len(cands) == 1:
+            casar([b['id']], [p['id']], 'sug', 'pendente no 477 · só o valor')
+    # várias parcelas do MESMO fornecedor pagas numa saída só (ex.: duas contas da mesma empresa num boleto)
+    for b in sorted([x for x in livres_b() if x['valor'] < 0], key=lambda x: x['ordem']):
+        por_forn = {}
+        for p in P.values():
+            if p['id'] not in usado_s and perto(b, p) and _r2(p['valor']) < 0:
+                k = _dig(p.get('cnpj_fornecedor')) or _norm_nome(p.get('cliente_fornecedor'))
+                por_forn.setdefault(k, []).append(p)
+        for k, ps in por_forn.items():
+            if not k or len(ps) < 2 or len(ps) > MAX_RESTO_GRUPO:
+                continue
+            combo = achar_soma(b, ps)
+            if combo:
+                casar([b['id']], [p['id'] for p in combo], 'sug', f'soma de {len(combo)} pendentes do mesmo fornecedor')
+                break
+
     # o que sobrou do banco
     for bid, b in B.items():
         if not res[bid]['status']:
@@ -516,7 +563,9 @@ def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=
     sobras.sort(key=lambda x: (_data(x['data']), -abs(_r2(x['valor']))))
     for s in list(S.values()) + list(comp.values()):
         s['usado_por'] = usado_s.get(s['id'])
-    return {'banco': linhas, 'sobras': sobras, 'ssw': S, 'componentes': comp}
+    for p in P.values():
+        p['usado_por'] = usado_s.get(p['id'])
+    return {'banco': linhas, 'sobras': sobras, 'ssw': S, 'componentes': comp, 'pendentes': P}
 
 
 def _resumo_decisao(d):
@@ -538,6 +587,7 @@ def kpis(res):
         'falta': soma([x for x in L if x['status'] == 'falta']),
         'marcado': soma([x for x in L if x['status'] == 'marcado']),
         'aguarda': soma([x for x in L if x['status'] == 'aguarda']),
+        'baixar': soma([x for x in L if x['status'] == 'baixar']),
         'sobra': soma([x for x in res['sobras'] if x['status'] == 'sobra']),
     }
 
@@ -713,6 +763,8 @@ T477 = "'public consulta_despesas_477'"
 _COLS_456 = ['nlanca', 'orig', 'data', 'documento', 'cnpj', 'cliente_fornecedor', 'historico', 'valor',
              'sit', 'saldo', 'ordem', 'transferencia_interna', 'ref_477_uni', 'ref_477_numlancto',
              'ref_477_parcela']
+_COLS_PEND = ['uni', 'numlancto', 'parcela', 'evento', 'nome_fornecedor', 'cnpj_fornecedor', 'nome_favorecido',
+              'cnpj_favorecido', 'historico_despesa', 'vlr_final', 'data_pgto', 'vencimen', 'aprovacao']
 _COLS_LIQ = ['uni', 'numlancto', 'parcela', 'evento', 'descr_evento', 'nome_fornecedor', 'cnpj_fornecedor',
              'nome_favorecido', 'cnpj_favorecido', 'historico_despesa', 'vlr_final', 'liq_valor',
              'liq_ban', 'liq_agen', 'liq_ctacorrent', 'liq_data_extrato', 'liq_formaliquid']
@@ -782,7 +834,28 @@ def dados_bi(dax456, dax477, conta, de, ate):
                 'historico': f"{r.get('evento') or ''} {(r.get('historico_despesa') or '').strip()}".strip(),
                 'forma': r.get('liq_formaliquid'),
             })
-    return {'ssw': ssw, 'cobertura': cobertura, 'componentes': componentes}
+    # despesas PENDENTES do 477 com pagamento em volta do período (a fila da 476). O 477 é carregado de
+    # madrugada: o que o financeiro baixar durante o dia só sai daqui na carga seguinte.
+    pend = dax477(f'EVALUATE SELECTCOLUMNS(FILTER(ALL({T477}), {T477}[sit_des] = "PEND" && '
+                  f'{T477}[data_pgto] >= {_dax_data(ini)} && {T477}[data_pgto] <= {_dax_data(fim)}), '
+                  f'{_sel(T477, _COLS_PEND)})')
+    pendentes = []
+    for r in pend:
+        k = (str(r['uni'] or '').strip().upper(), _sem_zero(r['numlancto']), _sem_zero(r['parcela']))
+        pendentes.append({
+            'id': f'P{k[0]}-{k[1]}-{k[2]}', 'data': _data(r['data_pgto']), 'valor': -_r2(r.get('vlr_final')),
+            'orig': 'PEND', 'nlanca': f'{k[0]} {k[1]}-{k[2].zfill(2)}',
+            'nome': (r.get('nome_favorecido') or r.get('nome_fornecedor') or '').strip(),
+            'cliente_fornecedor': (r.get('nome_fornecedor') or '').strip(),
+            'nome_favorecido': (r.get('nome_favorecido') or '').strip(),
+            'cnpj_fornecedor': r.get('cnpj_fornecedor'), 'cnpj_favorecido': r.get('cnpj_favorecido'),
+            'historico': f"{r.get('evento') or ''} {(r.get('historico_despesa') or '').strip()}".strip(),
+            'vencimento': _data(r.get('vencimen')), 'aprovacao': (r.get('aprovacao') or '').strip(),
+        })
+    foto = dax477(f'EVALUATE ROW("foto", MAX({T477}[data_importacao]))')
+    foto_477 = (foto[0].get('foto') if foto else None)
+    return {'ssw': ssw, 'cobertura': cobertura, 'componentes': componentes, 'pendentes': pendentes,
+            'foto_477': str(foto_477)[:16] if foto_477 else None}
 
 
 def saldo_ssw(ssw, dia):
@@ -839,7 +912,8 @@ def montar(get_db, dax456, dax477, conta, de, ate, recarregar=False):
     dias_banco |= {b['data'] for b in banco}
     ssw = [dict(s) for s in bi['ssw']]
     comp = {d: [dict(c) for c in cs] for d, cs in bi['componentes'].items()}
-    res = conciliar(banco, ssw, comp, decisoes, bi['cobertura'], dias_banco)
+    res = conciliar(banco, ssw, comp, decisoes, bi['cobertura'], dias_banco,
+                    [dict(p) for p in bi.get('pendentes') or []])
     # saldo do banco: o do último arquivo que fecha no último dia do período com movimento
     ult = max(dias_banco) if dias_banco else None
     saldo_b = None
@@ -847,12 +921,12 @@ def montar(get_db, dax456, dax477, conta, de, ate, recarregar=False):
         if a['saldo_final'] is not None and (a['saldo_data'] or a['fim']) == ult:
             saldo_b = _r2(a['saldo_final'])
     candidatos = [s for s in list(res['ssw'].values()) + list(res['componentes'].values())
-                  if not s.get('usado_por') and not _eh_lote(s)]
-    todos = {**res['ssw'], **res['componentes']}
+                  + list(res['pendentes'].values()) if not s.get('usado_por') and not _eh_lote(s)]
+    todos = {**res['ssw'], **res['componentes'], **res['pendentes']}
     usados = {i for l in res['banco'] for i in (l.get('ssw') or [])}
     return _json({
         'ok': True, 'conta': conta, 'apelido': apelido, 'de': de, 'ate': ate,
-        'cobertura_456': bi['cobertura'],
+        'cobertura_456': bi['cobertura'], 'foto_477': bi.get('foto_477'),
         'banco': res['banco'], 'sobras': res['sobras'], 'kpis': kpis(res),
         'ssw_por_id': {i: todos[i] for i in usados if i in todos},
         'candidatos': sorted(candidatos, key=lambda s: (s['data'], s.get('ordem') or 0)),

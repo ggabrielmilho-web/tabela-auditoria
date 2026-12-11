@@ -43,6 +43,7 @@
   .kpi.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; background: linear-gradient(160deg, rgba(var(--accent-rgb),0.10), var(--surface) 60%); }
   .luz { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
   .luz.ok { background: var(--green); } .luz.sug { background: var(--violet); } .luz.falta { background: var(--red); }
+  .luz.baixar { background: var(--accent); }
   .luz.marcado { background: var(--gray); } .luz.aguarda { background: var(--yellow); } .luz.sobra { background: var(--orange); }
   .barra { height: 6px; border-radius: 4px; background: rgba(var(--text-dim-rgb),0.15); overflow: hidden; margin-top: 8px; display: flex; }
   .barra span { display: block; height: 100%; }
@@ -75,6 +76,9 @@
   .chip.aguarda { background: rgba(var(--yellow-rgb),0.14); color: var(--yellow-txt); }
   .chip.sobra { background: rgba(var(--orange-rgb),0.14); color: var(--orange-txt); }
   .chip.man { background: rgba(var(--accent-rgb),0.12); color: var(--accent-txt); }
+  .chip.baixar { background: rgba(var(--accent-rgb),0.16); color: var(--accent-txt); }
+  .chip.pend { background: rgba(var(--yellow-rgb),0.14); color: var(--yellow-txt); font-weight: 600; }
+  .chip.baixada { background: rgba(var(--green-rgb),0.10); color: var(--green-txt); font-weight: 600; }
   .prova { font-size: 0.7rem; color: var(--text-dim); }
   .aviso { color: var(--yellow-txt); font-size: 0.72rem; }
   .filtros { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -164,6 +168,7 @@
       <b>De onde vem cada lado.</b> O banco é o OFX que você anexa (Internet Banking → extrato → OFX/Money). A conta é reconhecida pelo próprio arquivo; anexar o mesmo arquivo de novo não duplica nada.
       O SSW é o relatório <b>456</b> (conta corrente do banco no SSW), que o robô traz todo dia até ontem. O <b>DEBITO VIA RET BCO-LIQUIDACAO</b> do 456 é um lote: a tela abre o lote pelas liquidações do <b>477</b> daquela conta e dia, e cada PIX/boleto do banco casa com a sua despesa.<br>
       <b>Conciliado (automático)</b> — mesmo dia e mesmo valor. Quando há mais de um com o mesmo valor no dia, quem decide o par é a prova: CNPJ, os 6 dígitos visíveis do CPF ou o nome.<br>
+      <b>A baixar na 476</b> — o banco pagou e a despesa ainda está <b>pendente</b> no 477 (foto da madrugada). Vai para a fila do robô da 476, que confere no SSW na hora: se já tiver sido baixada à mão, ele não mexe. No dia seguinte, com a baixa no 456, a linha vira Conciliado sozinha.<br>
       <b>A confirmar</b> — a tela desconfia mas não garante: a soma de várias linhas de um lado dá uma do outro (ex.: dois débitos de TD contra o retorno + a tarifa), ou o mesmo valor em até 3 dias de diferença. <b>Confirmar</b> grava; <b>Não é este</b> grava a recusa e a tela nunca mais propõe aquele par.<br>
       <b>Falta no SSW</b> — nada no SSW bate. Concilie à mão escolhendo os lançamentos (a soma tem de bater) ou marque o motivo (ex.: falta lançar no SSW).<br>
       <b>Aguarda o 456</b> — o movimento é de um dia que o 456 ainda não trouxe (o robô carrega até ontem, de madrugada).<br>
@@ -197,7 +202,7 @@ const iso = d => d.toISOString().slice(0, 10);
 const r2 = v => Math.round((v || 0) * 100) / 100;
 function toast(t, ms) { const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), ms || 2600); }
 
-const ROT = {ok: 'Conciliado', sug: 'A confirmar', falta: 'Falta no SSW', marcado: 'Marcado', aguarda: 'Aguarda o 456', sobra: 'Só no SSW'};
+const ROT = {ok: 'Conciliado', baixar: 'A baixar na 476', sug: 'A confirmar', falta: 'Falta no SSW', marcado: 'Marcado', aguarda: 'Aguarda o 456', sobra: 'Só no SSW'};
 
 // ── contas e período ────────────────────────────────────────────────────────
 async function carregarContas(escolher) {
@@ -256,6 +261,7 @@ function desenhar() {
   $('info').innerHTML = `<span>${esc(D.apelido)} · <b>${esc(D.conta)}</b></span>
     <span>Período <b>${dma(D.de)}</b> a <b>${dma(D.ate)}</b></span>
     <span class="${aviso456 ? 'alerta' : ''}">456 carregado até <b>${dma(D.cobertura_456)}</b>${aviso456 ? ' — os dias depois disso aguardam o robô' : ''}</span>
+    ${D.foto_477 ? `<span>pendências do 477 de <b>${dma(D.foto_477.slice(0, 10))} ${D.foto_477.slice(11, 16)}</b></span>` : ''}
     <span>${D.arquivos.length} extrato(s) anexado(s)${ult ? ` · último por <b>${esc(ult.quem || '—')}</b> em ${dma(String(ult.quando).slice(0, 10))}` : ''}</span>
     <a href="#" id="recarregar" class="dim" style="color:var(--accent-txt)">↻ reler o SSW</a>`;
   $('recarregar').onclick = e => { e.preventDefault(); carregar(true); };
@@ -268,8 +274,9 @@ function desenhar() {
   $('kpis').innerHTML =
     `<div class="kpi clica ${FILTRO === '' ? 'on' : ''}" data-f=""><div class="l">No banco</div><div class="v">${k.banco.n}</div>
        <div class="s"><span class="cr">+${brl(k.entradas.v)}</span> · <span class="db">${brl(k.saidas.v)}</span></div>
-       <div class="barra"><span style="width:${pct(k.ok.n)}%;background:var(--green)"></span><span style="width:${pct(k.sug.n)}%;background:var(--violet)"></span><span style="width:${pct(k.marcado.n)}%;background:var(--gray)"></span><span style="width:${pct(k.falta.n)}%;background:var(--red)"></span></div></div>` +
+       <div class="barra"><span style="width:${pct(k.ok.n)}%;background:var(--green)"></span><span style="width:${pct(k.baixar.n)}%;background:var(--accent)"></span><span style="width:${pct(k.sug.n)}%;background:var(--violet)"></span><span style="width:${pct(k.marcado.n)}%;background:var(--gray)"></span><span style="width:${pct(k.falta.n)}%;background:var(--red)"></span></div></div>` +
     kp('ok', 'ok', 'Conciliado', k.ok.n, k.ok.v, `${pct(k.ok.n)}% · R$ ${brl(k.ok.v)}`) +
+    kp('baixar', 'baixar', 'A baixar na 476', k.baixar.n, k.baixar.v) +
     kp('sug', 'sug', 'A confirmar', k.sug.n, k.sug.v) +
     kp('falta', 'falta', 'Falta no SSW', k.falta.n, k.falta.v) +
     kp('marcado', 'marcado', 'Marcado', k.marcado.n, k.marcado.v) +
@@ -285,7 +292,7 @@ function desenhar() {
   });
 
   const cont = s => D.banco.filter(x => x.status === s).length;
-  $('filtros').innerHTML = ['', 'ok', 'sug', 'falta', 'marcado', 'aguarda'].filter(s => s === '' || cont(s))
+  $('filtros').innerHTML = ['', 'ok', 'baixar', 'sug', 'falta', 'marcado', 'aguarda'].filter(s => s === '' || cont(s))
     .map(s => `<button class="${FILTRO === s ? 'on' : ''}" data-f="${s}">${s ? ROT[s] : 'Todos'}<b>${s ? cont(s) : D.banco.length}</b></button>`).join('');
   document.querySelectorAll('#filtros button').forEach(b => b.onclick = () => { FILTRO = b.dataset.f; ROLAGEM.tabBanco = 0; desenhar(); });
 
@@ -302,10 +309,16 @@ function textoBusca(l) {
   return `${l.memo || ''} ${l.nome || ''} ${brl(l.valor)} ${l.valor} ${s}`.toLowerCase();
 }
 
+function no477(s) {
+  if (!s) return '';
+  if (s.pendente) return '<span class="chip pend">Pendente no 477</span>';
+  if (s.orig === 'CPG' || s.orig === 'LOTE') return '<span class="chip baixada">Baixada</span>';
+  return '';
+}
 function descSSW(s) {
   if (!s) return '<span class="faint">lançamento fora da janela</span>';
   const nome = s.cliente_fornecedor || s.nome || '';
-  return `<span class="mono dim">${esc(s.orig || '')} ${esc(s.nlanca || '')}</span> ${esc(nome)}${s.historico ? `<span class="sub2">${esc(s.historico)}</span>` : ''}`;
+  return `<span class="mono dim">${esc(s.orig || '')} ${esc(s.nlanca || '')}</span> ${esc(nome)} ${no477(s)}${s.historico ? `<span class="sub2">${esc(s.historico)}</span>` : ''}`;
 }
 
 function desenharBanco() {
@@ -341,10 +354,10 @@ function desenharBanco() {
 
 function tabelaSSW(itens, comCheck, marcados) {
   if (!itens.length) return '<div class="vazio-msg">Nenhum lançamento.</div>';
-  return `<table><thead><tr>${comCheck ? '<th></th>' : ''}<th>Data</th><th class="n">Valor</th><th>Origem</th><th>Nº</th><th>Fornecedor / cliente</th><th>Histórico</th></tr></thead><tbody>` +
+  return `<table><thead><tr>${comCheck ? '<th></th>' : ''}<th>Data</th><th class="n">Valor</th><th>Origem</th><th>Nº</th><th>No 477</th><th>Fornecedor / cliente</th><th>Histórico</th></tr></thead><tbody>` +
     itens.map(s => `<tr>${comCheck ? `<td><input type="checkbox" class="ck-ssw" value="${esc(s.id)}" data-v="${s.valor}" ${marcados && marcados.has(s.id) ? 'checked' : ''}></td>` : ''}
       <td class="mono">${dm(s.data)}</td><td class="n mono ${s.valor > 0 ? 'cr' : 'db'}">${brl(s.valor)}</td>
-      <td class="mono dim">${esc(s.orig || '')}</td><td class="mono">${esc(s.nlanca || '')}</td>
+      <td class="mono dim">${esc(s.orig || '')}</td><td class="mono">${esc(s.nlanca || '')}</td><td>${no477(s) || '<span class="faint">—</span>'}</td>
       <td class="corta">${esc(s.cliente_fornecedor || s.nome || '')}</td><td style="white-space:normal;min-width:220px">${esc(s.historico || '')}</td></tr>`).join('') + '</tbody></table>';
 }
 
@@ -365,13 +378,16 @@ function detalheBanco(l) {
   const itens = l.ssw_itens || [];
   const outrosBanco = (l.banco_grupo || []).filter(x => x !== l.id);
 
-  if (l.status === 'ok' || l.status === 'sug') {
+  if (l.status === 'ok' || l.status === 'sug' || l.status === 'baixar') {
     const manual = l.decisao && l.decisao.acao === 'vincular';
+    const temPend = itens.some(s => s.pendente);
     const botoes = l.status === 'sug'
       ? `<button class="acao sim" data-acao="confirmar">✓ Confirmar</button><button class="acao nao" data-acao="recusar">Não é este</button>`
       : manual ? `<button class="acao nao" data-acao="desfazer" data-dec="${l.decisao.id}">Desfazer a conciliação</button>`
                : `<button class="acao nao" data-acao="recusar">Não é este</button>`;
-    return `<div class="det">${campos}<div class="bloco"><h4>${l.status === 'sug' ? 'A tela sugere' : 'Conciliado com'} — ${esc(l.prova || '')}</h4>
+    const titulo = l.status === 'sug' ? 'A tela sugere' : l.status === 'baixar' ? 'Pago no banco e ainda PENDENTE no SSW' : 'Conciliado com';
+    return `<div class="det">${campos}<div class="bloco"><h4>${titulo} — ${esc(l.prova || '')}</h4>
+      ${temPend ? `<div class="soma" style="margin:0 0 6px">${l.status === 'sug' ? 'Confirmando, ' : ''}a despesa vai para a fila "a baixar na 476". O robô confere no SSW na hora de baixar: se alguém já tiver baixado, ele não mexe. A foto do 477 é de ${D.foto_477 ? dma(D.foto_477.slice(0, 10)) + ' ' + D.foto_477.slice(11, 16) : '—'}.</div>` : ''}
       ${outrosBanco.length ? `<div class="soma">Junto com mais ${outrosBanco.length} linha(s) do banco: ${outrosBanco.map(id => { const o = D.banco.find(x => x.id === id); return o ? `<b>${brl(o.valor)}</b> ${esc(o.memo || '')}` : ''; }).join(' · ')}</div>` : ''}
       ${tabelaSSW(itens)}
       <div class="acoes">${botoes}</div>${manual ? quemQuando(l.decisao) : ''}</div></div>`;
@@ -387,7 +403,7 @@ function detalheBanco(l) {
   return `<div class="det">${campos}
     ${l.status === 'aguarda' ? '<div class="aviso" style="margin-bottom:10px">O 456 ainda não trouxe este dia. Amanhã cedo o robô carrega e a tela concilia sozinha — dá para esperar.</div>' : ''}
     <div class="bloco"><h4>Conciliar à mão</h4>
-      <div class="soma" style="margin:0 0 6px">Marque o(s) lançamento(s) do SSW (até 5 dias em volta, do mesmo sinal, os de valor mais perto primeiro). A soma tem de bater com o banco.</div>
+      <div class="soma" style="margin:0 0 6px">Marque o(s) lançamento(s) do SSW — já baixados (456) ou ainda pendentes no 477 — até 5 dias em volta, do mesmo sinal, os de valor mais perto primeiro. A soma tem de bater com o banco.</div>
       <input type="text" class="filtro-cand" placeholder="Filtrar por nome, nº ou valor…" data-filtro-cand>
       <div class="caixa" style="max-height:300px" data-tabela-larga="0" data-cands>${tabelaSSW(perto.slice(0, 200), true)}</div>
       ${mesmoDia.length ? `<h4 style="margin-top:12px">Juntar com outras linhas do banco sem par no dia</h4>
