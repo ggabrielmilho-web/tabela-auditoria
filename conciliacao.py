@@ -123,6 +123,15 @@ def _decodificar(bruto):
     return bruto.decode('latin-1')
 
 
+def _dt8(s):
+    """'20261211120000[-3:BRT]' -> date; vazio ou '00000000' (o Bradesco manda assim) -> None."""
+    s = (s or '')[:8]
+    try:
+        return datetime.strptime(s, '%Y%m%d').date() if s.isdigit() and int(s) else None
+    except ValueError:
+        return None
+
+
 def _valor_ofx(t):
     t = (t or '').strip().replace(' ', '')
     if ',' in t and '.' not in t:
@@ -132,6 +141,19 @@ def _valor_ofx(t):
     return _r2(t)
 
 
+# Bradesco (11/12/2026): o OFX não tem <NAME>; quem paga/recebe vem dentro do MEMO
+# ("TED-TRANSF ELET DISPON REMET.QUIMICA AMPARO LTDA", "PIX RECEBIDO REM: REPOM S.A   10/12",
+#  "TED D CC HBANK* DEST. RIZZA TRANSPORTES LT", "TRANSF CC PARA CC FERNANDO …").
+_RE_NOME_NO_MEMO = re.compile(r'(?:REMET\.?/?|REM:|DEST\.|FAV\.?:|PARA C[CP](?: PJ| PF)?)\s*(.+)', re.IGNORECASE)
+
+
+def nome_do_memo(memo):
+    m = _RE_NOME_NO_MEMO.search(memo or '')
+    if not m:
+        return ''
+    return re.sub(r'\s+\d{2}/\d{2}\s*$', '', m.group(1)).strip()
+
+
 def contraparte(nome_ofx, memo=''):
     """Quem está do outro lado: o nome sai do NAME; CNPJ/CPF são procurados no NAME e no MEMO
     (o MEMO é o histórico do banco — "PIX EMITIDO OUTRA IF" — e não entra no nome)."""
@@ -139,7 +161,7 @@ def contraparte(nome_ofx, memo=''):
     cnpj = _RE_CNPJ.search(junto)
     cpf_m = _RE_CPF_MASC.search(junto)
     cpf = _RE_CPF.search(junto)
-    nome = nome_ofx or ''
+    nome = nome_ofx or nome_do_memo(memo)
     for rx in (_RE_CNPJ, _RE_CPF_MASC, _RE_CPF):
         nome = rx.sub(' ', nome)
     nome = _RE_PREFIXO.sub('', nome.strip())
@@ -167,13 +189,13 @@ def ler_ofx(bruto):
     movs = []
     for i, bloco in enumerate(re.findall(r'<STMTTRN>(.*?)</STMTTRN>', texto, re.IGNORECASE | re.DOTALL)):
         fitid = _tag(bloco, 'FITID')
-        dt = _tag(bloco, 'DTPOSTED')[:8]
+        dt = _dt8(_tag(bloco, 'DTPOSTED'))
         if not dt:
             continue
         memo, nome = _tag(bloco, 'MEMO'), _tag(bloco, 'NAME')
         movs.append({
-            'fitid': fitid or f'SEM-{dt}-{i}',
-            'data': datetime.strptime(dt, '%Y%m%d').date(),
+            'fitid': fitid or f'SEM-{dt:%Y%m%d}-{i}',
+            'data': dt,
             'valor': _valor_ofx(_tag(bloco, 'TRNAMT')),
             'tipo': _tag(bloco, 'TRNTYPE'),
             'memo': memo, 'nome': nome,
@@ -185,15 +207,16 @@ def ler_ofx(bruto):
     fitids = [m['fitid'] for m in movs]
     if len(set(fitids)) != len(fitids):
         raise ValueError('o OFX repete o mesmo FITID em dois movimentos — não dá para guardar sem duplicar')
-    ini, fim = _tag(texto, 'DTSTART')[:8], _tag(texto, 'DTEND')[:8]
+    # o período cobre o cabeçalho E os movimentos: o Bradesco diz DTSTART = DTEND = 11/12 e manda 09 a 11/12
+    datas = [m['data'] for m in movs]
+    ini = min([d for d in (_dt8(_tag(texto, 'DTSTART')),) if d] + datas)
+    fim = max([d for d in (_dt8(_tag(texto, 'DTEND')),) if d] + datas)
     bal = re.search(r'<LEDGERBAL>(.*?)</LEDGERBAL>', texto, re.IGNORECASE | re.DOTALL)
     return {
         **conta,
-        'ini': datetime.strptime(ini, '%Y%m%d').date() if ini else min(m['data'] for m in movs),
-        'fim': datetime.strptime(fim, '%Y%m%d').date() if fim else max(m['data'] for m in movs),
+        'ini': ini, 'fim': fim,
         'saldo_final': _valor_ofx(_tag(bal.group(1), 'BALAMT')) if bal else None,
-        'saldo_data': (datetime.strptime(_tag(bal.group(1), 'DTASOF')[:8], '%Y%m%d').date()
-                       if bal and _tag(bal.group(1), 'DTASOF') else None),
+        'saldo_data': _dt8(_tag(bal.group(1), 'DTASOF')) if bal else None,
         'movimentos': movs,
         'sha256': hashlib.sha256(bruto).hexdigest(),
     }
