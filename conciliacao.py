@@ -26,7 +26,10 @@ Sem Flask aqui em cima: `registrar()` no fim liga as rotas. A lógica (`ler_ofx`
 testável sem banco e sem BI (_teste_conciliacao.py).
 """
 import hashlib
+import hmac
 import itertools
+import json
+import os
 import re
 import threading
 import time
@@ -691,6 +694,36 @@ CREATE TABLE IF NOT EXISTS conc_par_nome (
     forn_chave TEXT NOT NULL,
     PRIMARY KEY (decisao_id, banco_chave, forn_chave)
 );
+-- robô do SLTBL-10 (14/12/2026): o painel guarda o pedido, o servidor da empresa pergunta a cada minuto
+CREATE TABLE IF NOT EXISTS conc_robo_pedido (
+    id SERIAL PRIMARY KEY,
+    tipo TEXT NOT NULL,                -- fila (estornos + baixas marcados) | 477 (recarregar o 477 + o BI)
+    status TEXT NOT NULL DEFAULT 'fila',   -- fila | rodando | ok | parou | erro | expirado
+    pedido_por TEXT, pedido_em TIMESTAMPTZ DEFAULT now(),
+    iniciado_em TIMESTAMPTZ, fim_em TIMESTAMPTZ,
+    resultado TEXT, resumo JSONB, saida TEXT
+);
+-- uma despesa marcada para o robô: baixar (pendente no 477, paga no banco) ou estornar (baixada na conta errada)
+CREATE TABLE IF NOT EXISTS conc_robo_item (
+    id SERIAL PRIMARY KEY,
+    acao TEXT NOT NULL,                -- baixar | estornar
+    ref TEXT NOT NULL,                 -- P<uni>-<nl>-<parc> (pendente) | O<uni>-<nl>-<parc> (baixada em outra conta)
+    conta TEXT NOT NULL,               -- conta do extrato (onde o dinheiro saiu)
+    banco TEXT[] NOT NULL DEFAULT '{}',    -- linha(s) do banco que a despesa explica
+    uni TEXT, numlancto TEXT, parcela TEXT,
+    valor NUMERIC(16,2), data_banco DATE,
+    dados JSONB,
+    estado TEXT NOT NULL DEFAULT 'marcado',  -- marcado | pedido | feito | ja_estava | parou | cancelado
+    motivo TEXT, detalhe JSONB,
+    pedido_id INT REFERENCES conc_robo_pedido(id),
+    marcado_por TEXT, marcado_em TIMESTAMPTZ DEFAULT now(),
+    atualizado_em TIMESTAMPTZ DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS conc_robo_item_vivo ON conc_robo_item (acao, ref) WHERE estado IN ('marcado', 'pedido');
+CREATE INDEX IF NOT EXISTS conc_robo_item_banco ON conc_robo_item USING GIN (banco);
+CREATE TABLE IF NOT EXISTS conc_robo_visto (
+    id INT PRIMARY KEY, visto_em TIMESTAMPTZ, maquina TEXT
+);
 """
 _PRONTO = {'ok': False}
 
@@ -841,6 +874,268 @@ def gravar(get_db, b, quem):
                                        VALUES (%s,%s,%s) ON CONFLICT DO NOTHING""", (novo, bch, fch))
         conn.commit()
         return None, novo
+    finally:
+        conn.close()
+
+
+# ── robô do SLTBL-10 (14/12/2026) ────────────────────────────────────────────
+# Pedido do Gabriel: o financeiro marca na tela o que o robô faz no SSW — em cima, as despesas "A baixar na 476"
+# (o resto fica pendente de propósito); embaixo, as baixas automáticas lançadas na conta errada ("Baixado em outra
+# conta"), para ESTORNAR (só estornar: ela passa em todos os bancos e depois concilia). E um botão que recarrega o
+# 477 inteiro + o Power BI, para enxergar o lançamento que ela acabou de criar.
+# O painel (nuvem) não alcança o SLTBL-10: o servidor da empresa pergunta a cada minuto (molde da 475 pelo painel).
+# Cada despesa volta com o resultado dela assim que o robô termina, então rodar parcial e de novo só pega o que falta.
+ROBO_TIPOS = ('fila', '477')
+ROBO_FIM = ('ok', 'parou', 'erro')
+ROBO_ITEM_FIM = ('feito', 'ja_estava', 'parou')
+ROBO_FILA_EXPIRA_MIN = 10                         # ninguém pegou (servidor desligado / tarefa parada)
+ROBO_RODANDO_EXPIRA_MIN = {'fila': 90, '477': 150}   # pegou e não respondeu (o 477 inteiro + o BI demoram)
+_RE_REF = re.compile(r'^([PO])([A-Z0-9]+)-(\d+)-(\d+)$')
+
+
+def chave_robo_ok(recebida):
+    """O robô do SLTBL-10 entra pelo cabeçalho X-Robo-Chave: CONC_ROBO_CHAVE ou, sem ela, a mesma dos comprovantes
+    (COMPROV_ROBO_CHAVE, que já está no .env dos dois lados). Sem nenhuma, ninguém entra."""
+    esperada = os.getenv('CONC_ROBO_CHAVE') or os.getenv('COMPROV_ROBO_CHAVE') or ''
+    return len(esperada) >= 32 and hmac.compare_digest(str(recebida or ''), esperada)
+
+
+def _robo_limpar(cur):
+    """Pedido que ninguém pegou expira; o que pegou e sumiu vira erro. As despesas dele voltam a ficar marcadas."""
+    cur.execute(f"""UPDATE conc_robo_pedido SET status = 'expirado', fim_em = now(),
+                           resultado = 'o servidor da empresa não pegou o pedido em {ROBO_FILA_EXPIRA_MIN} min'
+                     WHERE status = 'fila' AND pedido_em < now() - INTERVAL '{ROBO_FILA_EXPIRA_MIN} minutes'
+                 RETURNING id""")
+    ids = [r[0] for r in cur.fetchall()]
+    for tipo, mins in ROBO_RODANDO_EXPIRA_MIN.items():
+        cur.execute(f"""UPDATE conc_robo_pedido SET status = 'erro', fim_em = now(),
+                               resultado = 'o servidor da empresa não respondeu em {mins} min'
+                         WHERE status = 'rodando' AND tipo = %s AND iniciado_em < now() - INTERVAL '{mins} minutes'
+                     RETURNING id""", (tipo,))
+        ids += [r[0] for r in cur.fetchall()]
+    if ids:
+        _robo_devolver(cur, ids, 'o pedido não terminou (servidor parado?)')
+
+
+def _robo_devolver(cur, pedido_ids, motivo):
+    """Despesa que estava no pedido e o robô não chegou nela volta para 'marcado' — entra no próximo."""
+    cur.execute("""UPDATE conc_robo_item SET estado = 'marcado', pedido_id = NULL, motivo = %s, atualizado_em = now()
+                    WHERE estado = 'pedido' AND pedido_id = ANY(%s)""", (motivo, list(pedido_ids)))
+
+
+def _parse_ref(ref):
+    m = _RE_REF.match(str(ref or ''))
+    return (m.group(1), m.group(2), m.group(3), m.group(4)) if m else None
+
+
+def itens_para_marcar(res_montar, conta, banco_id, acao):
+    """Da tela montada, as despesas que a linha do banco manda para o robô. → (erro, [itens])."""
+    l = next((x for x in res_montar['banco'] if x['id'] == banco_id), None)
+    if not l:
+        return 'linha do banco não encontrada neste período', []
+    prefixo = {'baixar': 'P', 'estornar': 'O'}.get(acao)
+    if not prefixo:
+        return 'ação desconhecida', []
+    if (acao == 'baixar' and l['status'] != 'baixar') or (acao == 'estornar' and l['status'] != 'outra'):
+        return f'esta linha está como "{l["status"]}" agora — recarregue a tela', []
+    por_id = res_montar.get('ssw_por_id') or {}
+    itens = []
+    for ref in l.get('ssw') or []:
+        p = _parse_ref(ref)
+        if not p or p[0] != prefixo:
+            continue
+        s = por_id.get(ref) or {}
+        valor = abs(_r2(s.get('valor')))
+        b, a, c = conta.split('/')
+        dados = {'nlanca': s.get('nlanca'), 'fornecedor': s.get('cliente_fornecedor'),
+                 'favorecido': s.get('nome_favorecido'), 'historico': s.get('historico'),
+                 'banco_memo': l.get('memo'), 'banco_valor': l.get('valor'), 'banco_quem': (l.get('contraparte') or {}).get('nome')}
+        if acao == 'baixar':
+            dados.update({'conta_banco': b, 'conta_agencia': a, 'conta_numero': c, 'conta_label': res_montar.get('apelido'),
+                          'data_pgto_477': s.get('data'), 'aprovacao': s.get('aprovacao')})
+        else:
+            dados.update({'conta_errada': s.get('conta'), 'conta_errada_label': s.get('conta_label'),
+                          'data_extrato_477': s.get('data'), 'forma': s.get('forma'),
+                          'conta_certa': conta, 'conta_certa_label': res_montar.get('apelido')})
+        itens.append({'ref': ref, 'uni': p[1], 'numlancto': p[2], 'parcela': p[3], 'valor': valor,
+                      'data_banco': l['data'], 'banco': list(l.get('banco_grupo') or [l['id']]), 'dados': dados})
+    if not itens:
+        return 'nenhuma despesa desta linha vai para o robô', []
+    return None, itens
+
+
+def robo_marcar(cur, conta, acao, itens, quem):
+    """Marca as despesas de uma linha do banco. Uma despesa só fica marcada uma vez (índice conc_robo_item_vivo)."""
+    _robo_limpar(cur)
+    refs = [i['ref'] for i in itens]
+    cur.execute("""SELECT ref, estado, conta FROM conc_robo_item
+                    WHERE acao = %s AND ref = ANY(%s) AND estado IN ('marcado', 'pedido')""", (acao, refs))
+    ja = cur.fetchall()
+    if any(r[1] == 'pedido' for r in ja):
+        return 'o robô já está com esta despesa no pedido em andamento'
+    if any(r[2] != conta for r in ja):
+        return 'esta despesa já está marcada no extrato de outra conta'
+    for i in itens:
+        cur.execute("""INSERT INTO conc_robo_item (acao, ref, conta, banco, uni, numlancto, parcela, valor, data_banco,
+                                                   dados, marcado_por)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                       ON CONFLICT (acao, ref) WHERE estado IN ('marcado', 'pedido') DO UPDATE
+                          SET banco = EXCLUDED.banco, valor = EXCLUDED.valor, data_banco = EXCLUDED.data_banco,
+                              dados = EXCLUDED.dados, marcado_por = EXCLUDED.marcado_por, atualizado_em = now()""",
+                    (acao, i['ref'], conta, i['banco'], i['uni'], i['numlancto'], i['parcela'], i['valor'],
+                     i['data_banco'], json.dumps(_json(i['dados']), ensure_ascii=False), quem))
+    return None
+
+
+def robo_desmarcar(cur, conta, banco_id=None, acao=None, item_id=None, quem=None):
+    """Tira da fila o que ainda não foi para o robô (pela linha do banco ou pelo id do item)."""
+    if item_id:
+        cur.execute("""UPDATE conc_robo_item SET estado = 'cancelado', motivo = %s, atualizado_em = now()
+                        WHERE id = %s AND estado = 'marcado'""", (f'tirado por {quem}' if quem else None, int(item_id)))
+    else:
+        cur.execute("""UPDATE conc_robo_item SET estado = 'cancelado', motivo = %s, atualizado_em = now()
+                        WHERE conta = %s AND acao = %s AND %s = ANY(banco) AND estado = 'marcado'""",
+                    (f'tirado por {quem}' if quem else None, conta, acao, banco_id))
+    if not cur.rowcount:
+        return 'nada para tirar (o robô já pegou?)'
+    return None
+
+
+def robo_pedir(cur, tipo, quem):
+    """Põe um pedido na fila → id. ValueError com a explicação quando não pode."""
+    if tipo not in ROBO_TIPOS:
+        raise ValueError('Pedido inválido.')
+    cur.execute('LOCK TABLE conc_robo_pedido IN SHARE ROW EXCLUSIVE MODE')    # dois cliques juntos = um pedido só
+    _robo_limpar(cur)
+    cur.execute("SELECT pedido_por FROM conc_robo_pedido WHERE tipo = %s AND status IN ('fila', 'rodando') LIMIT 1", (tipo,))
+    r = cur.fetchone()
+    if r:
+        raise ValueError(('A atualização do 477' if tipo == '477' else 'O robô') +
+                         f' já foi pedido por {r[0] or "alguém"} e ainda não terminou — espere ele terminar.')
+    if tipo == 'fila':
+        cur.execute("SELECT count(1) FROM conc_robo_item WHERE estado = 'marcado'")
+        if not cur.fetchone()[0]:
+            raise ValueError('Nenhuma despesa marcada para o robô.')
+    cur.execute("INSERT INTO conc_robo_pedido (tipo, pedido_por) VALUES (%s, %s) RETURNING id", (tipo, (quem or '')[:80] or None))
+    pid = cur.fetchone()[0]
+    if tipo == 'fila':
+        cur.execute("""UPDATE conc_robo_item SET estado = 'pedido', pedido_id = %s, motivo = NULL, atualizado_em = now()
+                        WHERE estado = 'marcado'""", (pid,))
+    return pid
+
+
+def _item_robo(r):
+    return {'id': r[0], 'acao': r[1], 'ref': r[2], 'conta': r[3], 'banco': list(r[4] or []), 'uni': r[5],
+            'numlancto': r[6], 'parcela': r[7], 'valor': r[8], 'data_banco': r[9], 'dados': r[10] or {},
+            'estado': r[11], 'motivo': r[12], 'detalhe': r[13], 'pedido_id': r[14], 'marcado_por': r[15],
+            'marcado_em': r[16], 'atualizado_em': r[17]}
+
+
+_COLS_ITEM = """id, acao, ref, conta, banco, uni, numlancto, parcela, valor, data_banco, dados, estado, motivo, detalhe,
+                pedido_id, marcado_por, marcado_em, atualizado_em"""
+
+
+def robo_proximo(cur, maquina=None, tipos=ROBO_TIPOS):
+    """O servidor da empresa pergunta: marca que está vivo e pega o pedido mais antigo da fila (ou None).
+    Num pedido 'fila' vão junto as despesas — os estornos primeiro (ela estorna tudo e depois concilia)."""
+    cur.execute("""INSERT INTO conc_robo_visto (id, visto_em, maquina) VALUES (1, now(), %s)
+                   ON CONFLICT (id) DO UPDATE SET visto_em = now(), maquina = EXCLUDED.maquina""", ((maquina or '')[:60],))
+    _robo_limpar(cur)
+    cur.execute("""UPDATE conc_robo_pedido SET status = 'rodando', iniciado_em = now()
+                    WHERE id = (SELECT id FROM conc_robo_pedido WHERE status = 'fila' AND tipo = ANY(%s) ORDER BY id LIMIT 1
+                                FOR UPDATE SKIP LOCKED)
+                RETURNING id, tipo, pedido_por""", (list(tipos),))
+    r = cur.fetchone()
+    if not r:
+        return None
+    ped = {'id': r[0], 'tipo': r[1], 'pedido_por': r[2]}
+    if r[1] == 'fila':
+        cur.execute(f"""SELECT {_COLS_ITEM} FROM conc_robo_item WHERE pedido_id = %s AND estado = 'pedido'
+                         ORDER BY CASE acao WHEN 'estornar' THEN 0 ELSE 1 END, data_banco, id""", (r[0],))
+        ped['itens'] = [_item_robo(x) for x in cur.fetchall()]
+    return ped
+
+
+def robo_item(cur, pedido_id, item_id, estado, motivo=None, detalhe=None):
+    """O robô devolve UMA despesa assim que termina ela (se cair no meio, o que já fez fica gravado)."""
+    if estado not in ROBO_ITEM_FIM:
+        raise ValueError('Estado inválido.')
+    if detalhe is not None and not isinstance(detalhe, dict):
+        raise ValueError('Detalhe inválido.')
+    cur.execute("""UPDATE conc_robo_item SET estado = %s, motivo = %s, detalhe = %s, atualizado_em = now()
+                    WHERE id = %s AND pedido_id = %s AND estado = 'pedido'
+                      AND pedido_id IN (SELECT id FROM conc_robo_pedido WHERE status = 'rodando')""",
+                (estado, str(motivo or '')[:400] or None,
+                 json.dumps(detalhe, ensure_ascii=False) if detalhe is not None else None, int(item_id), int(pedido_id)))
+    return cur.rowcount > 0
+
+
+def robo_concluir(cur, pid, status, resultado=None, resumo=None, saida=None):
+    """O robô devolve o fim do pedido. → False se o pedido não estava rodando (expirado, por exemplo)."""
+    if status not in ROBO_FIM:
+        raise ValueError('Status inválido.')
+    if resumo is not None and not isinstance(resumo, dict):
+        raise ValueError('Resumo inválido.')
+    cur.execute("""UPDATE conc_robo_pedido SET status = %s, fim_em = now(), resultado = %s, resumo = %s, saida = %s
+                    WHERE id = %s AND status = 'rodando' RETURNING tipo""",
+                (status, str(resultado or '')[:400] or None,
+                 json.dumps(resumo, ensure_ascii=False) if resumo is not None else None,
+                 str(saida or '')[-200000:] or None, int(pid)))
+    r = cur.fetchone()
+    if not r:
+        return False
+    _robo_devolver(cur, [int(pid)], 'o robô parou antes de chegar nesta' if status != 'ok' else 'o robô não chegou nesta')
+    return r[0]
+
+
+def robo_estado(cur, n=6):
+    """Para a tela: os últimos pedidos, quando o servidor perguntou pela última vez e o que está marcado/no robô."""
+    _robo_limpar(cur)
+    iso = lambda t: t.isoformat() if t else None
+    cur.execute("""SELECT id, tipo, pedido_por, pedido_em, status, iniciado_em, fim_em, resultado, resumo
+                     FROM conc_robo_pedido ORDER BY id DESC LIMIT %s""", (n,))
+    pedidos = [{'id': r[0], 'tipo': r[1], 'por': r[2], 'em': iso(r[3]), 'status': r[4], 'iniciado_em': iso(r[5]),
+                'fim_em': iso(r[6]), 'resultado': r[7], 'resumo': r[8]} for r in cur.fetchall()]
+    cur.execute("SELECT visto_em, maquina FROM conc_robo_visto WHERE id = 1")
+    v = cur.fetchone()
+    # na fila agora + o resultado do último pedido de despesas (o que a pessoa quer ver depois de rodar)
+    cur.execute("SELECT max(id) FROM conc_robo_pedido WHERE tipo = 'fila' AND status NOT IN ('fila', 'rodando')")
+    ult = cur.fetchone()[0]
+    cur.execute(f"""SELECT {_COLS_ITEM} FROM conc_robo_item
+                     WHERE estado IN ('marcado', 'pedido') OR (pedido_id = %s AND estado IN ('feito', 'ja_estava', 'parou'))
+                     ORDER BY CASE acao WHEN 'estornar' THEN 0 ELSE 1 END, conta, data_banco, id""", (ult or 0,))
+    itens = [_item_robo(x) for x in cur.fetchall()]
+    return {'pedidos': pedidos, 'visto_em': iso(v[0]) if v else None, 'maquina': v[1] if v else None,
+            'itens': itens, 'ultimo_pedido_fila': ult}
+
+
+def robo_itens_das_linhas(cur, conta, banco_ids):
+    """O último item de cada (ação, despesa) das linhas do banco na tela — para a caixinha e o resultado na linha."""
+    if not banco_ids:
+        return []
+    cur.execute(f"""SELECT DISTINCT ON (acao, ref) {_COLS_ITEM} FROM conc_robo_item
+                     WHERE conta = %s AND banco && %s::text[] AND estado <> 'cancelado'
+                     ORDER BY acao, ref, id DESC""", (conta, list(banco_ids)))
+    return [_item_robo(x) for x in cur.fetchall()]
+
+
+def robo_saida(cur, pid):
+    cur.execute("SELECT saida FROM conc_robo_pedido WHERE id = %s", (int(pid),))
+    r = cur.fetchone()
+    return r[0] if r else None
+
+
+def _com_cursor(get_db, fn):
+    conn = get_db()
+    try:
+        _garantir(conn)
+        with conn.cursor() as cur:
+            r = fn(cur)
+        conn.commit()
+        return r
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
 
@@ -1026,7 +1321,9 @@ def montar(get_db, dax456, dax477, conta, de, ate, recarregar=False):
                   + list(res['pendentes'].values()) if not s.get('usado_por') and not _eh_lote(s)]
     todos = {**res['ssw'], **res['componentes'], **res['pendentes'], **res['outras']}
     usados = {i for l in res['banco'] for i in (l.get('ssw') or [])}
+    robo_itens = _com_cursor(get_db, lambda cur: robo_itens_das_linhas(cur, conta, [l['id'] for l in res['banco']]))
     return _json({
+        'robo_itens': robo_itens,
         'ok': True, 'conta': conta, 'apelido': apelido, 'de': de, 'ate': ate,
         'cobertura_456': bi['cobertura'], 'foto_477': bi.get('foto_477'),
         'banco': res['banco'], 'sobras': res['sobras'], 'kpis': kpis(res),
@@ -1128,3 +1425,110 @@ def registrar(app, page_required, dax456, dax477, get_db):
         if erro:
             return jsonify({'ok': False, 'error': erro}), 400
         return jsonify({'ok': True, 'id': novo})
+
+    # ── robô do SLTBL-10: a tela marca e pede ──
+    @app.route('/api/conciliacao/robo')
+    @page_required('conciliacao')
+    def api_conciliacao_robo():
+        try:
+            return jsonify(_json({'ok': True, **_com_cursor(get_db, robo_estado)}))
+        except Exception as e:
+            return jsonify({'ok': False, 'error': str(e)}), 500
+
+    @app.route('/api/conciliacao/robo/marcar', methods=['POST'])
+    @page_required('conciliacao')
+    def api_conciliacao_robo_marcar():
+        b = request.get_json(silent=True) or {}
+        conta, acao, banco_id = str(b.get('conta') or '').strip(), b.get('acao'), str(b.get('banco') or '')
+        if conta.count('/') != 2 or not banco_id or acao not in ('baixar', 'estornar'):
+            return jsonify({'ok': False, 'error': 'pedido incompleto'}), 400
+        if b.get('marcar') is False:
+            erro = _com_cursor(get_db, lambda cur: robo_desmarcar(cur, conta, banco_id, acao, quem=_quem()))
+        else:
+            de, ate = _dia(b.get('de')), _dia(b.get('ate'))
+            if not de or not ate:
+                return jsonify({'ok': False, 'error': 'período inválido'}), 400
+            # a linha é conferida no que a tela mostra agora (mesma conta, período e foto do BI)
+            erro, itens = itens_para_marcar(montar(get_db, dax456, dax477, conta, de, ate), conta, banco_id, acao)
+            if not erro:
+                erro = _com_cursor(get_db, lambda cur: robo_marcar(cur, conta, acao, itens, _quem()))
+        if erro:
+            return jsonify({'ok': False, 'error': erro}), 400
+        return jsonify(_json({'ok': True, **_com_cursor(get_db, robo_estado)}))
+
+    @app.route('/api/conciliacao/robo/tirar', methods=['POST'])
+    @page_required('conciliacao')
+    def api_conciliacao_robo_tirar():
+        b = request.get_json(silent=True) or {}
+        erro = _com_cursor(get_db, lambda cur: robo_desmarcar(cur, None, item_id=int(b.get('id') or 0), quem=_quem()))
+        if erro:
+            return jsonify({'ok': False, 'error': erro}), 400
+        return jsonify(_json({'ok': True, **_com_cursor(get_db, robo_estado)}))
+
+    @app.route('/api/conciliacao/robo/pedir', methods=['POST'])
+    @page_required('conciliacao')
+    def api_conciliacao_robo_pedir():
+        b = request.get_json(silent=True) or {}
+        try:
+            pid = _com_cursor(get_db, lambda cur: robo_pedir(cur, b.get('tipo'), _quem()))
+        except ValueError as e:
+            return jsonify({'ok': False, 'error': str(e)}), 400
+        return jsonify(_json({'ok': True, 'id': pid, **_com_cursor(get_db, robo_estado)}))
+
+    @app.route('/api/conciliacao/robo/<int:pid>/saida')
+    @page_required('conciliacao')
+    def api_conciliacao_robo_saida(pid):
+        return jsonify({'ok': True, 'saida': _com_cursor(get_db, lambda cur: robo_saida(cur, pid)) or ''})
+
+    # ── robô do SLTBL-10: o servidor da empresa pergunta e devolve (sem sessão; cabeçalho X-Robo-Chave) ──
+    def _robo_negado():
+        if not (os.getenv('CONC_ROBO_CHAVE') or os.getenv('COMPROV_ROBO_CHAVE')):
+            return jsonify({'ok': False, 'error': 'Robô da conciliação não configurado (CONC_ROBO_CHAVE).'}), 503
+        if not chave_robo_ok(request.headers.get('X-Robo-Chave')):
+            return jsonify({'ok': False, 'error': 'Chave do robô inválida.'}), 403
+        return None
+
+    @app.route('/api/conciliacao/servidor/pedido')
+    def api_conciliacao_servidor_pedido():
+        neg = _robo_negado()
+        if neg:
+            return neg
+        tipos = [t for t in (request.args.get('tipos') or ','.join(ROBO_TIPOS)).split(',') if t in ROBO_TIPOS]
+        maq = (request.headers.get('X-Maquina') or '')[:60]
+        return jsonify(_json({'ok': True, 'pedido': _com_cursor(get_db, lambda cur: robo_proximo(cur, maq, tipos))}))
+
+    @app.route('/api/conciliacao/servidor/item', methods=['POST'])
+    def api_conciliacao_servidor_item():
+        neg = _robo_negado()
+        if neg:
+            return neg
+        d = request.get_json(silent=True)
+        if not isinstance(d, dict) or not isinstance(d.get('pedido'), int) or not isinstance(d.get('item'), int):
+            return jsonify({'ok': False, 'error': 'JSON inválido.'}), 400
+        try:
+            ok = _com_cursor(get_db, lambda cur: robo_item(cur, d['pedido'], d['item'], d.get('estado'),
+                                                           d.get('motivo'), d.get('detalhe')))
+        except ValueError as e:
+            return jsonify({'ok': False, 'error': str(e)}), 400
+        return jsonify({'ok': True, 'gravado': ok})
+
+    @app.route('/api/conciliacao/servidor/resultado', methods=['POST'])
+    def api_conciliacao_servidor_resultado():
+        neg = _robo_negado()
+        if neg:
+            return neg
+        if not request.content_length or request.content_length > 2 * 1024 * 1024:
+            return jsonify({'ok': False, 'error': 'Resultado sem tamanho ou grande demais.'}), 413
+        d = request.get_json(silent=True)
+        if not isinstance(d, dict) or not isinstance(d.get('id'), int):
+            return jsonify({'ok': False, 'error': 'JSON inválido.'}), 400
+        try:
+            tipo = _com_cursor(get_db, lambda cur: robo_concluir(cur, d['id'], d.get('status'), d.get('resultado'),
+                                                                 d.get('resumo'), d.get('saida')))
+        except ValueError as e:
+            return jsonify({'ok': False, 'error': str(e)}), 400
+        if tipo:
+            # 477 recarregado (e o BI do DRE atualizado) ou despesas baixadas/estornadas: a próxima tela relê o BI
+            with _TRAVA:
+                _CACHE.clear()
+        return jsonify({'ok': True, 'gravado': bool(tipo)})

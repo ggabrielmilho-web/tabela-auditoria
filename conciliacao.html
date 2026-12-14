@@ -119,6 +119,22 @@
   .importe .it { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 5px 0; }
   .importe .it + .it { border-top: 1px solid var(--border); }
   .importe .fechar-imp { float: right; background: none; border: none; color: var(--text-dim); cursor: pointer; font-size: 1rem; }
+  .robo { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; margin-bottom: 14px; font-size: 0.78rem; }
+  .robo .lin-r { display: flex; gap: 10px 14px; align-items: center; flex-wrap: wrap; }
+  .robo .lin-r + .lin-r { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+  .robo h3 { font-size: 0.9rem; font-weight: 700; margin-right: 4px; }
+  .robo b.n { font-family: 'JetBrains Mono', monospace; }
+  .robo .st { color: var(--text-dim); }
+  .robo .st.vivo { color: var(--accent-txt); } .robo .st.ruim { color: var(--red-txt); } .robo .st.bom { color: var(--green-txt); }
+  .robo details summary { cursor: pointer; color: var(--accent-txt); font-size: 0.76rem; }
+  .robo details table { margin-top: 8px; font-size: 0.74rem; }
+  button.acao.forte { background: var(--accent); color: var(--sobre-accent); border-color: var(--accent); }
+  button.acao.forte:hover:not(:disabled) { filter: brightness(1.08); color: var(--sobre-accent); }
+  td.ck { width: 28px; text-align: center; padding-left: 4px; padding-right: 0; }
+  td.ck input { width: 16px; height: 16px; cursor: pointer; accent-color: var(--accent); }
+  .chip.robo-ok { background: rgba(var(--green-rgb),0.12); color: var(--green-txt); font-weight: 600; }
+  .chip.robo-fila { background: rgba(var(--accent-rgb),0.12); color: var(--accent-txt); font-weight: 600; }
+  .chip.robo-parou { background: rgba(var(--red-rgb),0.13); color: var(--red-txt); font-weight: 600; }
   @media (max-width: 760px) {
     .dashboard { padding: 14px; }
     .controles { width: 100%; }
@@ -153,6 +169,7 @@
   <div id="app" style="display:none">
     <div class="info" id="info"></div>
     <div class="kpis" id="kpis"></div>
+    <div class="robo" id="robo"></div>
     <div class="card">
       <div class="card-top">
         <div><h3>Movimentos do banco</h3><div class="expl">Na ordem do extrato. Clique na linha para ver o lançamento do SSW, confirmar, recusar ou conciliar à mão.</div></div>
@@ -170,13 +187,14 @@
       <b>De onde vem cada lado.</b> O banco é o OFX que você anexa (Internet Banking → extrato → OFX/Money). A conta é reconhecida pelo próprio arquivo; anexar o mesmo arquivo de novo não duplica nada.
       O SSW é o relatório <b>456</b> (conta corrente do banco no SSW), que o robô traz todo dia até ontem. O <b>DEBITO VIA RET BCO-LIQUIDACAO</b> do 456 é um lote: a tela abre o lote pelas liquidações do <b>477</b> daquela conta e dia, e cada PIX/boleto do banco casa com a sua despesa.<br>
       <b>Conciliado (automático)</b> — mesmo dia e mesmo valor. Quando há mais de um com o mesmo valor no dia, quem decide o par é a prova: CNPJ, os 6 dígitos visíveis do CPF ou o nome.<br>
-      <b>A baixar na 476</b> — o banco pagou e a despesa ainda está <b>pendente</b> no 477 (foto da madrugada). Vai para a fila do robô da 476, que confere no SSW na hora: se já tiver sido baixada à mão, ele não mexe. No dia seguinte, com a baixa no 456, a linha vira Conciliado sozinha.<br>
-      <b>Baixado em outra conta</b> — o dinheiro saiu deste banco, mas a baixa foi lançada no SSW em outra conta (ex.: adiantamento pago pelo Sicoob e baixado no Bradesco). Só aparece com prova de nome ou documento. Corrija a conta da baixa no SSW.<br>
+      <b>A baixar na 476</b> — o banco pagou e a despesa ainda está <b>pendente</b> no 477 (foto da madrugada). Marque a caixinha <b>Robô</b> da linha para o robô baixar (o que não marcar fica pendente) e aperte <b>Rodar no servidor</b>. Ele confere no SSW na hora: se já tiver sido baixada à mão, não mexe. Depois, com a baixa no 456, a linha vira Conciliado sozinha.<br>
+      <b>Baixado em outra conta</b> — o dinheiro saiu deste banco, mas a baixa foi lançada no SSW em outra conta (ex.: adiantamento pago pelo Sicoob e baixado no Bradesco). Só aparece com prova de nome ou documento. Marque a caixinha <b>Robô</b> para ele <b>estornar</b> a baixa da outra conta; estornada, a despesa volta a ficar pendente e, depois de atualizar o 477, aparece como "A baixar na 476".<br>
+      <b>Atualizar 477 + Power BI</b> — o 477 é carregado de madrugada. Se você lançou uma despesa agora (a que faltava) e quer enxergar na tela, o botão recarrega o 477 inteiro no servidor da empresa e atualiza o Power BI; leva alguns minutos.<br>
       <b>Par já conciliado</b> — quando você confirma que um PIX para uma pessoa é a despesa de outra (ex.: o PIX do saldo vai para a conta de um parente do motorista), a tela guarda o par e usa como prova das próximas vezes. Desfazer a conciliação desfaz o par.<br>
       <b>A confirmar</b> — a tela desconfia mas não garante: a soma de várias linhas de um lado dá uma do outro (ex.: dois débitos de TD contra o retorno + a tarifa), ou o mesmo valor em até 3 dias de diferença. <b>Confirmar</b> grava; <b>Não é este</b> grava a recusa e a tela nunca mais propõe aquele par.<br>
       <b>Falta no SSW</b> — nada no SSW bate. Concilie à mão escolhendo os lançamentos (a soma tem de bater) ou marque o motivo (ex.: falta lançar no SSW).<br>
       <b>Aguarda o 456</b> — o movimento é de um dia que o 456 ainda não trouxe (o robô carrega até ontem, de madrugada).<br>
-      Tudo o que você grava fica com o seu nome e a hora, e pode ser desfeito. A tela não escreve nada no SSW.
+      Tudo o que você grava fica com o seu nome e a hora, e pode ser desfeito. A tela só escreve no SSW pelo robô, e só o que você marcou e mandou rodar.
     </div></details>
   </div>
 </div>
@@ -301,7 +319,7 @@ function desenhar() {
     .map(s => `<button class="${FILTRO === s ? 'on' : ''}" data-f="${s}">${s ? ROT[s] : 'Todos'}<b>${s ? cont(s) : D.banco.length}</b></button>`).join('');
   document.querySelectorAll('#filtros button').forEach(b => b.onclick = () => { FILTRO = b.dataset.f; ROLAGEM.tabBanco = 0; desenhar(); });
 
-  desenharBanco(); desenharSobras();
+  desenharBanco(); desenharSobras(); desenharRobo();
 }
 
 function quemBanco(l) {
@@ -343,18 +361,21 @@ function desenharBanco() {
     const man = l.decisao && l.decisao.acao === 'vincular' ? ' <span class="chip man">manual</span>' : '';
     const aberta = ABERTA === l.id;
     return `<tr class="lin ${aberta ? 'aberta' : ''}" data-id="${esc(l.id)}">
+      <td class="ck">${caixinha(l)}</td>
       <td class="mono"><span class="seta">▸</span> ${dm(l.data)}</td>
       <td class="n mono ${l.valor > 0 ? 'cr' : 'db'}">${brl(l.valor)}</td>
       <td class="corta">${esc(l.memo || '')}<span class="sub2">${esc(quemBanco(l))}</span></td>
-      <td><span class="chip ${l.status}">${ROT[l.status]}</span>${man}${l.aviso ? `<span class="sub2 aviso">⚠ ${esc(l.aviso)}</span>` : ''}</td>
+      <td><span class="chip ${l.status}">${ROT[l.status]}</span>${man}${chipsRobo(l)}${l.aviso ? `<span class="sub2 aviso">⚠ ${esc(l.aviso)}</span>` : ''}</td>
       <td class="corta">${sswTxt}${grupo}</td>
-      <td class="prova">${esc(l.prova || '')}</td></tr>` + (aberta ? `<tr class="det"><td colspan="6">${detalheBanco(l)}</td></tr>` : '');
+      <td class="prova">${esc(l.prova || '')}</td></tr>` + (aberta ? `<tr class="det"><td colspan="7">${detalheBanco(l)}</td></tr>` : '');
   }).join('');
   $('tabBanco').innerHTML = `<div class="caixa" data-congelar="0"><table>
-    <thead><tr><th>Data</th><th class="n">Valor</th><th>No banco</th><th>Situação</th><th>No SSW</th><th>Prova</th></tr></thead>
+    <thead><tr><th title="Marcar para o robô (baixar na 476 ou estornar)">Robô</th><th>Data</th><th class="n">Valor</th><th>No banco</th><th>Situação</th><th>No SSW</th><th>Prova</th></tr></thead>
     <tbody>${linhas}</tbody></table></div>`;
   voltarRolagem('tabBanco'); guardarRolagem('tabBanco');
   document.querySelectorAll('#tabBanco tr.lin').forEach(tr => tr.onclick = () => { ABERTA = ABERTA === tr.dataset.id ? null : tr.dataset.id; desenharBanco(); });
+  document.querySelectorAll('#tabBanco td.ck').forEach(td => td.onclick = ev => ev.stopPropagation());
+  document.querySelectorAll('#tabBanco input.ck-robo').forEach(c => c.onchange = () => marcarRobo(c));
   ligarDetalhe();
 }
 
@@ -393,7 +414,7 @@ function detalheBanco(l) {
                : `<button class="acao nao" data-acao="recusar">Não é este</button>`;
     const titulo = l.status === 'sug' ? 'A tela sugere' : l.status === 'baixar' ? 'Pago no banco e ainda PENDENTE no SSW' : 'Conciliado com';
     return `<div class="det">${campos}<div class="bloco"><h4>${titulo} — ${esc(l.prova || '')}</h4>
-      ${temPend ? `<div class="soma" style="margin:0 0 6px">${l.status === 'sug' ? 'Confirmando, ' : ''}a despesa vai para a fila "a baixar na 476". O robô confere no SSW na hora de baixar: se alguém já tiver baixado, ele não mexe. A foto do 477 é de ${D.foto_477 ? dma(D.foto_477.slice(0, 10)) + ' ' + D.foto_477.slice(11, 16) : '—'}.</div>` : ''}
+      ${temPend ? `<div class="soma" style="margin:0 0 6px">${l.status === 'sug' ? 'Confirmando, a linha passa para "A baixar na 476". ' : 'Marque a caixinha <b>Robô</b> da linha para o robô baixar no SSW; o que você não marcar fica pendente. '}O robô confere no SSW na hora: se alguém já tiver baixado, ele não mexe. A foto do 477 é de ${D.foto_477 ? dma(D.foto_477.slice(0, 10)) + ' ' + D.foto_477.slice(11, 16) : '—'}.</div>` : ''}
       ${outrosBanco.length ? `<div class="soma">Junto com mais ${outrosBanco.length} linha(s) do banco: ${outrosBanco.map(id => { const o = D.banco.find(x => x.id === id); return o ? `<b>${brl(o.valor)}</b> ${esc(o.memo || '')}` : ''; }).join(' · ')}</div>` : ''}
       ${tabelaSSW(itens)}
       <div class="acoes">${botoes}</div>${manual ? quemQuando(l.decisao) : ''}</div></div>`;
@@ -401,7 +422,7 @@ function detalheBanco(l) {
   if (l.status === 'outra') {
     const o = itens[0] || {};
     return `<div class="det">${campos}<div class="bloco"><h4>O dinheiro saiu de ${esc(D.apelido)}, mas a baixa foi lançada no SSW em ${esc(o.conta_label || o.conta || 'outra conta')}</h4>
-      <div class="soma" style="margin:0 0 6px">Corrija a conta da baixa no SSW. Depois disso, o 456 da madrugada traz a linha para esta conta e ela vira "Conciliado" sozinha. A conta errada também fica com um lançamento que não aparece no banco dela.</div>
+      <div class="soma" style="margin:0 0 6px">Marque a caixinha <b>Robô</b> da linha para o robô <b>estornar</b> essa baixa no SSW (ele confere antes que a baixa ainda está em ${esc(o.conta_label || o.conta || 'outra conta')}). Estornada, a despesa volta a ficar pendente: depois de atualizar o 477 ela aparece aqui como "A baixar na 476".</div>
       ${tabelaSSW(itens)}
       <div class="acoes"><button class="acao nao" data-acao="recusar">Não é este</button></div></div></div>`;
   }
@@ -533,6 +554,138 @@ function detalheSobra(s) {
     <input type="text" data-obs placeholder="Observação (obrigatória em Outro)"><button class="acao" data-acao="marcar">Marcar</button></div></div></div>`;
 }
 
+// ── robô no servidor (SLTBL-10) ─────────────────────────────────────────────
+let ROBO = null, ROBO_TIMER = null, ROBO_ATIVO = false;
+const ACAO_DA = {baixar: 'baixar', outra: 'estornar'};
+const ROT_ITEM = {
+  baixar: {marcado: 'Na fila do robô', pedido: 'Com o robô agora', feito: 'Baixada pelo robô', ja_estava: 'Já estava baixada no SSW', parou: 'Robô parou'},
+  estornar: {marcado: 'Na fila p/ estornar', pedido: 'Com o robô agora', feito: 'Estornada pelo robô', ja_estava: 'Já não estava baixada lá', parou: 'Robô parou'},
+};
+const CLS_ITEM = {marcado: 'robo-fila', pedido: 'robo-fila', feito: 'robo-ok', ja_estava: 'robo-ok', parou: 'robo-parou'};
+const hm = s => s ? `${dm(s.slice(0, 10))} ${s.slice(11, 16)}` : '';
+
+function itensDaLinha(l, acao) {
+  return (D.robo_itens || []).filter(i => (i.banco || []).includes(l.id) && (!acao || i.acao === acao));
+}
+function caixinha(l) {
+  const acao = ACAO_DA[l.status];
+  if (!acao) return '';
+  if (acao === 'baixar' && !(l.ssw || []).some(id => id.startsWith('P'))) return '';
+  const its = itensDaLinha(l, acao);
+  if (its.length && its.every(i => i.estado === 'feito' || i.estado === 'ja_estava')) return '';
+  const ativo = its.some(i => i.estado === 'marcado' || i.estado === 'pedido');
+  const comRobo = its.some(i => i.estado === 'pedido');
+  const tit = comRobo ? 'O robô já está com esta despesa' : acao === 'baixar' ? 'Marcar para o robô BAIXAR na 476' : 'Marcar para o robô ESTORNAR a baixa da outra conta';
+  return `<input type="checkbox" class="ck-robo" data-id="${esc(l.id)}" data-acao="${acao}" title="${tit}" ${ativo ? 'checked' : ''} ${comRobo ? 'disabled' : ''}>`;
+}
+function chipsRobo(l) {
+  return itensDaLinha(l).map(i => {
+    const quando = i.estado === 'feito' || i.estado === 'ja_estava' || i.estado === 'parou' ? ' ' + hm(i.atualizado_em) : '';
+    return ` <span class="chip ${CLS_ITEM[i.estado] || ''}" title="${esc(i.motivo || '')}">${ROT_ITEM[i.acao][i.estado] || i.estado}${quando}</span>` +
+      (i.estado === 'parou' && i.motivo ? `<span class="sub2 aviso">${esc(i.motivo)}</span>` : '');
+  }).join('');
+}
+function aplicarRobo(d) {
+  // o estado geral traz o que está na fila (todas as contas) + o último resultado; nas linhas desta conta, troca o que mudou
+  ROBO = d;
+  if (D) {
+    const novos = (d.itens || []).filter(i => i.conta === D.conta);
+    const chaves = new Set(novos.map(i => i.acao + '|' + i.ref));
+    D.robo_itens = (D.robo_itens || []).filter(i => !chaves.has(i.acao + '|' + i.ref) && !(i.estado === 'marcado' || i.estado === 'pedido')).concat(novos);
+  }
+  desenharRobo();
+}
+async function marcarRobo(c) {
+  const l = D.banco.find(x => x.id === c.dataset.id);
+  c.disabled = true;
+  const r = await fetch('/api/conciliacao/robo/marcar', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({conta: D.conta, de: D.de, ate: D.ate, banco: l.id, acao: c.dataset.acao, marcar: c.checked})});
+  const d = await r.json().catch(() => ({ok: false, error: 'resposta inválida'}));
+  if (!d.ok) { toast('Não gravou: ' + (d.error || r.status), 4500); c.checked = !c.checked; c.disabled = false; return; }
+  if (!c.checked) D.robo_itens = (D.robo_itens || []).filter(i => !((i.banco || []).includes(l.id) && i.acao === c.dataset.acao && i.estado === 'marcado'));
+  aplicarRobo(d);
+  desenharBanco();
+  toast(c.checked ? (c.dataset.acao === 'baixar' ? 'Marcada para o robô baixar.' : 'Marcada para o robô estornar.') : 'Tirada da fila do robô.');
+}
+async function lerRobo() {
+  try {
+    const r = await fetch('/api/conciliacao/robo'); const d = await r.json();
+    if (d.ok) aplicarRobo(d);
+  } catch (e) { /* tenta de novo no próximo ciclo */ }
+}
+function vigiarRobo() {
+  // com pedido na fila ou rodando, relê a cada 15 s; quando termina, relê a tela (o resultado aparece nas linhas)
+  const ativo = !!(ROBO && ROBO.pedidos.some(p => p.status === 'fila' || p.status === 'rodando'));
+  if (ROBO_ATIVO && !ativo) { toast('O robô terminou — relendo a tela.', 4000); carregar(true); }
+  ROBO_ATIVO = ativo;
+  clearTimeout(ROBO_TIMER);
+  ROBO_TIMER = setTimeout(async () => { await lerRobo(); vigiarRobo(); }, ativo ? 15000 : 60000);
+}
+async function pedirRobo(tipo, btn) {
+  const msg = tipo === '477'
+    ? 'Atualizar o 477 inteiro no servidor da empresa e depois o Power BI?\n\nLeva alguns minutos. Enquanto isso a tela continua com a foto de agora.'
+    : 'Mandar o robô rodar no SSW o que está marcado?\n\n' + resumoFila() + '\n\nEle confere cada despesa no SSW antes de mexer.';
+  if (!confirm(msg)) return;
+  btn.disabled = true;
+  const r = await fetch('/api/conciliacao/robo/pedir', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({tipo})});
+  const d = await r.json().catch(() => ({ok: false, error: 'resposta inválida'}));
+  if (!d.ok) { toast(d.error || 'Não pediu.', 5000); btn.disabled = false; return; }
+  toast('Pedido feito. O servidor da empresa pega em até 1 minuto.', 4000);
+  aplicarRobo(d); if (D) desenharBanco(); vigiarRobo();
+}
+function contaFila(acao, estados) {
+  const its = (ROBO ? ROBO.itens : []).filter(i => i.acao === acao && estados.includes(i.estado));
+  return {n: its.length, v: its.reduce((a, i) => a + (+i.valor || 0), 0)};
+}
+function resumoFila() {
+  const e = contaFila('estornar', ['marcado']), b = contaFila('baixar', ['marcado']);
+  return `${e.n} estorno(s) · R$ ${brl(e.v)}\n${b.n} baixa(s) · R$ ${brl(b.v)}`;
+}
+function desenharRobo() {
+  if (!ROBO) { $('robo').innerHTML = ''; return; }
+  const P = ROBO.pedidos;
+  const vivo = tipo => P.find(p => p.tipo === tipo && (p.status === 'fila' || p.status === 'rodando'));
+  const ultimo = tipo => P.find(p => p.tipo === tipo && p.status !== 'fila' && p.status !== 'rodando');
+  const e = contaFila('estornar', ['marcado']), b = contaFila('baixar', ['marcado']);
+  const pf = vivo('fila'), p4 = vivo('477'), uf = ultimo('fila'), u4 = ultimo('477');
+  const visto = ROBO.visto_em ? (Date.now() - new Date(ROBO.visto_em)) / 6e4 : null;
+  const servidor = visto == null ? '<span class="st ruim">o servidor da empresa ainda não apareceu</span>'
+    : visto > 3 ? `<span class="st ruim">servidor da empresa sem responder há ${Math.round(visto)} min</span>`
+    : '<span class="st bom">servidor da empresa no ar</span>';
+  const stPed = (p, verbo) => p.status === 'fila' ? `<span class="st vivo">⏳ ${verbo} pedido por ${esc(p.por || '—')} às ${hm(p.em).slice(6)} — aguardando o servidor</span>`
+    : `<span class="st vivo">⚙️ ${verbo} rodando desde ${hm(p.iniciado_em).slice(6)}</span>`;
+  const stFim = (p, verbo) => !p ? '' : `<span class="st ${p.status === 'ok' ? 'bom' : 'ruim'}">Último ${verbo}: ${p.status === 'ok' ? '✓' : '✕ ' + esc(p.status)} ${hm(p.fim_em)}${p.resultado ? ' · ' + esc(p.resultado) : ''}</span>`;
+  const fila = (ROBO.itens || []);
+  const linhasFila = fila.map(i => `<tr><td><span class="chip ${CLS_ITEM[i.estado] || ''}">${ROT_ITEM[i.acao][i.estado] || i.estado}</span></td>
+      <td>${i.acao === 'estornar' ? 'Estornar' : 'Baixar'}</td><td>${esc(i.dados.conta_label || i.dados.conta_certa_label || i.conta)}</td>
+      <td class="mono">${esc(i.dados.nlanca || '')}</td><td class="corta">${esc(i.dados.fornecedor || '')}</td>
+      <td class="n mono">${brl(+i.valor)}</td><td class="mono">${dm(i.data_banco)}</td>
+      <td class="dim" style="white-space:normal;min-width:180px">${i.acao === 'estornar' && i.dados.conta_errada_label ? 'baixada em ' + esc(i.dados.conta_errada_label) + '. ' : ''}${esc(i.motivo || '')}</td>
+      <td>${i.estado === 'marcado' ? `<button class="acao nao" data-tirar="${i.id}">Tirar</button>` : ''}</td></tr>`).join('');
+  $('robo').innerHTML = `<div class="lin-r"><h3>🤖 Robô no SSW</h3>
+      <span>Marcadas (todas as contas): <b class="n">${e.n}</b> estorno(s) · R$ ${brl(e.v)} &nbsp;·&nbsp; <b class="n">${b.n}</b> baixa(s) · R$ ${brl(b.v)}</span>
+      <button class="acao forte" id="btnRodar" ${pf || !(e.n + b.n) ? 'disabled' : ''}>▶ Rodar no servidor</button>
+      ${pf ? stPed(pf, 'Robô') : stFim(uf, 'robô')} ${servidor}</div>
+    <div class="lin-r"><span>477 (pendências e baixas) de <b class="n">${D && D.foto_477 ? dma(D.foto_477.slice(0, 10)) + ' ' + D.foto_477.slice(11, 16) : '—'}</b></span>
+      <button class="acao" id="btn477" ${p4 ? 'disabled' : ''}>↻ Atualizar 477 + Power BI</button>
+      ${p4 ? stPed(p4, 'Atualização do 477') : stFim(u4, '477')}</div>
+    ${fila.length ? `<div class="lin-r"><details ${ROBO_FILA_ABERTA ? 'open' : ''} id="detFila"><summary>Ver a fila e o último resultado (${fila.length})</summary>
+      <div class="caixa" style="max-height:320px"><table><thead><tr><th>Situação</th><th>Ação</th><th>Conta do extrato</th><th>Nº</th><th>Fornecedor</th><th class="n">Valor</th><th>Banco</th><th>Obs.</th><th></th></tr></thead>
+      <tbody>${linhasFila}</tbody></table></div></details></div>` : ''}`;
+  $('btnRodar').onclick = ev => pedirRobo('fila', ev.target);
+  $('btn477').onclick = ev => pedirRobo('477', ev.target);
+  const det = $('detFila'); if (det) det.ontoggle = () => { ROBO_FILA_ABERTA = det.open; };
+  document.querySelectorAll('#robo [data-tirar]').forEach(bt => bt.onclick = async () => {
+    bt.disabled = true;
+    const r = await fetch('/api/conciliacao/robo/tirar', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({id: +bt.dataset.tirar})});
+    const d = await r.json().catch(() => ({ok: false}));
+    if (!d.ok) { toast('Não tirou: ' + (d.error || r.status), 4000); bt.disabled = false; return; }
+    if (D) D.robo_itens = (D.robo_itens || []).filter(i => i.id !== +bt.dataset.tirar);
+    aplicarRobo(d); if (D) desenharBanco(); toast('Tirada da fila do robô.');
+  });
+}
+let ROBO_FILA_ABERTA = false;
+
 // ── anexar o extrato ────────────────────────────────────────────────────────
 async function anexar(arquivos, contaEscolhida) {
   const fd = new FormData();
@@ -591,6 +744,7 @@ desenhar = function () {
   _desenhar();
 };
 carregarContas();
+lerRobo().then(vigiarRobo);
 </script>
 </body>
 </html>
