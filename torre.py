@@ -48,6 +48,7 @@ from collections import Counter
 from datetime import date, datetime, timedelta
 
 import _programacao
+import ddl_seguro
 import fontes_gps
 import geocoding
 import placas as pl
@@ -657,6 +658,98 @@ def _terceiros_livres(cur, t):
     return out
 
 
+# ── Livres: última viagem, próxima coleta e anotação (14/12/26) ──────────────────────────────────────────
+# Pedido do Gabriel: no Livres as colunas da carga (cavalo, motorista, carga, rota) ficavam vazias. O que serve a quem
+# programa carga: de onde a carreta veio e há quanto tempo está parada, a coleta JÁ marcada para os próximos dias
+# (a Torre só tirava do Livres a ordem de HOJE — em out/26, 92 carreta-dias "livres" já tinham coleta marcada) e o
+# bilhete do operacional (as colunas "PÁTIO MARTINS MG/GO" da planilha deles: "CARGIL AG 10", "DEV SERRA 03").
+PROXIMA_COLETA_DIAS = 7
+ANOTACAO_MAX = 200
+DDL_ANOTACOES = """
+CREATE TABLE IF NOT EXISTS torre_anotacoes (
+    id BIGSERIAL PRIMARY KEY,
+    chave VARCHAR(10) NOT NULL,                 -- placa na chave Mercosul (as duas grafias juntas)
+    placa VARCHAR(10) NOT NULL,                 -- a placa como a tela mostrava
+    texto VARCHAR(200) NOT NULL DEFAULT '',     -- '' = anotação limpa
+    por VARCHAR(120),
+    em TIMESTAMP NOT NULL DEFAULT (now() AT TIME ZONE 'UTC'));
+CREATE INDEX IF NOT EXISTS torre_anotacoes_chave_em ON torre_anotacoes (chave, em DESC)
+"""
+
+
+def anotar(cur, placa, texto, por):
+    """Grava a anotação da carreta (append-only: a mais nova vale; texto vazio = limpa). Decisão do Gabriel
+    (14/12/26): qualquer um com a aba Embarques escreve; quem e quando ficam gravados."""
+    chave = pl.mercosul(placa)
+    if not re.fullmatch(r'[A-Z]{3}[0-9][A-Z0-9][0-9]{2}', chave or ''):
+        raise ValueError('placa inválida')
+    ddl_seguro.garantir(cur, DDL_ANOTACOES)
+    texto = re.sub(r'\s+', ' ', texto or '').strip()[:ANOTACAO_MAX]
+    cur.execute("INSERT INTO torre_anotacoes (chave, placa, texto, por) VALUES (%s, %s, %s, %s) RETURNING em",
+                (chave, pl.limpar(placa), texto, (por or '')[:120] or None))
+    return {'chave': chave, 'texto': texto, 'por': por, 'em': cur.fetchone()[0].isoformat()}
+
+
+def _livres_detalhe(cur, t, linhas, terceiros):
+    """Acrescenta `ultima_viagem` e `proxima_coleta` (carreta vazia) e `anotacao` (toda linha). A anotação vale até
+    a carreta entrar numa carga NOVA (decisão do Gabriel: o bilhete é daquela espera; o histórico fica na tabela)."""
+    limpa = "upper(regexp_replace(coalesce(c.carreta1_placa, ''), '[^A-Za-z0-9]', '', 'g'))"
+    cur.execute(f"""
+        SELECT DISTINCT ON (k) k, c.id, c.numero, c.status, c.cliente_nome, c.data_conclusao, c.criado_em,
+               (SELECT d.cidade || COALESCE('/' || d.uf, '') FROM embarques_cargas_destinos d
+                 WHERE d.carga_id = c.id ORDER BY d.ordem DESC LIMIT 1)
+          FROM (SELECT {pl.sql_chave(limpa)} AS k, c.* FROM embarques_cargas c
+                 WHERE c.carreta1_placa IS NOT NULL AND c.carreta1_placa <> '' AND c.status <> 'Cancelada'
+                   AND NOT COALESCE(c.viagem_vazia, FALSE) AND c.criado_em BETWEEN %s AND %s) c
+         ORDER BY k, c.criado_em DESC""", (t - timedelta(days=180), t))
+    ultima = {r[0]: {'carga_id': r[1], 'carga': r[2], 'status': r[3], 'cliente': r[4],
+                     'entregue_em': r[5].isoformat() if r[5] else None, 'criado': r[6], 'destino': r[7]}
+              for r in cur.fetchall()}
+    proxima = {}
+    cur.execute("SELECT to_regclass('embarques_programacao') IS NOT NULL")
+    if cur.fetchone()[0]:
+        ini, _ = _dia_brt(t)
+        cur.execute(f"""
+            SELECT p.coleta_origem, p.carreta, {_utc('p.limite_em')}, {_utc('p.comandada_em')}, {_utc('p.coletada_em')},
+                   {_utc('p.cancelada_em')}, {_utc('p.cadastrada_em')}, p.ctrc_gerado, p.ultima_vez, c.criado_em,
+                   p.reme_nome, p.reme_cidade, p.dest_nome, p.dest_cidade, p.dest_uf, p.agendamento
+              FROM embarques_programacao p
+              LEFT JOIN embarques_cargas c ON c.id = p.carga_id
+             WHERE p.primeira_vez <= %s AND {_programacao.sql_com_usuario('p')}
+               AND p.carreta IS NOT NULL AND p.carreta <> ''
+               AND {_utc('p.limite_em')} >= %s AND {_utc('p.limite_em')} < %s""",
+                    (t, ini, t + timedelta(days=PROXIMA_COLETA_DIAS)))
+        cols = ('coleta', 'carreta', 'limite', 'comandada', 'coletada', 'cancelada', 'cadastrada', 'ctrc', 'ultima_vez',
+                'carga_criada', 'remetente', 'origem', 'destinatario', 'destino', 'uf', 'agendamento')
+        for r in cur.fetchall():
+            o = dict(zip(cols, r))
+            if _estado_ordem_em(o, t) not in ('aguardando manifesto', 'sem veículo'):
+                continue
+            k = pl.mercosul(o['carreta'])
+            if k not in proxima or o['limite'] < proxima[k]['_limite']:
+                proxima[k] = {'_limite': o['limite'], 'coleta': o['coleta'], 'limite': o['limite'].isoformat(),
+                              'origem': o['origem'], 'remetente': o['remetente'],
+                              'destino': f"{o['destino']}/{o['uf']}" if o['destino'] and o['uf'] else o['destino'],
+                              'agendamento': o['agendamento'].isoformat() if o['agendamento'] else None}
+    anot = {}
+    cur.execute("SELECT to_regclass('torre_anotacoes') IS NOT NULL")
+    if cur.fetchone()[0]:
+        cur.execute("""SELECT DISTINCT ON (chave) chave, texto, por, em FROM torre_anotacoes
+                        WHERE em <= %s ORDER BY chave, em DESC""", (t,))
+        for k, texto, por, em in cur.fetchall():
+            u = ultima.get(k)
+            if texto and not (u and u['criado'] > em):     # carga nova depois do bilhete: ele era da espera anterior
+                anot[k] = {'texto': texto, 'por': por, 'em': em.isoformat()}
+    for l in linhas + terceiros:
+        k = l['chave']
+        l['anotacao'] = anot.get(k)
+        if l['grupo'] == 'vazia':
+            u = ultima.get(k)
+            l['ultima_viagem'] = {x: v for x, v in u.items() if x != 'criado'} if u else None
+            pc = proxima.get(k)
+            l['proxima_coleta'] = {x: v for x, v in pc.items() if x != '_limite'} if pc else None
+
+
 def frota(cur, t, cargas, ordens, dias=30):
     """Estado de cada carreta que teve carga (Frota/Agregado) nos últimos `dias`.
 
@@ -753,6 +846,7 @@ def frota(cur, t, cargas, ordens, dias=30):
     # Terceiro recém-entregue entra no balde "livres" com contagem própria (grupo 'terceiro'):
     # `total` e `por_estado` seguem sendo a NOSSA frota (Frota + Agregado).
     terceiros = _terceiros_livres(cur, t)
+    _livres_detalhe(cur, t, linhas, terceiros)
     todas = linhas + terceiros
     baldes = {b: Counter() for b in BALDES}
     for l in todas:

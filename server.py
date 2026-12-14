@@ -4742,6 +4742,28 @@ def api_embarques_torre_busca():
         cur.close(); conn.close()
 
 
+@app.route('/api/embarques/torre/anotacao', methods=['POST'])
+@page_required('embarques')
+def api_embarques_torre_anotacao():
+    """Anotação da carreta na Torre (14/12/26): {placa, texto}; texto vazio limpa. Qualquer um com a aba Embarques
+    (decisão do Gabriel); quem e quando ficam gravados. Some sozinha quando a carreta entra numa carga nova."""
+    import torre
+    d = request.get_json(silent=True) or {}
+    conn = get_db(); cur = conn.cursor()
+    try:
+        r = torre.anotar(cur, d.get('placa') or '', d.get('texto') or '', session.get('nome'))
+        conn.commit()
+        return jsonify({'ok': True, **r})
+    except ValueError as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 400
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        cur.close(); conn.close()
+
+
 @app.route('/api/embarques/ordens')
 @page_required('embarques')
 def api_embarques_ordens():

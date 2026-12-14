@@ -163,6 +163,14 @@
   .br-l button { font-size: .72rem; padding: 3px 9px; }
   .br-nada { font-size: .78rem; color: var(--text-faint); padding: 4px 0; }
   .lista-frota tr.flash td { animation: flash 2.4s ease-out; }
+  .lista-frota td small { display: block; font-size: .66rem; color: var(--text-faint); margin-top: 1px; }
+  .anot { color: var(--yellow); font-weight: 600; }
+  .anot-bt { background: none; border: 0; color: var(--text-faint); cursor: pointer; font-size: .8rem; padding: 0 4px; }
+  .anot-bt:hover { color: var(--accent); }
+  .anot-ed { display: inline-flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+  .anot-ed input { width: 220px; padding: 4px 7px; background: var(--surface2); border: 1px solid var(--accent); border-radius: 6px; color: var(--text); font: .76rem 'DM Sans'; }
+  .anot-ed .btn-sm { padding: 3px 8px; font-size: .7rem; }
+  .erro-anot { color: var(--red); font-size: .7rem; }
   @keyframes flash { 0%, 40% { background: rgba(var(--accent-rgb),.28); } 100% { background: transparent; } }
 
   @media (max-width: 1100px) {
@@ -392,6 +400,70 @@ function linhaFrota(c) {
       <td>${c.carga_id ? `<a class="lnk" href="/embarques/cargas/${c.carga_id}/mapa" target="_blank">${esc(c.carga)}</a>` : ''}</td>
       <td class="mono dim">${esc(posTxt(c))}</td></tr>`;
 }
+// ── Livres (14/12/26): última viagem, próxima coleta (ordem já marcada nos próximos 7 dias) e a anotação do
+// operacional (o bilhete da planilha). A anotação some sozinha quando a carreta entra numa carga nova.
+let ANOT_EDIT = null;                 // {chave, placa, texto} enquanto alguém escreve — sobrevive à atualização de 60 s
+const haTempo = iso => iso && DADOS ? fmtIdade(Math.max(0, (brt(DADOS.instante) - brt(iso)) / 3600000)) : '';
+const fmtDiaHora = iso => { const d = brt(iso); return d ? d.toLocaleString('pt-BR', {timeZone: 'America/Sao_Paulo', weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'}).replace('.', '') : '—'; };
+function ultimaViagem(c) {
+  if (c.grupo === 'terceiro')
+    return `${esc(c.motorista || '')}${c.cavalo ? ` · <span class="mono">${esc(c.cavalo)}</span>` : ''}<small>${c.carga_id ? `<a class="lnk" href="/embarques/cargas/${c.carga_id}/mapa" target="_blank">${esc(c.carga)}</a> · ` : ''}${esc(c.rota || '')}</small>`;
+  const u = c.ultima_viagem; if (!u) return '<span class="faint">—</span>';
+  const topo = u.entregue_em ? `entregou em ${esc(u.destino || '?')} há ${haTempo(u.entregue_em)}` : `${esc(u.destino || '?')} · ${esc(u.status)}`;
+  return `${topo}<small><a class="lnk" href="/embarques/cargas/${u.carga_id}/mapa" target="_blank">${esc(u.carga)}</a>${u.cliente ? ' · ' + esc(u.cliente) : ''}</small>`;
+}
+function proximaColeta(c) {
+  const p = c.proxima_coleta; if (!p) return '<span class="faint">—</span>';
+  return `<b>${esc(p.coleta)}</b> · ${esc(p.origem || '?')} → ${esc(p.destino || '?')}<small>limite ${fmtDiaHora(p.limite)}${p.agendamento ? ' · entrega agendada ' + p.agendamento.slice(8, 10) + '/' + p.agendamento.slice(5, 7) : ''}${p.remetente ? ' · ' + esc(p.remetente) : ''}</small>`;
+}
+function anotacaoHtml(c) {
+  const vivo = DADOS && DADOS.modo === 'ao_vivo', a = c.anotacao;
+  if (ANOT_EDIT && ANOT_EDIT.chave === c.chave)
+    return `<span class="anot-ed"><input id="anot-in" maxlength="200" value="${esc(ANOT_EDIT.texto)}" placeholder="ex.: CARGIL AG 10, DEV SERRA, PALETE NESTLE">
+      <button class="btn-sm" data-anot-salvar>Salvar</button>${a ? '<button class="btn-sm" data-anot-limpar>Limpar</button>' : ''}<button class="btn-sm" data-anot-cancelar>Cancelar</button><span class="erro-anot" id="anot-erro"></span></span>`;
+  const lapis = vivo ? `<button class="anot-bt" data-anot="${esc(c.chave)}" data-placa="${esc(c.carreta)}" title="${a ? 'editar a anotação' : 'anotar'}">✎</button>` : '';
+  return a ? `<span class="anot">${esc(a.texto)}</span>${lapis}<small>${esc(a.por || '?')} · há ${haTempo(a.em)}</small>` : lapis || '<span class="faint">—</span>';
+}
+function linhaLivre(c) {
+  return `<tr data-k="${esc(c.chave)}">
+      <td><span class="placa" data-p="${esc(c.carreta)}" title="ver no mapa">${esc(c.carreta)}</span></td>
+      <td class="dim">${c.tipo ? esc(c.tipo) : '<span class="faint">—</span>'}</td>
+      <td class="dim">${esc(situacao(c))}</td>
+      <td class="dim">${esc(ondeEsta(c))}</td>
+      <td class="q">${ultimaViagem(c)}</td>
+      <td class="q">${proximaColeta(c)}</td>
+      <td class="q anot-td">${anotacaoHtml(c)}</td>
+      <td class="mono dim">${esc(posTxt(c))}</td></tr>`;
+}
+async function salvarAnotacao(texto) {
+  const ed = ANOT_EDIT; if (!ed) return;
+  try {
+    const r = await fetch('/api/embarques/torre/anotacao', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+                                                             body: JSON.stringify({ placa: ed.placa, texto }) });
+    const d = await r.json();
+    if (!d.ok) throw new Error(d.error || r.status);
+    const c = DADOS.frota.carretas.find(x => x.chave === ed.chave);
+    if (c) c.anotacao = d.texto ? { texto: d.texto, por: d.por, em: d.em } : null;
+    ANOT_EDIT = null; frota(DADOS);
+  } catch (e) { const el = $('anot-erro'); if (el) el.textContent = 'não gravou: ' + e.message; }
+}
+function ligarAnotacoes() {
+  document.querySelectorAll('#baldes-det [data-anot]').forEach(b => b.onclick = ev => {
+    ev.stopPropagation();
+    const c = DADOS.frota.carretas.find(x => x.chave === b.dataset.anot);
+    ANOT_EDIT = { chave: b.dataset.anot, placa: b.dataset.placa, texto: (c && c.anotacao && c.anotacao.texto) || '' };
+    frota(DADOS);
+  });
+  const inp = $('anot-in');
+  if (inp) {
+    inp.oninput = () => { ANOT_EDIT.texto = inp.value; };
+    inp.onkeydown = e => { if (e.key === 'Enter') salvarAnotacao(inp.value); if (e.key === 'Escape') { ANOT_EDIT = null; frota(DADOS); } };
+    inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length);
+  }
+  const sv = document.querySelector('[data-anot-salvar]'); if (sv) sv.onclick = () => salvarAnotacao($('anot-in').value);
+  const lp = document.querySelector('[data-anot-limpar]'); if (lp) lp.onclick = () => salvarAnotacao('');
+  const cc = document.querySelector('[data-anot-cancelar]'); if (cc) cc.onclick = () => { ANOT_EDIT = null; frota(DADOS); };
+}
 function linhaSimples(c) {          // o formato de antes (Livres, Precisa olhar, Sem informação)
   return `<tr data-k="${esc(c.chave)}">
       <td><span class="placa" data-p="${esc(c.carreta)}" title="ver no mapa">${esc(c.carreta)}</span></td>
@@ -439,7 +511,8 @@ function frota(d) {
     // 14/12/26: a ordem da planilha (motorista, cavalo, carreta, cliente) só no Trabalhando; os outros baldes como antes
     return `<div class="bloco-h" style="margin:10px 0 4px"><h2>${BALDE[b.id].k} · ${b.n}</h2></div><table class="mini lista-frota">
       ${b.id === 'trabalhando' ? `<tr class="cab"><td>Motorista</td><td>Vínculo</td><td>Cavalo</td><td>Carreta</td><td>Cliente</td><td>Origem → destino</td><td>Situação</td><td>Onde está</td><td>Carga</td><td>Posição</td></tr>
-      ${lista.map(linhaFrota).join('')}` : `<tr class="cab"><td>Carreta</td><td>Situação</td><td>Onde está</td><td>Cavalo</td><td>Motorista</td><td>Carga</td><td>Origem → destino</td><td>Posição</td></tr>
+      ${lista.map(linhaFrota).join('')}` : b.id === 'livres' ? `<tr class="cab"><td>Carreta</td><td>Vínculo</td><td>Situação</td><td>Onde está</td><td>Última viagem</td><td>Próxima coleta</td><td>Anotação</td><td>Posição</td></tr>
+      ${lista.map(linhaLivre).join('')}` : `<tr class="cab"><td>Carreta</td><td>Situação</td><td>Onde está</td><td>Cavalo</td><td>Motorista</td><td>Carga</td><td>Origem → destino</td><td>Posição</td></tr>
       ${lista.map(linhaSimples).join('')}`}</table>`;
   }).join('');
   document.querySelectorAll('#baldes .ver').forEach(el => el.onclick = () => {
@@ -450,6 +523,7 @@ function frota(d) {
     frota(DADOS);
   });
   document.querySelectorAll('#baldes-det .placa').forEach(el => el.onclick = () => irPara(el.dataset.p));
+  ligarAnotacoes();
 }
 
 // SEM POSIÇÃO (30/11/26): o alerta pode ser só falta de sinal — diz isso na própria linha
