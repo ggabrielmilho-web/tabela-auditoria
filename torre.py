@@ -58,6 +58,10 @@ FOLGA_PREVISAO = 1.20                                   # "atrasando" só com 20
 FOLGA_CURTA_H = 4.0                                     # perna < 300 km: carga/descarga pesa
 GPS_ATUAL_H = 12.0                                      # posição até 12 h vale como atual
 R_PATIO_KM = 3.0                                        # pátio = Uberlândia (coordenada da Rizza)
+# PÁTIOS (14/12/26, pedido do Gabriel): além de Uberlândia, o pátio de Aparecida de Goiânia. Raio PRÓPRIO, medido no GPS
+# de mai–nov/26: o caminhão para a 200–400 m do ponto (22 placas) e quase nada entre 400 e 800 m; a 1,9 km e a 4 km há
+# CLIENTES (cargas com destino Aparecida descarregando por horas) — o raio de 3 km de Uberlândia os chamaria de pátio.
+PATIOS_EXTRA = (('Aparecida de Goiânia', -16.78463279846297, -49.233786295177296, 0.5),)
 LIM_DOC_SEM_SAIDA_H = 12.0
 LIM_PARADA_ESTRADA_H = 4.0     # 30/11/26: era 2 h — C-2026-002785 (saiu 06:05, rodou 3h45, parou ~2h45 às 11 h: almoço/descanso)
                                # ia para "Precisa olhar" vermelho. De dia, parada só é problema a partir de 4 h — no
@@ -437,6 +441,19 @@ def _base_patio(cur):
     return (float(r[0]), float(r[1])) if r else (-18.87572, -48.29714)
 
 
+def _patios(cur):
+    """(nome, lat, lng, raio_km) de cada pátio: Uberlândia (a coordenada de sempre) + PATIOS_EXTRA."""
+    return (('Uberlândia', *_base_patio(cur), R_PATIO_KM),) + PATIOS_EXTRA
+
+
+def _patio_de(lat, lng, patios):
+    """Nome do pátio em que a posição está, ou None."""
+    for nome, la, lo, r in patios:
+        if geocoding.km_entre(lat, lng, la, lo) <= r:
+            return nome
+    return None
+
+
 def _ultima_posicao(cur, placa, t, janela_h=168, camada=False):
     # `camada=True` lê pela `fontes_gps` (3S + Insignia), a mesma do worker e do motor — só a
     # carga de Terceiro usa, porque o cavalo dela só existe na Insignia (09/10/26). A frota segue
@@ -559,7 +576,7 @@ def _terceiros_livres(cur, t):
                     'posicao_idade_h': gps['posicao_idade_h'],
                     'via': 'cavalo' if gps['placa_gps'] == c['cavalo'] else 'carreta',
                     'lat': gps['lat'], 'lng': gps['lng'], 'cidade': cidade or descarga,
-                    'no_patio': False, 'balde': 'livres', 'posicao_atual': atual,
+                    'no_patio': False, 'patio': None, 'balde': 'livres', 'posicao_atual': atual,
                     'descarregou_em': descarga, 'entregue_em': c['conclusao'].isoformat(),
                     'livre_ate': (c['conclusao'] + timedelta(hours=TERCEIRO_LIVRE_H)).isoformat()})
     return out
@@ -583,7 +600,7 @@ def frota(cur, t, cargas, ordens, dias=30):
     # a chave convertida é uma placa que não existe (GZQ3A80 para a GZQ3080, 03/10/2026)
     rot = pl.rotulos(cruas)
     carretas = sorted({pl.mercosul(c) for c in cruas if pl.mercosul(c)})
-    base = _base_patio(cur)
+    patios = _patios(cur)
     rotas = {}
     ativa_por = {pl.mercosul(c['carreta']): c for c in cargas if c['etapa'] in ATIVAS and c['carreta']}
     coleta_por = {pl.mercosul(o['carreta']): o for o in ordens
@@ -600,7 +617,8 @@ def frota(cur, t, cargas, ordens, dias=30):
         idade = _h(t, pos[0]) if pos else None
         atual = idade is not None and idade <= GPS_ATUAL_H
         anda = atual and pos[3] > PARADO_KMH
-        no_patio = atual and geocoding.km_entre(pos[1], pos[2], *base) <= R_PATIO_KM
+        patio = _patio_de(pos[1], pos[2], patios) if atual else None
+        no_patio = patio is not None
         if c:
             grupo = 'carregada'
             if c['etapa'] == 'Desengatada':
@@ -643,7 +661,7 @@ def frota(cur, t, cargas, ordens, dias=30):
                        'posicao_idade_h': round(idade, 1) if idade is not None else None, 'via': via,
                        'lat': pos[1] if pos else None, 'lng': pos[2] if pos else None,
                        'cidade': (f'{pos[4]}/{pos[5]}' if pos and pos[4] else None) if atual else None,
-                       'no_patio': bool(no_patio), 'balde': balde,
+                       'no_patio': no_patio, 'patio': patio, 'balde': balde,
                        'km_rota': round(km_rota, 1) if km_rota is not None else None})
     # Terceiro recém-entregue entra no balde "livres" com contagem própria (grupo 'terceiro'):
     # `total` e `por_estado` seguem sendo a NOSSA frota (Frota + Agregado).
@@ -652,7 +670,7 @@ def frota(cur, t, cargas, ordens, dias=30):
     baldes = {b: Counter() for b in BALDES}
     for l in todas:
         baldes[l['balde']][l['grupo'] + ':' + l['estado']] += 1
-    livres_cidade = Counter('Uberlândia (pátio)' if l['no_patio'] else (l['cidade'] or 'sem cidade')
+    livres_cidade = Counter(f"{l['patio']} (pátio)" if l['no_patio'] else (l['cidade'] or 'sem cidade')
                             for l in todas if l['balde'] == 'livres')
     return {'total': len(carretas), 'terceiros_livres': len(terceiros),
             'por_estado': [{'grupo': g, 'estado': e, 'n': n} for (g, e), n in sorted(cont.items())],

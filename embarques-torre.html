@@ -341,7 +341,7 @@ const ROTULO = {
                  'carregada:parada fora': 'parada no percurso', 'carregada:fora da rota': 'parada fora da rota há menos de 1 h',
                  'carregada:parada no pátio': 'carregada no pátio',
                  'carregada:rodando': 'rodando carregada', 'vazia:a caminho da coleta': 'indo coletar' },
-  livres:      { 'vazia:pátio': 'no pátio de Uberlândia', 'vazia:parada fora': 'paradas fora do pátio', 'vazia:rodando': 'rodando vazias',
+  livres:      { 'vazia:pátio': 'no pátio', 'vazia:parada fora': 'paradas fora do pátio', 'vazia:rodando': 'rodando vazias',
                  'terceiro:livre': 'terceiros, até 48 h da entrega' },
   olhar:       { 'carregada:parada fora': 'parada longa no percurso (≥ 4 h de dia, ≥ 11 h à noite)',
                  'carregada:fora da rota': 'parada fora da rota planejada (> 15 km, ≥ 1 h)', 'carregada:desengatada': 'desengatada, sem cavalo' },
@@ -369,7 +369,7 @@ function frota(d) {
       <td><span class="placa" data-p="${esc(c.carreta)}" title="ver no mapa">${esc(c.carreta)}</span></td>
       <td class="dim">${c.grupo === 'terceiro' ? 'terceiro · livre até ' + fmtHora(c.livre_ate)
         : esc((ROTULO[b.id] || {})[c.grupo + ':' + c.estado] || c.estado)}</td>
-      <td class="dim">${c.no_patio ? 'pátio Uberlândia'
+      <td class="dim">${c.no_patio ? 'pátio ' + esc(c.patio || 'Uberlândia')
         : c.grupo === 'terceiro' && !c.posicao_atual ? 'descarregou em ' + esc(c.descarregou_em || '?') : esc(c.cidade || '')}</td>
       <td class="mono dim">${c.cavalo ? esc(c.cavalo) : ''}</td>
       <td class="q">${c.motorista ? esc(c.motorista) : ''}</td>
