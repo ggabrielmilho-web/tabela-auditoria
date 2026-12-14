@@ -416,7 +416,8 @@ function frota(d) {
     // 14/12/26: a ordem da planilha (motorista, cavalo, carreta, cliente) só no Trabalhando; os outros baldes como antes
     return `<div class="bloco-h" style="margin:10px 0 4px"><h2>${BALDE[b.id].k} · ${b.n}</h2></div><table class="mini lista-frota">
       ${b.id === 'trabalhando' ? `<tr class="cab"><td>Motorista</td><td>Cavalo</td><td>Carreta</td><td>Cliente</td><td>Origem → destino</td><td>Situação</td><td>Onde está</td><td>Carga</td><td>Posição</td></tr>
-      ${lista.map(linhaFrota).join('')}` : lista.map(linhaSimples).join('')}</table>`;
+      ${lista.map(linhaFrota).join('')}` : `<tr class="cab"><td>Carreta</td><td>Situação</td><td>Onde está</td><td>Cavalo</td><td>Motorista</td><td>Carga</td><td>Origem → destino</td><td>Posição</td></tr>
+      ${lista.map(linhaSimples).join('')}`}</table>`;
   }).join('');
   document.querySelectorAll('#baldes .ver').forEach(el => el.onclick = () => {
     // um balde aberto por vez: abrir outro fecha o anterior (os 'emb:' da produtividade ficam)
