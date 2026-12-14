@@ -4742,6 +4742,20 @@ def api_embarques_torre_busca():
         cur.close(); conn.close()
 
 
+@app.route('/api/embarques/torre/anotacoes')
+@page_required('embarques')
+def api_embarques_torre_anotacoes():
+    """Histórico das anotações de uma carreta (`?placa=`), da mais nova à mais velha, com até quando cada uma valeu."""
+    import torre
+    conn = get_db(); cur = conn.cursor()
+    try:
+        return jsonify({'ok': True, 'historico': torre.historico_anotacoes(cur, request.args.get('placa') or '')})
+    except Exception as e:
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        cur.close(); conn.close()
+
+
 @app.route('/api/embarques/torre/anotacao', methods=['POST'])
 @page_required('embarques')
 def api_embarques_torre_anotacao():

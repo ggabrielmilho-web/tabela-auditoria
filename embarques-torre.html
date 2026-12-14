@@ -171,6 +171,14 @@
   .anot-ed input { width: 220px; padding: 4px 7px; background: var(--surface2); border: 1px solid var(--accent); border-radius: 6px; color: var(--text); font: .76rem 'DM Sans'; }
   .anot-ed .btn-sm { padding: 3px 8px; font-size: .7rem; }
   .erro-anot { color: var(--red); font-size: .7rem; }
+  .hist-fundo { position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 2000; display: flex; align-items: flex-start; justify-content: center; padding-top: 10vh; }
+  .hist-fundo[hidden] { display: none; }
+  .hist-caixa { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; width: min(760px, 94vw); max-height: 75vh; overflow: auto; padding: 14px 18px; box-shadow: 0 20px 60px rgba(0,0,0,.45); }
+  .hist-cab { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; font-size: .9rem; }
+  .hist-caixa table { width: 100%; font-size: .76rem; border-collapse: collapse; }
+  .hist-caixa td { padding: 6px 6px; border-bottom: 1px dashed var(--border); vertical-align: top; }
+  .hist-caixa tr.cab td { font-size: .6rem; text-transform: uppercase; letter-spacing: .08em; color: var(--text-faint); border-bottom: 1px solid var(--border); }
+  .hist-caixa .vale { color: var(--green); font-weight: 600; }
   @keyframes flash { 0%, 40% { background: rgba(var(--accent-rgb),.28); } 100% { background: transparent; } }
 
   @media (max-width: 1100px) {
@@ -182,6 +190,12 @@
 </style>
 </head>
 <body>
+<div id="hist-anot" class="hist-fundo" hidden>
+  <div class="hist-caixa" role="dialog" aria-modal="true" aria-labelledby="hist-tit">
+    <div class="hist-cab"><b id="hist-tit">Anotações</b><button class="btn-sm" id="hist-fechar" title="fechar (Esc)">✕</button></div>
+    <div id="hist-corpo"></div>
+  </div>
+</div>
 <div class="dashboard">
 
   <div class="top-bar">
@@ -421,7 +435,8 @@ function anotacaoHtml(c) {
   if (ANOT_EDIT && ANOT_EDIT.chave === c.chave)
     return `<span class="anot-ed"><input id="anot-in" maxlength="200" value="${esc(ANOT_EDIT.texto)}" placeholder="ex.: CARGIL AG 10, DEV SERRA, PALETE NESTLE">
       <button class="btn-sm" data-anot-salvar>Salvar</button>${a ? '<button class="btn-sm" data-anot-limpar>Limpar</button>' : ''}<button class="btn-sm" data-anot-cancelar>Cancelar</button><span class="erro-anot" id="anot-erro"></span></span>`;
-  const lapis = vivo ? `<button class="anot-bt" data-anot="${esc(c.chave)}" data-placa="${esc(c.carreta)}" title="${a ? 'editar a anotação' : 'anotar'}">✎</button>` : '';
+  const lapis = (vivo ? `<button class="anot-bt" data-anot="${esc(c.chave)}" data-placa="${esc(c.carreta)}" title="${a ? 'editar a anotação' : 'anotar'}">✎</button>` : '')
+    + `<button class="anot-bt" data-hist="${esc(c.carreta)}" title="histórico das anotações">🕘</button>`;
   return a ? `<span class="anot">${esc(a.texto)}</span>${lapis}<small>${esc(a.por || '?')} · há ${haTempo(a.em)}</small>` : lapis || '<span class="faint">—</span>';
 }
 function linhaLivre(c) {
@@ -447,7 +462,36 @@ async function salvarAnotacao(texto) {
     ANOT_EDIT = null; frota(DADOS);
   } catch (e) { const el = $('anot-erro'); if (el) el.textContent = 'não gravou: ' + e.message; }
 }
+async function abrirHistorico(placa) {
+  const m = $('hist-anot');
+  $('hist-tit').textContent = `Anotações · ${placa}`;
+  $('hist-corpo').innerHTML = '<div class="faint">carregando…</div>';
+  m.hidden = false;
+  try {
+    const r = await fetch('/api/embarques/torre/anotacoes?placa=' + encodeURIComponent(placa), { credentials: 'include' });
+    const d = await r.json();
+    if (!d.ok) throw new Error(d.error || r.status);
+    const fimTxt = (n, i) => {
+      const f = n.fim;
+      if (!n.texto) return '<span class="faint">—</span>';          // a linha da limpeza
+      if (!f) return '<span class="vale">vale agora</span>';
+      if (f.tipo === 'carga') return `carreta entrou na <a class="lnk" href="/embarques/cargas/${f.carga_id}/mapa" target="_blank">${esc(f.carga)}</a> em ${fmtHora(f.em)}`;
+      return (f.tipo === 'limpa' ? 'limpa em ' : 'trocada em ') + fmtHora(f.em);
+    };
+    $('hist-corpo').innerHTML = d.historico.length
+      ? `<table><tr class="cab"><td>Quando</td><td>Quem</td><td>Anotação</td><td>Até quando valeu</td></tr>${d.historico.map((n, i) => `<tr>
+          <td class="mono">${fmtHora(n.em)}</td><td>${esc(n.por || '?')}</td>
+          <td>${n.texto ? `<span class="anot">${esc(n.texto)}</span>` : '<i class="faint">(limpou)</i>'}</td>
+          <td class="dim">${fimTxt(n, i)}</td></tr>`).join('')}</table>`
+      : '<div class="faint">Nenhuma anotação para esta carreta.</div>';
+  } catch (e) { $('hist-corpo').innerHTML = `<div class="erro-anot">não consegui carregar: ${esc(e.message)}</div>`; }
+}
+function fecharHistorico() { $('hist-anot').hidden = true; }
+$('hist-fechar').onclick = fecharHistorico;
+$('hist-anot').onclick = e => { if (e.target.id === 'hist-anot') fecharHistorico(); };
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('hist-anot').hidden) fecharHistorico(); });
 function ligarAnotacoes() {
+  document.querySelectorAll('#baldes-det [data-hist], #busca-res [data-hist]').forEach(b => b.onclick = ev => { ev.stopPropagation(); abrirHistorico(b.dataset.hist); });
   document.querySelectorAll('#baldes-det [data-anot]').forEach(b => b.onclick = ev => {
     ev.stopPropagation();
     const c = DADOS.frota.carretas.find(x => x.chave === b.dataset.anot);
@@ -660,6 +704,8 @@ function renderBusca() {
       ${c.carga_id ? `<a class="lnk" href="/embarques/cargas/${c.carga_id}/mapa" target="_blank">${esc(c.carga)}</a>` : ''}
       <span class="mono dim">${esc(posTxt(c))}</span>
       <button class="btn-sm" data-lista="${esc(c.chave)}">mostrar na lista</button>
+      <button class="btn-sm" data-hist="${esc(c.carreta)}">🕘 anotações</button>
+      ${c.anotacao ? `<span class="anot">${esc(c.anotacao.texto)}</span>` : ''}
       ${nota ? `<span class="motivo">${nota}</span>` : ''}</div>`;
   const l1 = loc.slice(0, 12).map(linha).join('');
   const srv = BUSCA_SRV && BUSCA_SRV.q === BUSCA ? BUSCA_SRV.resultados : null;
@@ -683,6 +729,7 @@ function renderBusca() {
     + (!l1 && !l2 ? `<div class="br-nada">${srv ? `Nada encontrado para “${esc(BUSCA)}” (placa com carga nos últimos 180 dias ou GPS nos últimos 30).` : 'procurando…'}</div>`
        : (!srv ? '<div class="br-nada">procurando fora dos baldes…</div>' : ''));
   el.querySelectorAll('[data-lista]').forEach(b => b.onclick = () => mostrarNaLista(b.dataset.lista));
+  el.querySelectorAll('[data-hist]').forEach(b => b.onclick = () => abrirHistorico(b.dataset.hist));
   el.querySelectorAll('.placa').forEach(b => b.onclick = () => irPara(b.dataset.p));
 }
 async function buscarServidor(q) {

@@ -690,6 +690,37 @@ def anotar(cur, placa, texto, por):
     return {'chave': chave, 'texto': texto, 'por': por, 'em': cur.fetchone()[0].isoformat()}
 
 
+def historico_anotacoes(cur, placa, limite=100):
+    """Histórico das anotações da carreta (14/12/26, pedido do Gabriel: guardar para histórico — a tabela já é
+    append-only; isto só LÊ). Da mais nova para a mais velha, cada uma com até quando valeu: a anotação seguinte
+    ('trocada' ou 'limpa') ou a carga nova da carreta ('carga'), o que vier primeiro; sem fim = vale agora."""
+    chave = pl.mercosul(placa)
+    cur.execute("SELECT to_regclass('torre_anotacoes') IS NOT NULL")
+    if not chave or not cur.fetchone()[0]:
+        return []
+    cur.execute("""SELECT texto, por, em FROM torre_anotacoes WHERE chave = %s ORDER BY em DESC, id DESC LIMIT %s""",
+                (chave, limite))
+    notas = [dict(zip(('texto', 'por', 'em'), r)) for r in cur.fetchall()][::-1]       # da mais velha à mais nova
+    if not notas:
+        return []
+    limpa = "upper(regexp_replace(coalesce(c.carreta1_placa, ''), '[^A-Za-z0-9]', '', 'g'))"
+    cur.execute(f"""SELECT c.id, c.numero, c.criado_em FROM embarques_cargas c
+                     WHERE {pl.sql_chave(limpa)} = %s AND c.status <> 'Cancelada' AND NOT COALESCE(c.viagem_vazia, FALSE)
+                       AND c.criado_em >= %s ORDER BY c.criado_em""", (chave, notas[0]['em']))
+    cargas = cur.fetchall()
+    out = []
+    for i, n in enumerate(notas):
+        prox = notas[i + 1] if i + 1 < len(notas) else None
+        carga = next((c for c in cargas if c[2] > n['em']), None)
+        fim = None
+        if carga and (prox is None or carga[2] < prox['em']):
+            fim = {'tipo': 'carga', 'em': carga[2].isoformat(), 'carga': carga[1], 'carga_id': carga[0]}
+        elif prox is not None:
+            fim = {'tipo': 'limpa' if not prox['texto'] else 'trocada', 'em': prox['em'].isoformat()}
+        out.append({'texto': n['texto'], 'por': n['por'], 'em': n['em'].isoformat(), 'fim': fim})
+    return out[::-1]
+
+
 def _livres_detalhe(cur, t, linhas, terceiros):
     """Acrescenta `ultima_viagem` e `proxima_coleta` (carreta vazia) e `anotacao` (toda linha). A anotação vale até
     a carreta entrar numa carga NOVA (decisão do Gabriel: o bilhete é daquela espera; o histórico fica na tabela)."""
