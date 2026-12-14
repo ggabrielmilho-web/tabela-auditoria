@@ -34,7 +34,7 @@ import re
 import threading
 import time
 import unicodedata
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 JANELA_DIAS = 3          # regra 5: mesmo valor em data próxima
 JANELA_CANDIDATOS = 5    # conciliação manual: lançamentos do SSW oferecidos em volta da data
@@ -724,6 +724,13 @@ CREATE INDEX IF NOT EXISTS conc_robo_item_banco ON conc_robo_item USING GIN (ban
 CREATE TABLE IF NOT EXISTS conc_robo_visto (
     id INT PRIMARY KEY, visto_em TIMESTAMPTZ, maquina TEXT
 );
+-- simular: o robô confere no SSW e preenche, mas não aperta o ► / Estornar (molde do Simular da 475)
+ALTER TABLE conc_robo_pedido ADD COLUMN IF NOT EXISTS simular BOOLEAN NOT NULL DEFAULT FALSE;
+-- 477: depois que o servidor da empresa recarrega o banco, o PAINEL pede a atualização do DRE no Power BI
+ALTER TABLE conc_robo_pedido ADD COLUMN IF NOT EXISTS bi_status TEXT;     -- rodando | ok | erro
+ALTER TABLE conc_robo_pedido ADD COLUMN IF NOT EXISTS bi_pedido_em TIMESTAMPTZ;
+ALTER TABLE conc_robo_pedido ADD COLUMN IF NOT EXISTS bi_fim_em TIMESTAMPTZ;
+ALTER TABLE conc_robo_pedido ADD COLUMN IF NOT EXISTS bi_msg TEXT;
 """
 _PRONTO = {'ok': False}
 
@@ -952,7 +959,10 @@ def itens_para_marcar(res_montar, conta, banco_id, acao):
                  'banco_memo': l.get('memo'), 'banco_valor': l.get('valor'), 'banco_quem': (l.get('contraparte') or {}).get('nome')}
         if acao == 'baixar':
             dados.update({'conta_banco': b, 'conta_agencia': a, 'conta_numero': c, 'conta_label': res_montar.get('apelido'),
-                          'data_pgto_477': s.get('data'), 'aprovacao': s.get('aprovacao')})
+                          'data_pgto_477': s.get('data'), 'aprovacao': s.get('aprovacao'),
+                          # o 477 não traz o dígito da agência e da conta: o robô copia de uma despesa já
+                          # liquidada nesta conta (só abre e lê; nunca aperta nada nela)
+                          'modelo': res_montar.get('modelo_conta')})
         else:
             dados.update({'conta_errada': s.get('conta'), 'conta_errada_label': s.get('conta_label'),
                           'data_extrato_477': s.get('data'), 'forma': s.get('forma'),
@@ -1001,8 +1011,9 @@ def robo_desmarcar(cur, conta, banco_id=None, acao=None, item_id=None, quem=None
     return None
 
 
-def robo_pedir(cur, tipo, quem):
-    """Põe um pedido na fila → id. ValueError com a explicação quando não pode."""
+def robo_pedir(cur, tipo, quem, simular=False):
+    """Põe um pedido na fila → id. ValueError com a explicação quando não pode.
+    simular (só no 'fila'): o robô abre cada despesa, confere e preenche, mas não grava nada no SSW."""
     if tipo not in ROBO_TIPOS:
         raise ValueError('Pedido inválido.')
     cur.execute('LOCK TABLE conc_robo_pedido IN SHARE ROW EXCLUSIVE MODE')    # dois cliques juntos = um pedido só
@@ -1016,7 +1027,8 @@ def robo_pedir(cur, tipo, quem):
         cur.execute("SELECT count(1) FROM conc_robo_item WHERE estado = 'marcado'")
         if not cur.fetchone()[0]:
             raise ValueError('Nenhuma despesa marcada para o robô.')
-    cur.execute("INSERT INTO conc_robo_pedido (tipo, pedido_por) VALUES (%s, %s) RETURNING id", (tipo, (quem or '')[:80] or None))
+    cur.execute("INSERT INTO conc_robo_pedido (tipo, pedido_por, simular) VALUES (%s, %s, %s) RETURNING id",
+                (tipo, (quem or '')[:80] or None, bool(simular) and tipo == 'fila'))
     pid = cur.fetchone()[0]
     if tipo == 'fila':
         cur.execute("""UPDATE conc_robo_item SET estado = 'pedido', pedido_id = %s, motivo = NULL, atualizado_em = now()
@@ -1044,11 +1056,11 @@ def robo_proximo(cur, maquina=None, tipos=ROBO_TIPOS):
     cur.execute("""UPDATE conc_robo_pedido SET status = 'rodando', iniciado_em = now()
                     WHERE id = (SELECT id FROM conc_robo_pedido WHERE status = 'fila' AND tipo = ANY(%s) ORDER BY id LIMIT 1
                                 FOR UPDATE SKIP LOCKED)
-                RETURNING id, tipo, pedido_por""", (list(tipos),))
+                RETURNING id, tipo, pedido_por, simular""", (list(tipos),))
     r = cur.fetchone()
     if not r:
         return None
-    ped = {'id': r[0], 'tipo': r[1], 'pedido_por': r[2]}
+    ped = {'id': r[0], 'tipo': r[1], 'pedido_por': r[2], 'simular': bool(r[3])}
     if r[1] == 'fila':
         cur.execute(f"""SELECT {_COLS_ITEM} FROM conc_robo_item WHERE pedido_id = %s AND estado = 'pedido'
                          ORDER BY CASE acao WHEN 'estornar' THEN 0 ELSE 1 END, data_banco, id""", (r[0],))
@@ -1077,14 +1089,25 @@ def robo_concluir(cur, pid, status, resultado=None, resumo=None, saida=None):
     if resumo is not None and not isinstance(resumo, dict):
         raise ValueError('Resumo inválido.')
     cur.execute("""UPDATE conc_robo_pedido SET status = %s, fim_em = now(), resultado = %s, resumo = %s, saida = %s
-                    WHERE id = %s AND status = 'rodando' RETURNING tipo""",
+                    WHERE id = %s AND status = 'rodando' RETURNING tipo, simular""",
                 (status, str(resultado or '')[:400] or None,
                  json.dumps(resumo, ensure_ascii=False) if resumo is not None else None,
                  str(saida or '')[-200000:] or None, int(pid)))
     r = cur.fetchone()
     if not r:
         return False
-    _robo_devolver(cur, [int(pid)], 'o robô parou antes de chegar nesta' if status != 'ok' else 'o robô não chegou nesta')
+    # simulação pedida na tela OU gravar desligado no servidor (CONC_476_EFETIVAR): o robô diz no resumo
+    simulado = bool(r[1] or (resumo or {}).get('simulado'))
+    if simulado:
+        motivo = 'simulação: o robô conferiu no SSW e não gravou — pronta para rodar de verdade'
+    else:
+        motivo = 'o robô parou antes de chegar nesta' if status != 'ok' else 'o robô não chegou nesta'
+    _robo_devolver(cur, [int(pid)], motivo)
+    # na simulação o robô conta, despesa a despesa, o que viu e o que faria (resumo.itens = {id: texto})
+    for iid, txt in ((resumo or {}).get('itens') or {}).items() if simulado else ():
+        if str(iid).isdigit():
+            cur.execute("""UPDATE conc_robo_item SET motivo = %s WHERE id = %s AND estado = 'marcado'""",
+                        (('simulação: ' + str(txt))[:400], int(iid)))
     return r[0]
 
 
@@ -1092,10 +1115,13 @@ def robo_estado(cur, n=6):
     """Para a tela: os últimos pedidos, quando o servidor perguntou pela última vez e o que está marcado/no robô."""
     _robo_limpar(cur)
     iso = lambda t: t.isoformat() if t else None
-    cur.execute("""SELECT id, tipo, pedido_por, pedido_em, status, iniciado_em, fim_em, resultado, resumo
+    cur.execute("""SELECT id, tipo, pedido_por, pedido_em, status, iniciado_em, fim_em, resultado, resumo, simular,
+                          bi_status, bi_pedido_em, bi_fim_em, bi_msg
                      FROM conc_robo_pedido ORDER BY id DESC LIMIT %s""", (n,))
     pedidos = [{'id': r[0], 'tipo': r[1], 'por': r[2], 'em': iso(r[3]), 'status': r[4], 'iniciado_em': iso(r[5]),
-                'fim_em': iso(r[6]), 'resultado': r[7], 'resumo': r[8]} for r in cur.fetchall()]
+                'fim_em': iso(r[6]), 'resultado': r[7], 'resumo': r[8], 'simular': bool(r[9]),
+                'bi_status': r[10], 'bi_pedido_em': iso(r[11]), 'bi_fim_em': iso(r[12]), 'bi_msg': r[13]}
+               for r in cur.fetchall()]
     cur.execute("SELECT visto_em, maquina FROM conc_robo_visto WHERE id = 1")
     v = cur.fetchone()
     # na fila agora + o resultado do último pedido de despesas (o que a pessoa quer ver depois de rodar)
@@ -1138,6 +1164,111 @@ def _com_cursor(get_db, fn):
         raise
     finally:
         conn.close()
+
+
+# ── 477: o painel pede a atualização do DRE no Power BI (14/12/2026) ─────────
+# O servidor da empresa recarrega o 477 no banco; quem pede ao Power BI é o PAINEL, com a mesma credencial
+# que já lê o BI (o app do Azure é membro do workspace — testado em 14/12: o DRE atualizou em ~1 min 20 s).
+# Workspace Pro: a Microsoft conta até 8 atualizações por dia pela API, as agendadas juntas (o botão
+# "Atualizar agora" do site não entra). Se o Power BI recusar, o 477 do banco já está novo e a tela avisa.
+BI_ESPERA_MAX_MIN = 30
+BI_LIMITE_DIA = 8
+_BI_HIST = {'em': 0.0, 'v': None}
+
+
+def _pbi_url(pbi):
+    return f"https://api.powerbi.com/v1.0/myorg/groups/{pbi['group']}/datasets/{pbi['dataset']}/refreshes"
+
+
+def bi_pedir_refresh(pbi):
+    """Pede a atualização do DRE → (True, None) ou (False, explicação)."""
+    if not pbi or not pbi.get('group') or not pbi.get('dataset'):
+        return False, 'Power BI não configurado no painel'
+    import requests
+    try:
+        r = requests.post(_pbi_url(pbi), headers={'Authorization': f"Bearer {pbi['token']()}"},
+                          json={'notifyOption': 'NoNotification'}, timeout=30)
+    except Exception as e:
+        return False, f'não consegui falar com o Power BI ({type(e).__name__})'
+    _BI_HIST['em'] = 0.0
+    if r.status_code == 202:
+        return True, None
+    txt = (r.text or '')[:300]
+    if r.status_code == 429 or 'limit' in txt.lower():
+        return False, 'o Power BI recusou: limite de atualizações do dia — o 477 do banco já está novo, o BI pega na próxima agendada'
+    return False, f'o Power BI respondeu {r.status_code}: {txt}'
+
+
+def bi_historico(pbi, cache_s=20):
+    """As últimas atualizações do DRE (lista da API) ou None se não deu para ler. Cache curto: a tela pergunta a cada 15 s."""
+    if not pbi or not pbi.get('group') or not pbi.get('dataset'):
+        return None
+    if _BI_HIST['v'] is not None and time.time() - _BI_HIST['em'] < cache_s:
+        return _BI_HIST['v']
+    import requests
+    try:
+        r = requests.get(_pbi_url(pbi) + '?$top=30', headers={'Authorization': f"Bearer {pbi['token']()}"}, timeout=30)
+        r.raise_for_status()
+        v = r.json().get('value') or []
+    except Exception:
+        return None
+    _BI_HIST.update(em=time.time(), v=v)
+    return v
+
+
+def _utc(s):
+    """'2026-12-14T13:37:05.123Z' → datetime com fuso (UTC)."""
+    try:
+        return datetime.fromisoformat(str(s)[:19]).replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+def bi_hoje(hist, agora=None):
+    """Quantas atualizações do DRE começaram hoje (dia de Brasília), agendadas e pela API."""
+    if hist is None:
+        return None
+    agora = agora or datetime.now(timezone.utc)
+    hoje = (agora - timedelta(hours=3)).date()
+    return sum(1 for h in hist if _utc(h.get('startTime')) and (_utc(h['startTime']) - timedelta(hours=3)).date() == hoje)
+
+
+def bi_acompanhar(cur, hist, agora=None):
+    """Fecha a atualização do BI do último 477: qualquer atualização que começou depois do pedido e terminou
+    'Completed' serve (até a agendada, se cair junto). → True quando acabou de concluir (a tela relê o BI)."""
+    cur.execute("""SELECT id, bi_pedido_em FROM conc_robo_pedido
+                    WHERE tipo = '477' AND bi_status = 'rodando' ORDER BY id DESC LIMIT 1""")
+    r = cur.fetchone()
+    if not r:
+        return False
+    pid, pedido_em = r
+    agora = agora or datetime.now(timezone.utc)
+    if hist is not None:
+        desde = pedido_em - timedelta(seconds=90)
+        meus = [h for h in hist if _utc(h.get('startTime')) and _utc(h['startTime']) >= desde]
+        ok = [h for h in meus if h.get('status') == 'Completed']
+        rodando = [h for h in meus if h.get('status') == 'Unknown' and not h.get('endTime')]
+        falhou = [h for h in meus if h.get('status') in ('Failed', 'Cancelled', 'Disabled')]
+        if ok:
+            fim = _utc(ok[0].get('endTime')) or agora
+            cur.execute("UPDATE conc_robo_pedido SET bi_status = 'ok', bi_fim_em = %s, bi_msg = NULL WHERE id = %s",
+                        (fim, pid))
+            return True
+        if falhou and not rodando:
+            erro = str(falhou[0].get('serviceExceptionJson') or falhou[0].get('status'))[:300]
+            cur.execute("UPDATE conc_robo_pedido SET bi_status = 'erro', bi_fim_em = now(), bi_msg = %s WHERE id = %s",
+                        (f'a atualização do Power BI falhou: {erro}', pid))
+            return False
+    if agora - pedido_em > timedelta(minutes=BI_ESPERA_MAX_MIN):
+        cur.execute("UPDATE conc_robo_pedido SET bi_status = 'erro', bi_fim_em = now(), bi_msg = %s WHERE id = %s",
+                    (f'o Power BI não terminou em {BI_ESPERA_MAX_MIN} min', pid))
+    return False
+
+
+def bi_marcar_pedido(cur, pid, ok, msg):
+    cur.execute("""UPDATE conc_robo_pedido SET bi_status = %s, bi_pedido_em = now(), bi_msg = %s,
+                          bi_fim_em = CASE WHEN %s THEN NULL ELSE now() END WHERE id = %s""",
+                ('rodando' if ok else 'erro', msg, ok, int(pid)))
 
 
 # ── Power BI (456 no dataset contábil, 477 no DRE) ───────────────────────────
@@ -1207,7 +1338,7 @@ def dados_bi(dax456, dax477, conta, de, ate):
             'forma': r.get('liq_formaliquid'),
         }
 
-    componentes, outras = {}, []
+    componentes, outras, modelos = {}, [], {}
     lotes = [s for s in ssw if _eh_lote(s) and de - timedelta(days=JANELA_DIAS) <= s['data'] <= ate + timedelta(days=JANELA_DIAS)]
     dias_lote = {s['data'] for s in lotes}
     com_linha = set()
@@ -1222,6 +1353,8 @@ def dados_bi(dax456, dax477, conta, de, ate):
         k = (str(r['uni'] or '').strip().upper(), _sem_zero(r['numlancto']), _sem_zero(r['parcela']))
         dia = _data(r['liq_data_extrato'])
         cr = chave_conta(r.get('liq_ban'), r.get('liq_agen'), r.get('liq_ctacorrent'))
+        if dia and (cr not in modelos or dia > modelos[cr][0]):
+            modelos[cr] = (dia, f'{k[0]}-{k[1]}-{k[2]}')
         if cr == conta:
             if dia in dias_lote and k not in com_linha:
                 componentes.setdefault(dia, []).append(item_liq(r, k, 'L', 'LOTE'))
@@ -1250,7 +1383,8 @@ def dados_bi(dax456, dax477, conta, de, ate):
     foto = dax477(f'EVALUATE ROW("foto", MAX({T477}[data_importacao]))')
     foto_477 = (foto[0].get('foto') if foto else None)
     return {'ssw': ssw, 'cobertura': cobertura, 'componentes': componentes, 'pendentes': pendentes, 'outras': outras,
-            'foto_477': str(foto_477)[:16] if foto_477 else None}
+            'foto_477': str(foto_477)[:16] if foto_477 else None,
+            'modelos': {c: ref for c, (_, ref) in modelos.items()}}
 
 
 def saldo_ssw(ssw, dia):
@@ -1326,6 +1460,7 @@ def montar(get_db, dax456, dax477, conta, de, ate, recarregar=False):
         'robo_itens': robo_itens,
         'ok': True, 'conta': conta, 'apelido': apelido, 'de': de, 'ate': ate,
         'cobertura_456': bi['cobertura'], 'foto_477': bi.get('foto_477'),
+        'modelo_conta': (bi.get('modelos') or {}).get(conta),
         'banco': res['banco'], 'sobras': res['sobras'], 'kpis': kpis(res),
         'ssw_por_id': {i: todos[i] for i in usados if i in todos},
         'candidatos': sorted(candidatos, key=lambda s: (s['data'], s.get('ordem') or 0)),
@@ -1337,7 +1472,9 @@ def montar(get_db, dax456, dax477, conta, de, ate, recarregar=False):
 
 # ── rotas ────────────────────────────────────────────────────────────────────
 
-def registrar(app, page_required, dax456, dax477, get_db):
+def registrar(app, page_required, dax456, dax477, get_db, pbi=None):
+    """pbi = {'token': função que devolve o token, 'group': workspace, 'dataset': DRE} — para pedir a atualização
+    do DRE depois do 477 (sem ele, o 477 recarrega no banco e a tela avisa que o BI não foi pedido)."""
     from flask import jsonify, request, send_from_directory, session
 
     def _quem():
@@ -1431,9 +1568,22 @@ def registrar(app, page_required, dax456, dax477, get_db):
     @page_required('conciliacao')
     def api_conciliacao_robo():
         try:
-            return jsonify(_json({'ok': True, **_com_cursor(get_db, robo_estado)}))
+            return jsonify(_json({'ok': True, **_estado()}))
         except Exception as e:
             return jsonify({'ok': False, 'error': str(e)}), 500
+
+    def _estado():
+        """Estado do robô para a tela + a atualização do BI do último 477 (e quantas o DRE já teve hoje)."""
+        hist = bi_historico(pbi) if pbi else None
+
+        def fn(cur):
+            if bi_acompanhar(cur, hist):
+                with _TRAVA:
+                    _CACHE.clear()          # o DRE terminou: a próxima tela relê o 477 novo
+            e = robo_estado(cur)
+            e['bi'] = {'hoje': bi_hoje(hist), 'limite': BI_LIMITE_DIA}
+            return e
+        return _com_cursor(get_db, fn)
 
     @app.route('/api/conciliacao/robo/marcar', methods=['POST'])
     @page_required('conciliacao')
@@ -1454,7 +1604,7 @@ def registrar(app, page_required, dax456, dax477, get_db):
                 erro = _com_cursor(get_db, lambda cur: robo_marcar(cur, conta, acao, itens, _quem()))
         if erro:
             return jsonify({'ok': False, 'error': erro}), 400
-        return jsonify(_json({'ok': True, **_com_cursor(get_db, robo_estado)}))
+        return jsonify(_json({'ok': True, **_estado()}))
 
     @app.route('/api/conciliacao/robo/tirar', methods=['POST'])
     @page_required('conciliacao')
@@ -1463,17 +1613,17 @@ def registrar(app, page_required, dax456, dax477, get_db):
         erro = _com_cursor(get_db, lambda cur: robo_desmarcar(cur, None, item_id=int(b.get('id') or 0), quem=_quem()))
         if erro:
             return jsonify({'ok': False, 'error': erro}), 400
-        return jsonify(_json({'ok': True, **_com_cursor(get_db, robo_estado)}))
+        return jsonify(_json({'ok': True, **_estado()}))
 
     @app.route('/api/conciliacao/robo/pedir', methods=['POST'])
     @page_required('conciliacao')
     def api_conciliacao_robo_pedir():
         b = request.get_json(silent=True) or {}
         try:
-            pid = _com_cursor(get_db, lambda cur: robo_pedir(cur, b.get('tipo'), _quem()))
+            pid = _com_cursor(get_db, lambda cur: robo_pedir(cur, b.get('tipo'), _quem(), b.get('simular') is True))
         except ValueError as e:
             return jsonify({'ok': False, 'error': str(e)}), 400
-        return jsonify(_json({'ok': True, 'id': pid, **_com_cursor(get_db, robo_estado)}))
+        return jsonify(_json({'ok': True, 'id': pid, **_estado()}))
 
     @app.route('/api/conciliacao/robo/<int:pid>/saida')
     @page_required('conciliacao')
@@ -1527,8 +1677,12 @@ def registrar(app, page_required, dax456, dax477, get_db):
                                                                  d.get('resumo'), d.get('saida')))
         except ValueError as e:
             return jsonify({'ok': False, 'error': str(e)}), 400
+        if tipo == '477' and d.get('status') == 'ok':
+            # o 477 do banco está novo: agora o painel pede o DRE ao Power BI; a tela acompanha (bi_acompanhar)
+            ok, msg = bi_pedir_refresh(pbi)
+            _com_cursor(get_db, lambda cur: bi_marcar_pedido(cur, d['id'], ok, msg))
         if tipo:
-            # 477 recarregado (e o BI do DRE atualizado) ou despesas baixadas/estornadas: a próxima tela relê o BI
+            # despesas baixadas/estornadas: a próxima tela relê o BI
             with _TRAVA:
                 _CACHE.clear()
         return jsonify({'ok': True, 'gravado': bool(tipo)})

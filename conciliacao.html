@@ -555,7 +555,7 @@ function detalheSobra(s) {
 }
 
 // ── robô no servidor (SLTBL-10) ─────────────────────────────────────────────
-let ROBO = null, ROBO_TIMER = null, ROBO_ATIVO = false;
+let ROBO = null, ROBO_TIMER = null, ROBO_ATIVO = new Set();
 const ACAO_DA = {baixar: 'baixar', outra: 'estornar'};
 const ROT_ITEM = {
   baixar: {marcado: 'Na fila do robô', pedido: 'Com o robô agora', feito: 'Baixada pelo robô', ja_estava: 'Já estava baixada no SSW', parou: 'Robô parou'},
@@ -613,21 +613,28 @@ async function lerRobo() {
     if (d.ok) aplicarRobo(d);
   } catch (e) { /* tenta de novo no próximo ciclo */ }
 }
+// pedido vivo: na fila, rodando, ou o 477 já recarregado esperando o Power BI terminar
+const emAndamento = p => p.status === 'fila' || p.status === 'rodando' || (p.tipo === '477' && p.bi_status === 'rodando');
 function vigiarRobo() {
   // com pedido na fila ou rodando, relê a cada 15 s; quando termina, relê a tela (o resultado aparece nas linhas)
-  const ativo = !!(ROBO && ROBO.pedidos.some(p => p.status === 'fila' || p.status === 'rodando'));
-  if (ROBO_ATIVO && !ativo) { toast('O robô terminou — relendo a tela.', 4000); carregar(true); }
-  ROBO_ATIVO = ativo;
+  // relê a tela quando QUALQUER pedido termina (o BI do 477 pode acabar com uma simulação ainda na fila)
+  const vivos = new Set((ROBO ? ROBO.pedidos : []).filter(emAndamento).map(p => p.id));
+  if ([...ROBO_ATIVO].some(id => !vivos.has(id))) { toast('O robô terminou — relendo a tela.', 4000); carregar(true); }
+  ROBO_ATIVO = vivos;
+  const ativo = vivos.size > 0;
   clearTimeout(ROBO_TIMER);
   ROBO_TIMER = setTimeout(async () => { await lerRobo(); vigiarRobo(); }, ativo ? 15000 : 60000);
 }
-async function pedirRobo(tipo, btn) {
+async function pedirRobo(tipo, btn, simular) {
+  const bi = ROBO && ROBO.bi && ROBO.bi.hoje != null ? `\n\nO DRE já atualizou ${ROBO.bi.hoje} vez(es) hoje (o Power BI aceita ${ROBO.bi.limite} por dia, contando as agendadas).` : '';
   const msg = tipo === '477'
-    ? 'Atualizar o 477 inteiro no servidor da empresa e depois o Power BI?\n\nLeva alguns minutos. Enquanto isso a tela continua com a foto de agora.'
-    : 'Mandar o robô rodar no SSW o que está marcado?\n\n' + resumoFila() + '\n\nEle confere cada despesa no SSW antes de mexer.';
+    ? 'Atualizar o 477 inteiro no servidor da empresa e depois o Power BI?\n\nLeva uns 15 a 25 minutos. Enquanto isso a tela continua com a foto de agora.' + bi
+    : simular
+    ? 'SIMULAR no SSW o que está marcado?\n\n' + resumoFila() + '\n\nO robô abre cada despesa, confere e preenche, mas NÃO grava nada.'
+    : 'Mandar o robô GRAVAR no SSW o que está marcado?\n\n' + resumoFila() + '\n\nEle confere cada despesa no SSW antes de mexer e confere de novo depois.';
   if (!confirm(msg)) return;
   btn.disabled = true;
-  const r = await fetch('/api/conciliacao/robo/pedir', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({tipo})});
+  const r = await fetch('/api/conciliacao/robo/pedir', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({tipo, simular: !!simular})});
   const d = await r.json().catch(() => ({ok: false, error: 'resposta inválida'}));
   if (!d.ok) { toast(d.error || 'Não pediu.', 5000); btn.disabled = false; return; }
   toast('Pedido feito. O servidor da empresa pega em até 1 minuto.', 4000);
@@ -644,17 +651,22 @@ function resumoFila() {
 function desenharRobo() {
   if (!ROBO) { $('robo').innerHTML = ''; return; }
   const P = ROBO.pedidos;
-  const vivo = tipo => P.find(p => p.tipo === tipo && (p.status === 'fila' || p.status === 'rodando'));
-  const ultimo = tipo => P.find(p => p.tipo === tipo && p.status !== 'fila' && p.status !== 'rodando');
+  const vivo = tipo => P.find(p => p.tipo === tipo && emAndamento(p));
+  const ultimo = tipo => P.find(p => p.tipo === tipo && !emAndamento(p));
   const e = contaFila('estornar', ['marcado']), b = contaFila('baixar', ['marcado']);
   const pf = vivo('fila'), p4 = vivo('477'), uf = ultimo('fila'), u4 = ultimo('477');
   const visto = ROBO.visto_em ? (Date.now() - new Date(ROBO.visto_em)) / 6e4 : null;
   const servidor = visto == null ? '<span class="st ruim">o servidor da empresa ainda não apareceu</span>'
     : visto > 3 ? `<span class="st ruim">servidor da empresa sem responder há ${Math.round(visto)} min</span>`
     : '<span class="st bom">servidor da empresa no ar</span>';
-  const stPed = (p, verbo) => p.status === 'fila' ? `<span class="st vivo">⏳ ${verbo} pedido por ${esc(p.por || '—')} às ${hm(p.em).slice(6)} — aguardando o servidor</span>`
-    : `<span class="st vivo">⚙️ ${verbo} rodando desde ${hm(p.iniciado_em).slice(6)}</span>`;
-  const stFim = (p, verbo) => !p ? '' : `<span class="st ${p.status === 'ok' ? 'bom' : 'ruim'}">Último ${verbo}: ${p.status === 'ok' ? '✓' : '✕ ' + esc(p.status)} ${hm(p.fim_em)}${p.resultado ? ' · ' + esc(p.resultado) : ''}</span>`;
+  const stPed = (p, verbo) => p.status === 'fila' ? `<span class="st vivo">⏳ ${verbo}${p.simular ? ' (simulação)' : ''} pedido por ${esc(p.por || '—')} às ${hm(p.em).slice(6)} — aguardando o servidor</span>`
+    : p.status === 'rodando' ? `<span class="st vivo">⚙️ ${verbo}${p.simular ? ' (simulação)' : ''} rodando desde ${hm(p.iniciado_em).slice(6)}</span>`
+    : `<span class="st vivo">⚙️ 477 recarregado às ${hm(p.fim_em).slice(6)} · Power BI atualizando desde ${hm(p.bi_pedido_em).slice(6)}</span>`;
+  const stBi = p => p.tipo !== '477' || p.status !== 'ok' ? ''
+    : p.bi_status === 'ok' ? ` · Power BI ✓ ${hm(p.bi_fim_em).slice(6)}`
+    : p.bi_status === 'erro' ? ` · Power BI ✕ ${esc(p.bi_msg || '')}` : '';
+  const stFim = (p, verbo) => !p ? '' : `<span class="st ${p.status === 'ok' && p.bi_status !== 'erro' ? 'bom' : 'ruim'}">Último ${verbo}${p.simular ? ' (simulação)' : ''}: ${p.status === 'ok' ? '✓' : '✕ ' + esc(p.status)} ${hm(p.fim_em)}${p.resultado ? ' · ' + esc(p.resultado) : ''}${stBi(p)} <a href="#" data-saida="${p.id}">relatório</a></span>`;
+  const biHoje = ROBO.bi && ROBO.bi.hoje != null ? `<span class="dim">DRE atualizado ${ROBO.bi.hoje}× hoje (limite ${ROBO.bi.limite}/dia)</span>` : '';
   const fila = (ROBO.itens || []);
   const linhasFila = fila.map(i => `<tr><td><span class="chip ${CLS_ITEM[i.estado] || ''}">${ROT_ITEM[i.acao][i.estado] || i.estado}</span></td>
       <td>${i.acao === 'estornar' ? 'Estornar' : 'Baixar'}</td><td>${esc(i.dados.conta_label || i.dados.conta_certa_label || i.conta)}</td>
@@ -664,17 +676,28 @@ function desenharRobo() {
       <td>${i.estado === 'marcado' ? `<button class="acao nao" data-tirar="${i.id}">Tirar</button>` : ''}</td></tr>`).join('');
   $('robo').innerHTML = `<div class="lin-r"><h3>🤖 Robô no SSW</h3>
       <span>Marcadas (todas as contas): <b class="n">${e.n}</b> estorno(s) · R$ ${brl(e.v)} &nbsp;·&nbsp; <b class="n">${b.n}</b> baixa(s) · R$ ${brl(b.v)}</span>
+      <button class="acao" id="btnSimular" ${pf || !(e.n + b.n) ? 'disabled' : ''} title="Abre cada despesa no SSW, confere e preenche — não grava">🔍 Simular</button>
       <button class="acao forte" id="btnRodar" ${pf || !(e.n + b.n) ? 'disabled' : ''}>▶ Rodar no servidor</button>
       ${pf ? stPed(pf, 'Robô') : stFim(uf, 'robô')} ${servidor}</div>
     <div class="lin-r"><span>477 (pendências e baixas) de <b class="n">${D && D.foto_477 ? dma(D.foto_477.slice(0, 10)) + ' ' + D.foto_477.slice(11, 16) : '—'}</b></span>
       <button class="acao" id="btn477" ${p4 ? 'disabled' : ''}>↻ Atualizar 477 + Power BI</button>
-      ${p4 ? stPed(p4, 'Atualização do 477') : stFim(u4, '477')}</div>
+      ${p4 ? stPed(p4, 'Atualização do 477') : stFim(u4, '477')} ${biHoje}</div>
     ${fila.length ? `<div class="lin-r"><details ${ROBO_FILA_ABERTA ? 'open' : ''} id="detFila"><summary>Ver a fila e o último resultado (${fila.length})</summary>
       <div class="caixa" style="max-height:320px"><table><thead><tr><th>Situação</th><th>Ação</th><th>Conta do extrato</th><th>Nº</th><th>Fornecedor</th><th class="n">Valor</th><th>Banco</th><th>Obs.</th><th></th></tr></thead>
       <tbody>${linhasFila}</tbody></table></div></details></div>` : ''}`;
   $('btnRodar').onclick = ev => pedirRobo('fila', ev.target);
+  $('btnSimular').onclick = ev => pedirRobo('fila', ev.target, true);
   $('btn477').onclick = ev => pedirRobo('477', ev.target);
   const det = $('detFila'); if (det) det.ontoggle = () => { ROBO_FILA_ABERTA = det.open; };
+  document.querySelectorAll('#robo [data-saida]').forEach(a => a.onclick = async ev => {
+    ev.preventDefault();
+    const r = await fetch('/api/conciliacao/robo/' + a.dataset.saida + '/saida'); const d = await r.json().catch(() => ({}));
+    const w = window.open('', '_blank');
+    if (!w) { toast('O navegador bloqueou a janela do relatório.', 4000); return; }
+    w.document.title = 'Relatório do robô #' + a.dataset.saida;
+    const pre = w.document.createElement('pre'); pre.style.cssText = 'white-space:pre-wrap;font:12px monospace;padding:12px';
+    pre.textContent = d.saida || '(sem relatório)'; w.document.body.appendChild(pre);
+  });
   document.querySelectorAll('#robo [data-tirar]').forEach(bt => bt.onclick = async () => {
     bt.disabled = true;
     const r = await fetch('/api/conciliacao/robo/tirar', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({id: +bt.dataset.tirar})});
