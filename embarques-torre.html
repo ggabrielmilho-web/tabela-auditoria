@@ -150,6 +150,20 @@
   .kpi-l.exp { border-bottom: 1px solid var(--border); }
   .frota-det { padding: 2px 0 8px 18px; }
   .pendente { font-size: .72rem; color: var(--text-faint); margin-top: 8px; line-height: 1.5; }
+  /* 14/12/26: cabeçalho da lista da frota e a busca */
+  .lista-frota tr.cab td { font-size: .6rem; text-transform: uppercase; letter-spacing: .08em; color: var(--text-faint); border-bottom: 1px solid var(--border); }
+  #busca { flex: 0 1 340px; padding: 7px 11px; background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; color: var(--text); font: .8rem 'DM Sans'; }
+  #busca:focus { outline: none; border-color: var(--accent); }
+  #busca-res:empty { display: none; }
+  #busca-res { margin: -4px 0 14px; border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; background: rgba(var(--realce-rgb),.02); }
+  .br-l { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; padding: 7px 0; border-bottom: 1px dashed var(--border); font-size: .78rem; }
+  .br-l:last-child { border-bottom: 0; }
+  .br-l .onde { font-weight: 600; }
+  .br-l .motivo { flex-basis: 100%; font-size: .72rem; color: var(--text-faint); }
+  .br-l button { font-size: .72rem; padding: 3px 9px; }
+  .br-nada { font-size: .78rem; color: var(--text-faint); padding: 4px 0; }
+  .lista-frota tr.flash td { animation: flash 2.4s ease-out; }
+  @keyframes flash { 0%, 40% { background: rgba(var(--accent-rgb),.28); } 100% { background: transparent; } }
 
   @media (max-width: 1100px) {
     .caixas { grid-template-columns: repeat(2, 1fr); gap: 10px; }
@@ -192,8 +206,10 @@
   <div class="bloco">
     <div class="bloco-h">
       <h2 id="h-frota">Frota agora</h2>
+      <input type="search" id="busca" placeholder="🔎 placa (carreta ou cavalo) ou motorista" autocomplete="off" spellcheck="false">
       <span class="nota">carregada/vazia pelo documento · parada/rodando pelo GPS (posição de até 12 h)</span>
     </div>
+    <div id="busca-res"></div>
     <div class="baldes" id="baldes"></div>
     <div id="baldes-det"></div>
   </div>
@@ -347,6 +363,27 @@ const ROTULO = {
                  'carregada:fora da rota': 'parada fora da rota planejada (> 15 km, ≥ 1 h)', 'carregada:desengatada': 'desengatada, sem cavalo' },
   sem_info:    { 'vazia:sem sinal': 'vazias sem GPS', 'carregada:sem sinal': 'carregadas sem GPS' },
 };
+// 14/12/26 (pedido do Gabriel): a lista na ordem da planilha do operacional — motorista, cavalo, carreta, cliente
+function situacao(c) {
+  return c.grupo === 'terceiro' ? 'terceiro · livre até ' + fmtHora(c.livre_ate)
+    : ((ROTULO[c.balde] || {})[c.grupo + ':' + c.estado] || c.estado);
+}
+function ondeEsta(c) {
+  return c.no_patio ? 'pátio ' + (c.patio || 'Rizza · Uberlândia')
+    : c.grupo === 'terceiro' && !c.posicao_atual ? 'descarregou em ' + (c.descarregou_em || '?') : (c.cidade || '');
+}
+function linhaFrota(c) {
+  return `<tr data-k="${esc(c.chave)}">
+      <td class="q">${c.motorista ? esc(c.motorista) : '<span class="faint">—</span>'}</td>
+      <td class="mono">${c.cavalo ? esc(c.cavalo) : '<span class="faint">—</span>'}</td>
+      <td><span class="placa" data-p="${esc(c.carreta)}" title="ver no mapa">${esc(c.carreta)}</span></td>
+      <td class="q">${c.cliente ? esc(c.cliente) : '<span class="faint">—</span>'}</td>
+      <td class="q dim">${c.rota ? esc(c.rota) : ''}</td>
+      <td class="dim">${esc(situacao(c))}</td>
+      <td class="dim">${esc(ondeEsta(c))}</td>
+      <td>${c.carga_id ? `<a class="lnk" href="/embarques/cargas/${c.carga_id}/mapa" target="_blank">${esc(c.carga)}</a>` : ''}</td>
+      <td class="mono dim">${c.posicao_idade_h == null ? 'sem posição' : 'há ' + fmtIdade(c.posicao_idade_h)}</td></tr>`;
+}
 function frota(d) {
   const f = d.frota;
   $('h-frota').textContent = `Frota ${d.modo === 'ao_vivo' ? 'agora' : 'à meia-noite'} · ${f.total} carretas (Frota + Agregado)`;
@@ -365,17 +402,9 @@ function frota(d) {
   $('baldes-det').innerHTML = abertos.map(b => {
     const lista = f.carretas.filter(c => c.balde === b.id)
       .sort((x, y) => (x.cidade || '').localeCompare(y.cidade || '') || x.carreta.localeCompare(y.carreta));
-    return `<div class="bloco-h" style="margin:10px 0 4px"><h2>${BALDE[b.id].k} · ${b.n}</h2></div><table class="mini">${lista.map(c => `<tr>
-      <td><span class="placa" data-p="${esc(c.carreta)}" title="ver no mapa">${esc(c.carreta)}</span></td>
-      <td class="dim">${c.grupo === 'terceiro' ? 'terceiro · livre até ' + fmtHora(c.livre_ate)
-        : esc((ROTULO[b.id] || {})[c.grupo + ':' + c.estado] || c.estado)}</td>
-      <td class="dim">${c.no_patio ? 'pátio ' + esc(c.patio || 'Rizza · Uberlândia')
-        : c.grupo === 'terceiro' && !c.posicao_atual ? 'descarregou em ' + esc(c.descarregou_em || '?') : esc(c.cidade || '')}</td>
-      <td class="mono dim">${c.cavalo ? esc(c.cavalo) : ''}</td>
-      <td class="q">${c.motorista ? esc(c.motorista) : ''}</td>
-      <td>${c.carga_id ? `<a class="lnk" href="/embarques/cargas/${c.carga_id}/mapa" target="_blank">${esc(c.carga)}</a>` : ''}</td>
-      <td class="q dim">${c.rota ? esc(c.rota) : ''}</td>
-      <td class="mono dim">${c.posicao_idade_h == null ? 'sem posição' : 'há ' + fmtIdade(c.posicao_idade_h)}</td></tr>`).join('')}</table>`;
+    return `<div class="bloco-h" style="margin:10px 0 4px"><h2>${BALDE[b.id].k} · ${b.n}</h2></div><table class="mini lista-frota">
+      <tr class="cab"><td>Motorista</td><td>Cavalo</td><td>Carreta</td><td>Cliente</td><td>Origem → destino</td><td>Situação</td><td>Onde está</td><td>Carga</td><td>Posição</td></tr>
+      ${lista.map(linhaFrota).join('')}</table>`;
   }).join('');
   document.querySelectorAll('#baldes .ver').forEach(el => el.onclick = () => {
     // um balde aberto por vez: abrir outro fecha o anterior (os 'emb:' da produtividade ficam)
@@ -487,6 +516,88 @@ const ROT_ESTADO = { 'carga': 'virou carga', 'documento emitido': 'documento emi
 const COR_EST_ORDEM = { 'carga': 'var(--green)', 'documento emitido': 'var(--accent2)', 'aguardando manifesto': 'var(--accent)',
                         'sem veículo': 'var(--yellow)', 'vencida sem documento': 'var(--red)', 'cancelada': 'var(--text-faint)' };
 
+// ── busca (14/12/26): placa ou motorista → onde está. Primeiro no que a tela já tem (baldes); o servidor completa
+// com o que NÃO está nos baldes (cavalo, terceiro, sem carga há 30 dias) e diz por quê.
+const semAcento = s => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+const limpaPl = s => semAcento(s).replace(/[^A-Z0-9]/g, '');
+const chavePl = p => { const s = limpaPl(p); return /^[A-Z]{3}[0-9]{4}$/.test(s) ? s.slice(0, 4) + 'ABCDEFGHIJ'[+s[4]] + s.slice(5) : s; };
+let BUSCA = '', BUSCA_SRV = null, BUSCA_SEQ = 0, BUSCA_TIMER = null;
+function buscaLocal(q) {
+  const s = limpaPl(q), dig = /\d/.test(s), alvo = s.length === 7 ? chavePl(s) : null, nome = semAcento(q).trim();
+  return DADOS.frota.carretas.map(c => {
+    const pelo = dig ? [['carreta', c.carreta], ['cavalo', c.cavalo]].find(([, p]) => p && (alvo ? chavePl(p) === alvo : limpaPl(p).includes(s)))
+                     : (semAcento(c.motorista).includes(nome) ? ['motorista'] : null);
+    return pelo ? { c, pelo: pelo[0] } : null;
+  }).filter(Boolean);
+}
+function mostrarNaLista(chave) {
+  const c = DADOS.frota.carretas.find(x => x.chave === chave); if (!c) return;
+  [...ABERTOS].filter(x => x.startsWith('bd:')).forEach(x => ABERTOS.delete(x));
+  ABERTOS.add('bd:' + c.balde); frota(DADOS);
+  const tr = document.querySelector(`#baldes-det tr[data-k="${CSS.escape(chave)}"]`);
+  if (tr) { tr.scrollIntoView({ behavior: 'smooth', block: 'center' }); tr.classList.remove('flash'); void tr.offsetWidth; tr.classList.add('flash'); }
+}
+function renderBusca() {
+  const el = $('busca-res');
+  if (!BUSCA || !DADOS) { el.innerHTML = ''; return; }
+  const loc = buscaLocal(BUSCA);
+  const chaves = new Set(loc.map(x => x.c.chave)), cavalos = new Set(loc.map(x => chavePl(x.c.cavalo)));
+  const linha = ({ c, pelo, nota }) => `<div class="br-l">
+      <span class="placa" data-p="${esc(c.carreta)}">${esc(c.carreta)}</span>
+      ${pelo === 'cavalo' ? `<span class="faint">cavalo <b class="mono">${esc(c.cavalo)}</b> está com esta carreta</span>` : (c.cavalo ? `<span class="faint">cavalo <span class="mono">${esc(c.cavalo)}</span></span>` : '')}
+      <span class="onde">${esc(BALDE[c.balde].k)} · ${esc(situacao(c))}${ondeEsta(c) ? ' · ' + esc(ondeEsta(c)) : ''}</span>
+      <span>${esc(c.motorista || '')}</span><span class="dim">${esc(c.cliente || '')}</span>
+      ${c.carga_id ? `<a class="lnk" href="/embarques/cargas/${c.carga_id}/mapa" target="_blank">${esc(c.carga)}</a>` : ''}
+      <span class="mono dim">${c.posicao_idade_h == null ? 'sem posição' : 'há ' + fmtIdade(c.posicao_idade_h)}</span>
+      <button class="btn-sm" data-lista="${esc(c.chave)}">mostrar na lista</button>
+      ${nota ? `<span class="motivo">${nota}</span>` : ''}</div>`;
+  const l1 = loc.slice(0, 12).map(linha).join('');
+  const srv = BUSCA_SRV && BUSCA_SRV.q === BUSCA ? BUSCA_SRV.resultados : null;
+  const novos = (srv || []).filter(r => !chaves.has(r.chave) && !(r.papel === 'cavalo' && cavalos.has(r.chave)));
+  // o servidor acha pela ÚLTIMA carga; a carreta pode estar nos baldes sem ela (vazia não tem motorista na linha)
+  const naFrota = r => DADOS.frota.carretas.find(c => r.papel === 'cavalo' ? chavePl(c.cavalo) === r.chave : c.chave === r.chave);
+  const lEm = novos.filter(naFrota).map(r => linha({ c: naFrota(r), pelo: r.papel === 'cavalo' ? 'cavalo' : 'carreta',
+    nota: r.carga ? `última carga com ${esc(r.carga.motorista || '?')}: ${esc(r.carga.numero)} · ${esc(r.carga.rota)} · ${fmtHora(r.carga.criado)}` : '' })).join('');
+  const fora = novos.filter(r => !naFrota(r));
+  const l2 = lEm + fora.map(r => {
+    const cg = r.carga, p = r.posicao;
+    const onde = p ? (p.patio ? 'pátio ' + p.patio : (p.cidade || 'posição sem cidade')) + ` · há ${fmtIdade(p.idade_h)}` + (p.via && p.via !== r.placa ? ` (GPS da carreta ${p.via})` : '') : 'sem posição em 30 dias';
+    return `<div class="br-l"><span class="mono">${esc(r.placa)}</span>${r.papel ? `<span class="faint">${esc(r.papel)}</span>` : ''}
+      <span class="onde">Fora dos baldes · ${esc(onde)}</span>
+      ${cg ? `<span>${esc(cg.motorista || '')}</span><span class="dim">${esc(cg.cliente || '')}</span>
+        <span class="dim">última carga <a class="lnk" href="/embarques/cargas/${cg.id}/mapa" target="_blank">${esc(cg.numero)}</a> · ${esc(cg.tipo)} · ${esc(cg.status)} · ${esc(cg.rota)} · ${fmtHora(cg.criado)}</span>` : ''}
+      ${p ? `<a class="lnk" href="https://www.google.com/maps?q=${p.lat},${p.lng}" target="_blank" rel="noopener">ver no Google Maps</a>` : ''}
+      <span class="motivo">${esc(r.motivo || 'tem carga de Frota/Agregado nos últimos 30 dias, mas não está nos baldes agora')}</span></div>`;
+  }).join('');
+  el.innerHTML = l1 + l2 + (loc.length > 12 ? `<div class="br-nada">+${loc.length - 12} nos baldes — refine a busca</div>` : '')
+    + (!l1 && !l2 ? `<div class="br-nada">${srv ? `Nada encontrado para “${esc(BUSCA)}” (placa com carga nos últimos 180 dias ou GPS nos últimos 30).` : 'procurando…'}</div>`
+       : (!srv ? '<div class="br-nada">procurando fora dos baldes…</div>' : ''));
+  el.querySelectorAll('[data-lista]').forEach(b => b.onclick = () => mostrarNaLista(b.dataset.lista));
+  el.querySelectorAll('.placa').forEach(b => b.onclick = () => irPara(b.dataset.p));
+}
+async function buscarServidor(q) {
+  const seq = ++BUSCA_SEQ;
+  try {
+    const t = DADOS && DADOS.modo !== 'ao_vivo' ? '&t=' + encodeURIComponent(DADOS.instante) : '';
+    const r = await fetch('/api/embarques/torre/busca?q=' + encodeURIComponent(q) + t, { credentials: 'include' });
+    const d = await r.json();
+    if (seq !== BUSCA_SEQ) return;
+    BUSCA_SRV = d.ok ? d : { q, resultados: [] };
+  } catch (e) { if (seq === BUSCA_SEQ) BUSCA_SRV = { q, resultados: [] }; }
+  renderBusca();
+}
+$('busca').addEventListener('input', () => {
+  clearTimeout(BUSCA_TIMER);
+  const q = $('busca').value.trim();
+  BUSCA = limpaPl(q).length >= 3 ? q : ''; BUSCA_SRV = null;
+  renderBusca();
+  if (BUSCA) BUSCA_TIMER = setTimeout(() => buscarServidor(BUSCA), 350);
+});
+$('busca').addEventListener('keydown', e => {
+  if (e.key === 'Escape') { $('busca').value = ''; BUSCA = ''; renderBusca(); }
+  if (e.key === 'Enter') { const loc = BUSCA && buscaLocal(BUSCA); if (loc && loc.length === 1) mostrarNaLista(loc[0].c.chave); }
+});
+
 function produtividade(d) {
   const p = d.produtividade, km = p.km_roteirizado_entregues, pt = p.pontualidade;
   const tot = km.carregado + km.vazio;
@@ -533,7 +644,7 @@ function render() {
   $('retrato').innerHTML = `📸 <b>Retrato de ${new Date(d.dia + 'T12:00').toLocaleDateString('pt-BR', {weekday: 'long', day: '2-digit', month: '2-digit'})}</b> · o estado à meia-noite, deduzido das datas de cada carga. É o que hoje sabemos daquele dia — o motor corrige datas depois, e o retrato melhora junto.`;
   $('h-agora').textContent = vivo ? 'Agora · cargas em aberto, de qualquer dia' : 'À meia-noite · cargas em aberto naquele instante';
   $('b-hoje').classList.toggle('on', vivo);
-  relogios(d); caixas(d); frota(d); excecoes(d); mapa(d); proximas(d); linhaDoTempo(d); produtividade(d);
+  relogios(d); caixas(d); frota(d); excecoes(d); mapa(d); proximas(d); linhaDoTempo(d); produtividade(d); renderBusca();
 }
 
 // mostrar = quem pediu foi a pessoa (abrir a tela, Hoje, trocar o dia): mapa girando por cima.
@@ -555,7 +666,9 @@ async function carregar(mostrar) {
   if (seq !== SEQ) return;
   fim();
   if (!d.ok) { $('sub').textContent = 'erro: ' + (d.error || r.status); return; }
+  const trocouInstante = !DADOS || DADOS.modo !== d.modo || (d.modo !== 'ao_vivo' && DADOS.instante !== d.instante);
   DADOS = d; render();
+  if (BUSCA && trocouInstante) { BUSCA_SRV = null; renderBusca(); buscarServidor(BUSCA); }
   clearTimeout(TIMER);
   if (d.modo === 'ao_vivo') TIMER = setTimeout(carregar, 60000);
 }

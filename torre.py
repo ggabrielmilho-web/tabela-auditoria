@@ -186,7 +186,7 @@ def _cargas(cur, t, retrato):
                c.data_conclusao, c.desengatada_em, c.encerrada_motivo, c.distancia_planejada_km,
                c.carreta1_placa, c.cavalo_placa, c.embarcador, c.origem_cidade,
                c.origem_latitude, c.origem_longitude, d.cidade, d.latitude, d.longitude,
-               c.atualizado_em, c.motorista_nome, c.tipo_operacao, {ag}
+               c.atualizado_em, c.motorista_nome, c.tipo_operacao, c.cliente_nome, {ag}
           FROM embarques_cargas c
           LEFT JOIN embarques_cargas_destinos d ON d.carga_id = c.id
                AND d.ordem = (SELECT MIN(ordem) FROM embarques_cargas_destinos x WHERE x.carga_id = c.id)
@@ -197,7 +197,7 @@ def _cargas(cur, t, retrato):
     """, (t, ATIVAS, ini_dia, ini_dia))
     cols = ('id', 'numero', 'status', 'criado', 'saida', 'chegada', 'conclusao', 'desengate',
             'motivo', 'km_plan', 'carreta', 'cavalo', 'embarcador', 'origem', 'olat', 'olng',
-            'destino', 'dlat', 'dlng', 'atualizado', 'motorista', 'tipo', 'agenda', 'agenda_ordem')
+            'destino', 'dlat', 'dlng', 'atualizado', 'motorista', 'tipo', 'cliente', 'agenda', 'agenda_ordem')
     out = []
     for r in cur.fetchall():
         c = dict(zip(cols, r))
@@ -509,7 +509,7 @@ def _terceiros_livres(cur, t):
     a cidade da descarga — depois de ~24 h a Insignia costuma não ter mais ponto do cavalo."""
     cur.execute("""
         SELECT c.id, c.numero, c.carreta1_placa, c.cavalo_placa, c.motorista_nome, c.criado_em,
-               c.data_conclusao, c.manifesto_origem, c.origem_cidade, d.cidade, d.uf
+               c.data_conclusao, c.manifesto_origem, c.origem_cidade, d.cidade, d.uf, c.cliente_nome
           FROM embarques_cargas c
           LEFT JOIN embarques_cargas_destinos d ON d.carga_id = c.id
                AND d.ordem = (SELECT MIN(ordem) FROM embarques_cargas_destinos x WHERE x.carga_id = c.id)
@@ -518,7 +518,7 @@ def _terceiros_livres(cur, t):
            AND c.data_conclusao > %s AND c.data_conclusao <= %s
          ORDER BY c.data_conclusao DESC""", (t - timedelta(hours=TERCEIRO_LIVRE_H), t))
     cols = ('id', 'numero', 'carreta', 'cavalo', 'motorista', 'criado', 'conclusao', 'manifesto',
-            'origem', 'destino', 'uf')
+            'origem', 'destino', 'uf', 'cliente')
     cands, vistos = [], set()
     for r in cur.fetchall():                    # a entrega mais recente de cada terceiro
         c = dict(zip(cols, r))
@@ -583,7 +583,7 @@ def _terceiros_livres(cur, t):
         descarga = f"{c['destino']}/{c['uf']}" if c['destino'] else None
         out.append({'carreta': c['carreta'] or c['cavalo'], 'chave': pl.mercosul(c['carreta'] or c['cavalo']),
                     'grupo': 'terceiro', 'estado': 'livre', 'carga': c['numero'], 'carga_id': c['id'],
-                    'cavalo': c['cavalo'], 'motorista': c['motorista'],
+                    'cavalo': c['cavalo'], 'motorista': c['motorista'], 'cliente': c['cliente'],
                     'rota': f"{c['origem'] or '?'} → {descarga or '?'}",
                     'posicao_idade_h': gps['posicao_idade_h'],
                     'via': 'cavalo' if gps['placa_gps'] == c['cavalo'] else 'carreta',
@@ -668,7 +668,7 @@ def frota(cur, t, cargas, ordens, dias=30):
         cont[(grupo, est)] += 1
         linhas.append({'carreta': rot.get(p, p), 'chave': p, 'grupo': grupo, 'estado': est, 'carga': c['numero'] if c else None,
                        'carga_id': c['id'] if c else None, 'cavalo': c['cavalo'] if c else None,
-                       'motorista': c['motorista'] if c else None,
+                       'motorista': c['motorista'] if c else None, 'cliente': c['cliente'] if c else None,
                        'rota': f"{c['origem'] or '?'} → {c['destino'] or '?'}" if c else None,
                        'posicao_idade_h': round(idade, 1) if idade is not None else None, 'via': via,
                        'lat': pos[1] if pos else None, 'lng': pos[2] if pos else None,
@@ -1062,6 +1062,100 @@ def produtividade(cur, t, ordens, frota_):
     return {'embarcadores': [{'nome': k, **v} for k, v in sorted(emb.items())],
             'km_roteirizado_entregues': km,
             'frota_agora_pct': {k: round(100 * v / tot) for k, v in tempo.items()}}
+
+
+# ── busca (14/12/26) ────────────────────────────────────────────────────────────────────────
+# Pedido do Gabriel: o operacional lê uma placa na planilha e pergunta "onde está?". A tela procura primeiro no que
+# já carregou (baldes); esta consulta cobre o que NÃO está nos baldes — cavalo (a frota é por carreta), terceiro,
+# carreta sem carga há 30 dias, placa sem carga nenhuma — e diz por quê. Só leitura.
+BUSCA_DIAS = 180               # quanto olhar para trás nas cargas
+BUSCA_GPS_H = 24 * 30          # última posição até 30 dias
+
+
+def buscar(cur, q, t, limite=8):
+    """Veículos que casam com `q` — placa inteira (as duas grafias), pedaço de placa (≥ 3 caracteres, com dígito)
+    ou nome do motorista. Cada um com a última carga, a última posição, o pátio e o motivo de não estar na frota."""
+    q = (q or '').strip()
+    s = pl.limpar(q)
+    if len(s) < 3:
+        return []
+    limpa = lambda col: f"upper(regexp_replace(coalesce({col}, ''), '[^A-Za-z0-9]', '', 'g'))"
+    por_placa = any(ch.isdigit() for ch in s)
+    if por_placa and len(s) == 7:
+        cond, args = (f"({pl.sql_chave(limpa('c.carreta1_placa'))} = %s OR {pl.sql_chave(limpa('c.cavalo_placa'))} = %s)",
+                      [pl.mercosul(s)] * 2)
+    elif por_placa:
+        cond, args = f"({limpa('c.carreta1_placa')} LIKE %s OR {limpa('c.cavalo_placa')} LIKE %s)", [f'%{s}%'] * 2
+    else:
+        cond, args = "c.motorista_nome ILIKE %s", [f'%{q}%']
+    cur.execute(f"""
+        SELECT c.id, c.numero, c.status, c.tipo_operacao, c.criado_em, c.data_conclusao, c.carreta1_placa, c.cavalo_placa,
+               c.motorista_nome, c.origem_cidade,
+               (SELECT d.cidade FROM embarques_cargas_destinos d WHERE d.carga_id = c.id ORDER BY d.ordem DESC LIMIT 1),
+               c.cliente_nome
+          FROM embarques_cargas c
+         WHERE {cond} AND c.status <> 'Cancelada' AND NOT COALESCE(c.viagem_vazia, FALSE)
+           AND c.criado_em BETWEEN %s AND %s
+         ORDER BY c.criado_em DESC LIMIT 300""", args + [t - timedelta(days=BUSCA_DIAS), t])
+    cols = ('id', 'numero', 'status', 'tipo', 'criado', 'conclusao', 'carreta', 'cavalo', 'motorista', 'origem', 'destino',
+            'cliente')
+    alvo = pl.mercosul(s) if por_placa and len(s) == 7 else None
+    veiculos, motoristas = {}, set()                        # chave Mercosul → (placa, papel, última carga)
+    for r in cur.fetchall():
+        c = dict(zip(cols, r))
+        if not por_placa:                                   # o motorista: só onde ele está AGORA (a carga mais recente)
+            m = (c['motorista'] or '').strip().upper()
+            if m in motoristas:
+                continue
+            motoristas.add(m)
+        if por_placa:
+            casou = [(p, papel) for p, papel in ((c['carreta'], 'carreta'), (c['cavalo'], 'cavalo'))
+                     if p and (pl.mercosul(p) == alvo if alvo else s in pl.limpar(p))]
+        else:                                               # pelo motorista: o conjunto da carga mais recente dele
+            casou = [(c['carreta'] or c['cavalo'], 'carreta' if c['carreta'] else 'cavalo')]
+        for p, papel in casou:
+            k = pl.mercosul(p)
+            if k and k not in veiculos:
+                veiculos[k] = (pl.limpar(p), papel, c)
+        if len(veiculos) >= limite:
+            break
+    if alvo and alvo not in veiculos:                      # placa sem carga: ainda pode ter GPS
+        veiculos[alvo] = (s, None, None)
+    patios = _patios(cur)
+    out = []
+    for k, (placa, papel, c) in list(veiculos.items())[:limite]:
+        pos = _ultima_posicao(cur, placa, t, janela_h=BUSCA_GPS_H, camada=True)
+        via = placa
+        if papel == 'cavalo' and c and c['carreta'] and c['status'] in ATIVAS:
+            # o rastreador do agregado costuma estar na CARRETA: com a carga aberta, vale a posição mais nova das duas
+            pc = _ultima_posicao(cur, c['carreta'], t, janela_h=BUSCA_GPS_H, camada=True)
+            if pc and (pos is None or pc[0] > pos[0]):
+                pos, via = pc, pl.limpar(c['carreta'])
+        patio = _patio_de(pos[1], pos[2], patios) if pos else None
+        if c is None:
+            motivo = 'nenhuma carga com esta placa em 180 dias' + ('' if pos else ' e nenhuma posição em 30 dias')
+        elif papel == 'cavalo':
+            motivo = (f"é cavalo — a frota da Torre é por carreta; na última carga ele puxava a {c['carreta']}"
+                      if c['carreta'] else 'é cavalo (truck) — a frota da Torre é por carreta')
+        elif c['tipo'] == 'Terceiro':
+            motivo = f'terceiro — a Torre só o mostra em viagem e até {TERCEIRO_LIVRE_H:.0f} h depois da entrega'
+        elif c['criado'] < t - timedelta(days=30):
+            motivo = 'sem carga há mais de 30 dias — a frota da Torre olha os últimos 30'
+        else:
+            motivo = None                                   # deveria estar nos baldes (a tela confere)
+        out.append({
+            'placa': placa, 'chave': k, 'papel': papel, 'motivo': motivo,
+            'carga': None if c is None else {
+                'id': c['id'], 'numero': c['numero'], 'status': c['status'], 'tipo': c['tipo'],
+                'motorista': c['motorista'], 'carreta': c['carreta'], 'cavalo': c['cavalo'], 'cliente': c['cliente'],
+                'rota': f"{c['origem'] or '?'} → {c['destino'] or '?'}",
+                'criado': c['criado'].isoformat() if c['criado'] else None,
+                'conclusao': c['conclusao'].isoformat() if c['conclusao'] else None},
+            'posicao': None if pos is None else {
+                'em': pos[0].isoformat(), 'idade_h': round(_h(t, pos[0]), 1), 'lat': pos[1], 'lng': pos[2],
+                'velocidade': pos[3], 'cidade': f'{pos[4]}/{pos[5]}' if pos[4] else None, 'patio': patio,
+                'via': via}})
+    return out
 
 
 # ── a consulta única ───────────────────────────────────────────────────────────────────────

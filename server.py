@@ -4720,6 +4720,28 @@ def api_embarques_torre():
         cur.close(); conn.close()
 
 
+@app.route('/api/embarques/torre/busca')
+@page_required('embarques')
+def api_embarques_torre_busca():
+    """Busca da Torre (14/12/26): placa (inteira ou pedaço) ou motorista → última carga, última posição, pátio e
+    por que o veículo não está nos baldes. `?t=` (ISO, UTC) = o instante da tela (retrato); sem ele, agora."""
+    import torre
+    from datetime import datetime
+    q = (request.args.get('q') or '').strip()[:60]
+    try:
+        t = datetime.fromisoformat(request.args['t'][:19]) if request.args.get('t') else (
+            datetime.fromisoformat(os.getenv('TORRE_AGORA')) if os.getenv('TORRE_AGORA') else datetime.utcnow())
+    except ValueError:
+        return jsonify({'ok': False, 'error': 't inválido'}), 400
+    conn = get_db(); cur = conn.cursor()
+    try:
+        return jsonify({'ok': True, 'q': q, 'resultados': torre.buscar(cur, q, t)})
+    except Exception as e:
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        cur.close(); conn.close()
+
+
 @app.route('/api/embarques/ordens')
 @page_required('embarques')
 def api_embarques_ordens():
