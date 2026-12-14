@@ -455,7 +455,7 @@ def _base_patio(cur):
 def _patios(cur):
     """(nome, lat, lng, raio_km) de cada pátio, na ordem em que são testados: PATIOS_EXTRA (raio pequeno) primeiro,
     Uberlândia (a coordenada de sempre, 3 km) por último — o Martins fica dentro dos 3 km de Uberlândia."""
-    return PATIOS_EXTRA + (('Uberlândia', *_base_patio(cur), R_PATIO_KM),)
+    return PATIOS_EXTRA + (('Rizza · Uberlândia', *_base_patio(cur), R_PATIO_KM),)
 
 
 def _patio_de(lat, lng, patios):

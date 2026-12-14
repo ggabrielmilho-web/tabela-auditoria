@@ -369,7 +369,7 @@ function frota(d) {
       <td><span class="placa" data-p="${esc(c.carreta)}" title="ver no mapa">${esc(c.carreta)}</span></td>
       <td class="dim">${c.grupo === 'terceiro' ? 'terceiro · livre até ' + fmtHora(c.livre_ate)
         : esc((ROTULO[b.id] || {})[c.grupo + ':' + c.estado] || c.estado)}</td>
-      <td class="dim">${c.no_patio ? 'pátio ' + esc(c.patio || 'Uberlândia')
+      <td class="dim">${c.no_patio ? 'pátio ' + esc(c.patio || 'Rizza · Uberlândia')
         : c.grupo === 'terceiro' && !c.posicao_atual ? 'descarregou em ' + esc(c.descarregou_em || '?') : esc(c.cidade || '')}</td>
       <td class="mono dim">${c.cavalo ? esc(c.cavalo) : ''}</td>
       <td class="q">${c.motorista ? esc(c.motorista) : ''}</td>
