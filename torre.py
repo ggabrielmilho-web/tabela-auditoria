@@ -61,7 +61,18 @@ R_PATIO_KM = 3.0                                        # pátio = Uberlândia (
 # PÁTIOS (14/12/26, pedido do Gabriel): além de Uberlândia, o pátio de Aparecida de Goiânia. Raio PRÓPRIO, medido no GPS
 # de mai–nov/26: o caminhão para a 200–400 m do ponto (22 placas) e quase nada entre 400 e 800 m; a 1,9 km e a 4 km há
 # CLIENTES (cargas com destino Aparecida descarregando por horas) — o raio de 3 km de Uberlândia os chamaria de pátio.
-PATIOS_EXTRA = (('Aparecida de Goiânia', -16.78463279846297, -49.233786295177296, 0.5),)
+# PÁTIO 2 DE UBERLÂNDIA (14/12/26): o Martins da Av. José Andraus Gassani — a carreta espera lá para descarregar e,
+# vazia, fica para carregar (controle de boca). Centro = mediana das paradas das cargas do Martins antes de sair de
+# Uberlândia (5.604 pontos, jul–out/26); 99% a até 370 m. Fica a 1,36 km da coordenada da Rizza, DENTRO dos 3 km do
+# pátio de Uberlândia: por isso os pátios extras são testados ANTES (o mais específico ganha) — sem isso continuaria
+# "pátio Uberlândia". Nenhum dos dois raios toca outro pátio.
+# MARTINS DE HIDROLÂNDIA (14/12/26, BR-153, ~11 km ao sul do pátio de Aparecida): mesma régua — mediana das paradas das
+# cargas do Martins antes de sair de Hidrolândia (4.151 pontos); as que chegam descarregam a 100–200 m do mesmo centro.
+# Paradas até 600 m (p99 = 560 m) e ninguém de 700 m a 2 km: raio 700 m. 391 placa-dia parados ali SEM carga aberta
+# (59 placas) — carreta vazia esperando carregar, o mesmo uso do Martins de Uberlândia.
+PATIOS_EXTRA = (('Martins · Uberlândia', -18.86695, -48.28818, 0.4),
+                ('Martins · Hidrolândia', -16.8808, -49.24926, 0.7),
+                ('Aparecida de Goiânia', -16.78463279846297, -49.233786295177296, 0.5))
 LIM_DOC_SEM_SAIDA_H = 12.0
 LIM_PARADA_ESTRADA_H = 4.0     # 30/11/26: era 2 h — C-2026-002785 (saiu 06:05, rodou 3h45, parou ~2h45 às 11 h: almoço/descanso)
                                # ia para "Precisa olhar" vermelho. De dia, parada só é problema a partir de 4 h — no
@@ -442,8 +453,9 @@ def _base_patio(cur):
 
 
 def _patios(cur):
-    """(nome, lat, lng, raio_km) de cada pátio: Uberlândia (a coordenada de sempre) + PATIOS_EXTRA."""
-    return (('Uberlândia', *_base_patio(cur), R_PATIO_KM),) + PATIOS_EXTRA
+    """(nome, lat, lng, raio_km) de cada pátio, na ordem em que são testados: PATIOS_EXTRA (raio pequeno) primeiro,
+    Uberlândia (a coordenada de sempre, 3 km) por último — o Martins fica dentro dos 3 km de Uberlândia."""
+    return PATIOS_EXTRA + (('Uberlândia', *_base_patio(cur), R_PATIO_KM),)
 
 
 def _patio_de(lat, lng, patios):
