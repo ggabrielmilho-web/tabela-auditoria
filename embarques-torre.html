@@ -411,8 +411,16 @@ function frota(d) {
   // lista das placas dos baldes abertos
   const abertos = f.baldes.filter(b => ABERTOS.has('bd:' + b.id) && b.n);
   $('baldes-det').innerHTML = abertos.map(b => {
-    const lista = f.carretas.filter(c => c.balde === b.id)
-      .sort((x, y) => (x.cidade || '').localeCompare(y.cidade || '') || x.carreta.localeCompare(y.carreta));
+    // Trabalhando (14/12/26, pedido do Gabriel): por CLIENTE e, dentro dele, a posição mais recente primeiro (sem
+    // posição por último); sem cliente (vazia indo coletar) no fim. Os outros baldes: por cidade, como antes.
+    // O cliente agrupa pela 1ª palavra do nome (2 se ela for curta): o mesmo cliente vem com razões sociais diferentes
+    // ("PERNOD RICARD BRASIL IND E COM" × "… E COM LTDA", "MARTINS URN-MG…" × "MARTINS COM E SERV…", "QUIMICA AMPARO LTDA CD01").
+    const idade = c => c.posicao_idade_h == null ? Infinity : c.posicao_idade_h;
+    const grupoCli = c => { const p = semAcento(c.cliente).split(/[\s.]+/).filter(Boolean); return (p[0] || '').length <= 3 ? p.slice(0, 2).join(' ') : p[0] || ''; };
+    const lista = f.carretas.filter(c => c.balde === b.id).sort(b.id === 'trabalhando'
+      ? (x, y) => (!x.cliente - !y.cliente) || grupoCli(x).localeCompare(grupoCli(y), 'pt-BR')
+                  || (idade(x) - idade(y)) || x.carreta.localeCompare(y.carreta)
+      : (x, y) => (x.cidade || '').localeCompare(y.cidade || '') || x.carreta.localeCompare(y.carreta));
     // 14/12/26: a ordem da planilha (motorista, cavalo, carreta, cliente) só no Trabalhando; os outros baldes como antes
     return `<div class="bloco-h" style="margin:10px 0 4px"><h2>${BALDE[b.id].k} · ${b.n}</h2></div><table class="mini lista-frota">
       ${b.id === 'trabalhando' ? `<tr class="cab"><td>Motorista</td><td>Cavalo</td><td>Carreta</td><td>Cliente</td><td>Origem → destino</td><td>Situação</td><td>Onde está</td><td>Carga</td><td>Posição</td></tr>
