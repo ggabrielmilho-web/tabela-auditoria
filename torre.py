@@ -475,8 +475,8 @@ def _ultima_posicao(cur, placa, t, janela_h=168, camada=False):
     # Insignia virar `todas`, a frota também tem de ler pela camada.
     if not placa:
         return None
-    fonte = f'{fontes_gps.historico(cur)} h' if camada else 'embarques_posicoes_historico'
-    cur.execute(f"""SELECT data_posicao, latitude, longitude, velocidade, cidade, uf
+    fonte = f'{fontes_gps.historico(cur)} h' if camada else 'embarques_posicoes_historico h'
+    cur.execute(f"""SELECT data_posicao, latitude, longitude, velocidade, cidade, uf, to_jsonb(h)->>'fonte'
                      FROM {fonte}
                     WHERE placa = ANY(%s) AND data_posicao BETWEEN %s AND %s
                     ORDER BY data_posicao DESC LIMIT 1""",
@@ -484,7 +484,52 @@ def _ultima_posicao(cur, placa, t, janela_h=168, camada=False):
     r = cur.fetchone()
     # cidade/uf = etiqueta da 3S: serve para MOSTRAR onde está, nunca para decidir (ela já
     # etiquetou cidade a 100+ km — as réguas usam coordenada)
-    return (r[0], float(r[1]), float(r[2]), float(r[3] or 0), r[4], r[5]) if r and r[1] is not None else None
+    # 7º campo (14/12/26): a fonte do ponto na camada ('3s', 'insignia'…); a tabela da 3S sozinha não tem a coluna
+    return (r[0], float(r[1]), float(r[2]), float(r[3] or 0), r[4], r[5], r[6] or '3s') if r and r[1] is not None else None
+
+
+def _ultima_insignia(cur, placa, t, janela_h):
+    """Último ponto da Insignia da placa que a camada do Embarques aceitaria — o MESMO filtro de escopo
+    (`fontes_gps._filtro_insignia`) e, para placa da 3S, só com o tapa-buraco ligado —, lido pelo ÍNDICE
+    (PK placa_chave, em). A união `fontes_gps.historico()` varre a tabela da Insignia a cada consulta: pela
+    frota inteira custava +2 s por atualização (medido em 14/12/26). Devolve (ponto, a placa é da 3S?)."""
+    if not placa or not fontes_gps._ativo(cur):
+        return None, False
+    da_3s = f"EXISTS (SELECT 1 FROM embarques_veiculos_rastreio v WHERE {pl.sql_chave('v.placa')} = i.placa_chave)"
+    aceita = fontes_gps._filtro_insignia('i') + (f' OR {da_3s}' if fontes_gps.buraco_ligado() else '')
+    cur.execute(f"""SELECT i.em, i.lat, i.lng, i.velocidade, {da_3s}
+                     FROM insignia_posicoes i
+                    WHERE i.placa_chave = %s AND i.em BETWEEN %s AND %s AND ({aceita})
+                    ORDER BY i.em DESC LIMIT 1""", (pl.mercosul(placa), t - timedelta(hours=janela_h), t))
+    r = cur.fetchone()
+    if not r or r[1] is None:
+        return None, False
+    return (r[0], float(r[1]), float(r[2]), float(r[3] or 0), None, None, 'insignia'), bool(r[4])
+
+
+def _ultima_posicao_embarques(cur, placa, t, janela_h=168):
+    """A última posição da placa pela régua do Embarques (`fontes_gps.atuais()`, 14/12/26, pedido do Gabriel: "lá
+    já é mesclado — se um falhar tem o outro"). Placa da 3S: a 3S, e a Insignia só se for BURACO_ATUAL_MIN mais
+    nova (tapa-buraco). Placa fora da 3S: a Insignia, dentro do escopo de produção (`todas`, conferido em 14/12/26)."""
+    p3 = _ultima_posicao(cur, placa, t, janela_h)
+    pi, da_3s = _ultima_insignia(cur, placa, t, janela_h)
+    if pi is None:
+        return p3
+    if p3 is None:
+        return pi
+    if da_3s:
+        return pi if pi[0] > p3[0] + timedelta(minutes=fontes_gps.BURACO_ATUAL_MIN) else p3
+    return pi if pi[0] > p3[0] else p3
+
+
+def _cidade_pos(cur, pos):
+    """'Cidade/UF' de uma posição: a etiqueta da 3S; ponto sem etiqueta (Insignia) pela coordenada."""
+    if not pos:
+        return None
+    if pos[4]:
+        return f'{pos[4]}/{pos[5]}'
+    m = geocoding.cidade_por_coord(pos[1], pos[2], cur.connection)
+    return f'{m[0]}/{m[1]}' if m else None
 
 
 def _doc(s):
@@ -620,12 +665,15 @@ def frota(cur, t, cargas, ordens, dias=30):
     linhas, cont = [], Counter()
     for p in carretas:
         c = ativa_por.get(p)
-        pos = _ultima_posicao(cur, p, t)
+        # 14/12/26: carreta e cavalo pela régua do Embarques (3S + Insignia, com o escopo e o tapa-buraco de produção).
+        # Antes a frota lia só a 3S — em produção o escopo é `todas` e o Embarques via o que a Torre não via.
+        pos = _ultima_posicao_embarques(cur, p, t)
         via = 'carreta'
         if (pos is None or _h(t, pos[0]) > GPS_ATUAL_H) and c and c['cavalo']:
-            pc = _ultima_posicao(cur, c['cavalo'], t, janela_h=GPS_ATUAL_H)
-            if pc:
+            pc = _ultima_posicao_embarques(cur, c['cavalo'], t, janela_h=GPS_ATUAL_H)
+            if pc and (pos is None or pc[0] > pos[0]):
                 pos, via = pc, 'cavalo'
+        camada = bool(pos) and pos[6] != '3s'           # a parada se mede na mesma camada do ponto
         idade = _h(t, pos[0]) if pos else None
         atual = idade is not None and idade <= GPS_ATUAL_H
         anda = atual and pos[3] > PARADO_KMH
@@ -664,7 +712,7 @@ def frota(cur, t, cargas, ordens, dias=30):
             km_rota = _km_da_rota(cur, c['id'], pos[1], pos[2], rotas)
             if km_rota is not None and km_rota > R_ROTA_KM:
                 est = 'fora da rota'
-        balde = _balde(cur, grupo, est, c['cavalo'] if (via == 'cavalo' and c) else p, t, c)
+        balde = _balde(cur, grupo, est, c['cavalo'] if (via == 'cavalo' and c) else p, t, c, camada)
         cont[(grupo, est)] += 1
         linhas.append({'carreta': rot.get(p, p), 'chave': p, 'grupo': grupo, 'estado': est, 'carga': c['numero'] if c else None,
                        'carga_id': c['id'] if c else None, 'cavalo': c['cavalo'] if c else None,
@@ -672,7 +720,8 @@ def frota(cur, t, cargas, ordens, dias=30):
                        'rota': f"{c['origem'] or '?'} → {c['destino'] or '?'}" if c else None,
                        'posicao_idade_h': round(idade, 1) if idade is not None else None, 'via': via,
                        'lat': pos[1] if pos else None, 'lng': pos[2] if pos else None,
-                       'cidade': (f'{pos[4]}/{pos[5]}' if pos and pos[4] else None) if atual else None,
+                       'cidade': _cidade_pos(cur, pos) if atual else None, 'fonte': pos[6] if pos else None,
+                       'camada': camada,
                        'no_patio': no_patio, 'patio': patio, 'balde': balde,
                        'km_rota': round(km_rota, 1) if km_rota is not None else None})
     # Terceiro recém-entregue entra no balde "livres" com contagem própria (grupo 'terceiro'):
@@ -698,7 +747,7 @@ def frota(cur, t, cargas, ordens, dias=30):
 BALDES = ('trabalhando', 'livres', 'olhar', 'sem_info')
 
 
-def _balde(cur, grupo, est, placa, t, c):
+def _balde(cur, grupo, est, placa, t, c, camada=False):
     if est == 'sem sinal':
         return 'sem_info'
     if grupo == 'vazia':
@@ -706,13 +755,13 @@ def _balde(cur, grupo, est, placa, t, c):
     if est == 'desengatada':
         return 'olhar'
     if est == 'fora da rota':
-        return 'olhar' if _tempo_parado(cur, placa, t) >= LIM_FORA_ROTA_H else 'trabalhando'
+        return 'olhar' if _tempo_parado(cur, placa, t, camada=camada) >= LIM_FORA_ROTA_H else 'trabalhando'
     if est == 'parada fora':
         # parada curta (almoço, posto) é viagem normal; só vira "olhar" com a MESMA régua da
         # exceção "parada na estrada" — 2 h de dia, 11 h à noite
         hora_brt = (t - BRT).hour
         limite = LIM_PARADA_NOITE_H if (hora_brt >= 22 or hora_brt < 6) else LIM_PARADA_ESTRADA_H
-        return 'olhar' if _tempo_parado(cur, placa, t) >= limite else 'trabalhando'
+        return 'olhar' if _tempo_parado(cur, placa, t, camada=camada) >= limite else 'trabalhando'
     return 'trabalhando'
 
 
@@ -874,7 +923,8 @@ def excecoes(cur, t, cargas, ordens, frota_):
             if f and f['estado'] in ('parada fora', 'fora da rota') and f['lat'] is not None:
                 # mesmo aparelho da posição (30/11/26): a linha da frota com `via` cavalo media a carreta muda
                 placa_p = f.get('placa_gps') or (c['cavalo'] if f.get('via') == 'cavalo' and c['cavalo'] else c['carreta'])
-                parada_h = _tempo_parado(cur, placa_p, t, janela_h=PARADA_JANELA_H, camada='placa_gps' in f)
+                parada_h = _tempo_parado(cur, placa_p, t, janela_h=PARADA_JANELA_H,
+                                         camada='placa_gps' in f or bool(f.get('camada')))
                 d_dst = geocoding.km_entre(f['lat'], f['lng'], float(c['dlat']), float(c['dlng'])) if c['dlat'] else None
                 d_org = geocoding.km_entre(f['lat'], f['lng'], float(c['olat']), float(c['olng'])) if c['olat'] else None
                 hora_brt = (t - BRT).hour
@@ -1124,11 +1174,11 @@ def buscar(cur, q, t, limite=8):
     patios = _patios(cur)
     out = []
     for k, (placa, papel, c) in list(veiculos.items())[:limite]:
-        pos = _ultima_posicao(cur, placa, t, janela_h=BUSCA_GPS_H, camada=True)
+        pos = _ultima_posicao_embarques(cur, placa, t, janela_h=BUSCA_GPS_H)
         via = placa
         if papel == 'cavalo' and c and c['carreta'] and c['status'] in ATIVAS:
             # o rastreador do agregado costuma estar na CARRETA: com a carga aberta, vale a posição mais nova das duas
-            pc = _ultima_posicao(cur, c['carreta'], t, janela_h=BUSCA_GPS_H, camada=True)
+            pc = _ultima_posicao_embarques(cur, c['carreta'], t, janela_h=BUSCA_GPS_H)
             if pc and (pos is None or pc[0] > pos[0]):
                 pos, via = pc, pl.limpar(c['carreta'])
         patio = _patio_de(pos[1], pos[2], patios) if pos else None
@@ -1153,8 +1203,8 @@ def buscar(cur, q, t, limite=8):
                 'conclusao': c['conclusao'].isoformat() if c['conclusao'] else None},
             'posicao': None if pos is None else {
                 'em': pos[0].isoformat(), 'idade_h': round(_h(t, pos[0]), 1), 'lat': pos[1], 'lng': pos[2],
-                'velocidade': pos[3], 'cidade': f'{pos[4]}/{pos[5]}' if pos[4] else None, 'patio': patio,
-                'via': via}})
+                'velocidade': pos[3], 'cidade': _cidade_pos(cur, pos), 'patio': patio,
+                'via': via, 'fonte': pos[6]}})
     return out
 
 

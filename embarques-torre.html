@@ -372,6 +372,12 @@ function ondeEsta(c) {
   return c.no_patio ? 'pátio ' + (c.patio || 'Rizza · Uberlândia')
     : c.grupo === 'terceiro' && !c.posicao_atual ? 'descarregou em ' + (c.descarregou_em || '?') : (c.cidade || '');
 }
+// a posição diz de onde veio (14/12/26): do cavalo quando a carreta calou, e da Insignia pela camada do Embarques
+function posTxt(c) {
+  if (c.posicao_idade_h == null) return 'sem posição';
+  return 'há ' + fmtIdade(c.posicao_idade_h) + (c.via === 'cavalo' && c.grupo !== 'terceiro' ? ' · cavalo' : '')
+    + (c.fonte && c.fonte !== '3s' ? ' · Insignia' : '');
+}
 function linhaFrota(c) {
   return `<tr data-k="${esc(c.chave)}">
       <td class="q">${c.motorista ? esc(c.motorista) : '<span class="faint">—</span>'}</td>
@@ -382,7 +388,7 @@ function linhaFrota(c) {
       <td class="dim">${esc(situacao(c))}</td>
       <td class="dim">${esc(ondeEsta(c))}</td>
       <td>${c.carga_id ? `<a class="lnk" href="/embarques/cargas/${c.carga_id}/mapa" target="_blank">${esc(c.carga)}</a>` : ''}</td>
-      <td class="mono dim">${c.posicao_idade_h == null ? 'sem posição' : 'há ' + fmtIdade(c.posicao_idade_h)}</td></tr>`;
+      <td class="mono dim">${esc(posTxt(c))}</td></tr>`;
 }
 function linhaSimples(c) {          // o formato de antes (Livres, Precisa olhar, Sem informação)
   return `<tr data-k="${esc(c.chave)}">
@@ -393,7 +399,7 @@ function linhaSimples(c) {          // o formato de antes (Livres, Precisa olhar
       <td class="q">${c.motorista ? esc(c.motorista) : ''}</td>
       <td>${c.carga_id ? `<a class="lnk" href="/embarques/cargas/${c.carga_id}/mapa" target="_blank">${esc(c.carga)}</a>` : ''}</td>
       <td class="q dim">${c.rota ? esc(c.rota) : ''}</td>
-      <td class="mono dim">${c.posicao_idade_h == null ? 'sem posição' : 'há ' + fmtIdade(c.posicao_idade_h)}</td></tr>`;
+      <td class="mono dim">${esc(posTxt(c))}</td></tr>`;
 }
 function frota(d) {
   const f = d.frota;
@@ -569,7 +575,7 @@ function renderBusca() {
       <span class="onde">${esc(BALDE[c.balde].k)} · ${esc(situacao(c))}${ondeEsta(c) ? ' · ' + esc(ondeEsta(c)) : ''}</span>
       <span>${esc(c.motorista || '')}</span><span class="dim">${esc(c.cliente || '')}</span>
       ${c.carga_id ? `<a class="lnk" href="/embarques/cargas/${c.carga_id}/mapa" target="_blank">${esc(c.carga)}</a>` : ''}
-      <span class="mono dim">${c.posicao_idade_h == null ? 'sem posição' : 'há ' + fmtIdade(c.posicao_idade_h)}</span>
+      <span class="mono dim">${esc(posTxt(c))}</span>
       <button class="btn-sm" data-lista="${esc(c.chave)}">mostrar na lista</button>
       ${nota ? `<span class="motivo">${nota}</span>` : ''}</div>`;
   const l1 = loc.slice(0, 12).map(linha).join('');
@@ -582,7 +588,7 @@ function renderBusca() {
   const fora = novos.filter(r => !naFrota(r));
   const l2 = lEm + fora.map(r => {
     const cg = r.carga, p = r.posicao;
-    const onde = p ? (p.patio ? 'pátio ' + p.patio : (p.cidade || 'posição sem cidade')) + ` · há ${fmtIdade(p.idade_h)}` + (p.via && p.via !== r.placa ? ` (GPS da carreta ${p.via})` : '') : 'sem posição em 30 dias';
+    const onde = p ? (p.patio ? 'pátio ' + p.patio : (p.cidade || 'posição sem cidade')) + ` · há ${fmtIdade(p.idade_h)}` + (p.via && p.via !== r.placa ? ` (GPS da carreta ${p.via})` : '') + (p.fonte && p.fonte !== '3s' ? ' · Insignia' : '') : 'sem posição em 30 dias';
     return `<div class="br-l"><span class="mono">${esc(r.placa)}</span>${r.papel ? `<span class="faint">${esc(r.papel)}</span>` : ''}
       <span class="onde">Fora dos baldes · ${esc(onde)}</span>
       ${cg ? `<span>${esc(cg.motorista || '')}</span><span class="dim">${esc(cg.cliente || '')}</span>
