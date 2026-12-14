@@ -369,6 +369,7 @@ function situacao(c) {
     : ((ROTULO[c.balde] || {})[c.grupo + ':' + c.estado] || c.estado);
 }
 function ondeEsta(c) {
+  if (c.oficina) return 'oficina ' + c.oficina;      // 14/12/26: só informa — o balde e a situação são os de sempre
   return c.no_patio ? 'pátio ' + (c.patio || 'Rizza · Uberlândia')
     : c.grupo === 'terceiro' && !c.posicao_atual ? 'descarregou em ' + (c.descarregou_em || '?') : (c.cidade || '');
 }
@@ -596,7 +597,7 @@ function renderBusca() {
   const fora = novos.filter(r => !naFrota(r));
   const l2 = lEm + fora.map(r => {
     const cg = r.carga, p = r.posicao;
-    const onde = p ? (p.patio ? 'pátio ' + p.patio : (p.cidade || 'posição sem cidade')) + ` · há ${fmtIdade(p.idade_h)}` + (p.via && p.via !== r.placa ? ` (GPS da carreta ${p.via})` : '') + (p.fonte && p.fonte !== '3s' ? ' · Insignia' : '') : 'sem posição em 30 dias';
+    const onde = p ? (p.oficina ? 'oficina ' + p.oficina : p.patio ? 'pátio ' + p.patio : (p.cidade || 'posição sem cidade')) + ` · há ${fmtIdade(p.idade_h)}` + (p.via && p.via !== r.placa ? ` (GPS da carreta ${p.via})` : '') + (p.fonte && p.fonte !== '3s' ? ' · Insignia' : '') : 'sem posição em 30 dias';
     return `<div class="br-l"><span class="mono">${esc(r.placa)}</span>${r.papel ? `<span class="faint">${esc(r.papel)}</span>` : ''}
       <span class="onde">Fora dos baldes · ${esc(onde)}</span>
       ${cg ? `<span>${esc(cg.motorista || '')}</span><span class="dim">${esc(cg.cliente || '')}</span>

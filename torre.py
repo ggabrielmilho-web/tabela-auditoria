@@ -73,6 +73,14 @@ R_PATIO_KM = 3.0                                        # pátio = Uberlândia (
 PATIOS_EXTRA = (('Martins · Uberlândia', -18.86695, -48.28818, 0.4),
                 ('Martins · Hidrolândia', -16.8808, -49.24926, 0.7),
                 ('Aparecida de Goiânia', -16.78463279846297, -49.233786295177296, 0.5))
+# OFICINAS (14/12/26, lista da manutenção): SÓ INFORMAM onde o veículo está — o "Onde está" diz "oficina X"; balde e
+# situação ficam os de sempre (decisão do Gabriel: um balde próprio fica para depois). Coordenada do Google pelo endereço
+# (ROOFTOP); raio de 100 m e só com o veículo PARADO — a Av. José Andraus Gassani é a do Martins e da Rizza, e passar na
+# porta não é estar na oficina. As duas ficam dentro dos 3 km do pátio da Rizza (Posto de Molas a ~470 m dele): o GPS de
+# ago–out/26 mostra paradas a até 100 m do Posto (15–18 placas) e o pátio da Rizza a partir de ~400 m; na Mecânica União
+# quase nada (a 3S rastreia a carreta e quem vai à mecânica é o cavalo — com a Insignia o cavalo agora aparece).
+OFICINAS = (('Posto de Molas Nova Esperança', -18.8715155, -48.2978362, 0.1),     # Av. José Andraus Gassani, 4990
+            ('Mecânica União', -18.8688599, -48.2937543, 0.1))                   # R. Afonso Egídio de Souza, 167
 LIM_DOC_SEM_SAIDA_H = 12.0
 LIM_PARADA_ESTRADA_H = 4.0     # 30/11/26: era 2 h — C-2026-002785 (saiu 06:05, rodou 3h45, parou ~2h45 às 11 h: almoço/descanso)
                                # ia para "Precisa olhar" vermelho. De dia, parada só é problema a partir de 4 h — no
@@ -458,6 +466,16 @@ def _patios(cur):
     return PATIOS_EXTRA + (('Rizza · Uberlândia', *_base_patio(cur), R_PATIO_KM),)
 
 
+def _oficina_de(pos):
+    """Nome da oficina em que o veículo está PARADO, ou None (só informa — não muda balde nem situação)."""
+    if not pos or pos[3] > PARADO_KMH:
+        return None
+    for nome, la, lo, r in OFICINAS:
+        if geocoding.km_entre(pos[1], pos[2], la, lo) <= r:
+            return nome
+    return None
+
+
 def _patio_de(lat, lng, patios):
     """Nome do pátio em que a posição está, ou None."""
     for nome, la, lo, r in patios:
@@ -730,6 +748,7 @@ def frota(cur, t, cargas, ordens, dias=30):
                        'cidade': _cidade_pos(cur, pos) if atual else None, 'fonte': pos[6] if pos else None,
                        'camada': camada,
                        'no_patio': no_patio, 'patio': patio, 'balde': balde,
+                       'oficina': _oficina_de(pos) if atual else None,
                        'km_rota': round(km_rota, 1) if km_rota is not None else None})
     # Terceiro recém-entregue entra no balde "livres" com contagem própria (grupo 'terceiro'):
     # `total` e `por_estado` seguem sendo a NOSSA frota (Frota + Agregado).
@@ -738,7 +757,8 @@ def frota(cur, t, cargas, ordens, dias=30):
     baldes = {b: Counter() for b in BALDES}
     for l in todas:
         baldes[l['balde']][l['grupo'] + ':' + l['estado']] += 1
-    livres_cidade = Counter(f"{l['patio']} (pátio)" if l['no_patio'] else (l['cidade'] or 'sem cidade')
+    livres_cidade = Counter(f"oficina {l['oficina']}" if l.get('oficina') else
+                            f"{l['patio']} (pátio)" if l['no_patio'] else (l['cidade'] or 'sem cidade')
                             for l in todas if l['balde'] == 'livres')
     return {'total': len(carretas), 'terceiros_livres': len(terceiros),
             'por_estado': [{'grupo': g, 'estado': e, 'n': n} for (g, e), n in sorted(cont.items())],
@@ -1210,7 +1230,7 @@ def buscar(cur, q, t, limite=8):
                 'conclusao': c['conclusao'].isoformat() if c['conclusao'] else None},
             'posicao': None if pos is None else {
                 'em': pos[0].isoformat(), 'idade_h': round(_h(t, pos[0]), 1), 'lat': pos[1], 'lng': pos[2],
-                'velocidade': pos[3], 'cidade': _cidade_pos(cur, pos), 'patio': patio,
+                'velocidade': pos[3], 'cidade': _cidade_pos(cur, pos), 'patio': patio, 'oficina': _oficina_de(pos),
                 'via': via, 'fonte': pos[6]}})
     return out
 
