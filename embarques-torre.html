@@ -384,6 +384,17 @@ function linhaFrota(c) {
       <td>${c.carga_id ? `<a class="lnk" href="/embarques/cargas/${c.carga_id}/mapa" target="_blank">${esc(c.carga)}</a>` : ''}</td>
       <td class="mono dim">${c.posicao_idade_h == null ? 'sem posição' : 'há ' + fmtIdade(c.posicao_idade_h)}</td></tr>`;
 }
+function linhaSimples(c) {          // o formato de antes (Livres, Precisa olhar, Sem informação)
+  return `<tr data-k="${esc(c.chave)}">
+      <td><span class="placa" data-p="${esc(c.carreta)}" title="ver no mapa">${esc(c.carreta)}</span></td>
+      <td class="dim">${esc(situacao(c))}</td>
+      <td class="dim">${esc(ondeEsta(c))}</td>
+      <td class="mono dim">${c.cavalo ? esc(c.cavalo) : ''}</td>
+      <td class="q">${c.motorista ? esc(c.motorista) : ''}</td>
+      <td>${c.carga_id ? `<a class="lnk" href="/embarques/cargas/${c.carga_id}/mapa" target="_blank">${esc(c.carga)}</a>` : ''}</td>
+      <td class="q dim">${c.rota ? esc(c.rota) : ''}</td>
+      <td class="mono dim">${c.posicao_idade_h == null ? 'sem posição' : 'há ' + fmtIdade(c.posicao_idade_h)}</td></tr>`;
+}
 function frota(d) {
   const f = d.frota;
   $('h-frota').textContent = `Frota ${d.modo === 'ao_vivo' ? 'agora' : 'à meia-noite'} · ${f.total} carretas (Frota + Agregado)`;
@@ -402,9 +413,10 @@ function frota(d) {
   $('baldes-det').innerHTML = abertos.map(b => {
     const lista = f.carretas.filter(c => c.balde === b.id)
       .sort((x, y) => (x.cidade || '').localeCompare(y.cidade || '') || x.carreta.localeCompare(y.carreta));
+    // 14/12/26: a ordem da planilha (motorista, cavalo, carreta, cliente) só no Trabalhando; os outros baldes como antes
     return `<div class="bloco-h" style="margin:10px 0 4px"><h2>${BALDE[b.id].k} · ${b.n}</h2></div><table class="mini lista-frota">
-      <tr class="cab"><td>Motorista</td><td>Cavalo</td><td>Carreta</td><td>Cliente</td><td>Origem → destino</td><td>Situação</td><td>Onde está</td><td>Carga</td><td>Posição</td></tr>
-      ${lista.map(linhaFrota).join('')}</table>`;
+      ${b.id === 'trabalhando' ? `<tr class="cab"><td>Motorista</td><td>Cavalo</td><td>Carreta</td><td>Cliente</td><td>Origem → destino</td><td>Situação</td><td>Onde está</td><td>Carga</td><td>Posição</td></tr>
+      ${lista.map(linhaFrota).join('')}` : lista.map(linhaSimples).join('')}</table>`;
   }).join('');
   document.querySelectorAll('#baldes .ver').forEach(el => el.onclick = () => {
     // um balde aberto por vez: abrir outro fecha o anterior (os 'emb:' da produtividade ficam)
