@@ -389,7 +389,7 @@
   .lib-ativo { color: var(--green-txt); font-size: .76rem; padding: 8px 4px 2px; line-height: 1.45; }
   .blq-form label input[type=date] { width: auto; margin-left: 4px; }
   .cx-lista { overflow-x: auto; border: 1px solid var(--border); border-radius: 11px; }
-  .cx-cab, .cx-c { display: grid; grid-template-columns: 16px minmax(150px,1fr) minmax(150px,1.1fr) 92px minmax(260px,2.4fr) 100px 128px; gap: 12px; align-items: center; min-width: 1000px; }
+  .cx-cab, .cx-c { display: grid; grid-template-columns: 16px minmax(150px,1fr) 64px minmax(150px,1.1fr) 92px minmax(260px,2.4fr) 100px 128px; gap: 12px; align-items: center; min-width: 1076px; }
   .cx-cab { font-size: .6rem; text-transform: uppercase; letter-spacing: .08em; color: var(--text-faint); padding: 8px 12px; border-bottom: 1px solid var(--border); }
   .cx-c { width: 100%; background: none; border: 0; border-bottom: 1px solid var(--border); padding: 9px 12px; color: var(--text); font: .78rem 'DM Sans'; text-align: left; cursor: pointer; }
   .cx-c:hover, .cx-e:hover, .cx-oks:hover { background: rgba(var(--text-dim-rgb),.05); }
@@ -1126,7 +1126,7 @@ function renderCxLista() {
   const soma = lista.reduce((t, x) => t + x.s.valor, 0);
   $('#cxLista').innerHTML = `${motHtml}
     <p class="resumo-linha"><b>${lista.length}</b> ${f === 'todos' ? (lista.length === 1 ? 'saldo pendente' : 'saldos pendentes') : (lista.length === 1 ? 'saldo · ' : 'saldos · ') + tit(f).toLowerCase()} · <b>${brlT(soma, 0)}</b> · clique na linha para abrir os CT-e</p>
-    ${lista.length ? `<div class="cx-lista"><div class="cx-cab"><span></span><span>CTRB</span><span>Cliente</span><span>CT-e ok</span><span>Situação</span><span class="n">Saldo</span><span>SSW → automação</span></div>
+    ${lista.length ? `<div class="cx-lista"><div class="cx-cab"><span></span><span>CTRB</span><span>Emissão</span><span>Cliente</span><span>CT-e ok</span><span>Situação</span><span class="n">Saldo</span><span>SSW → automação</span></div>
       ${lista.slice(0, lim).map(x => cxLinha(x.s, x.g)).join('')}</div>
       ${lista.length > lim ? `<button class="btn-sm ver-mais" data-cxmais="1">Mostrar mais ${Math.min(200, lista.length - lim)}</button>` : ''}`
       : '<div class="vazio-v">Nenhum saldo com esse filtro.</div>'}`;
@@ -1157,6 +1157,7 @@ function cxLinha(s, g) {
   const txt = cxTexto(s, g);
   return `<div class="cx-cw ${ab ? 'aberto' : ''}"><button class="cx-c" data-cxc="${esc(k)}" aria-expanded="${ab}"><span class="car">▸</span>
     <span class="mono">${esc(s.ctrb)} ${tipoChip(s.tipo)}<small>${esc(s.favorecido || '—')}</small></span>
+    <span class="cx-dt">${diaAno(s.emissao)}</span>
     <span class="cx-cli">${esc(s.clientes[0] || '—')}${s.n_clientes > 1 ? `<small>+${s.n_clientes - 1} cliente(s)</small>` : ''}</span>
     <span class="cx-ok"><span class="cx-bar"><i style="width:${pct.toFixed(0)}%"></i></span><small>${n ? `${s.n_ok} de ${n}` : 'nenhum CT-e'}</small></span>
     <span class="cx-t">${cpsHtml(CX_NIV[g], g === 'ok7' && s._corte ? 'Liberado · depois do corte' : CX_TXT[g])} ${esc(txt)}${g !== 'manual' && piores.length > 1 ? `<small>+${piores.length - 1} CT-e ${piores.length > 2 ? 'assim' : 'assim'}</small>` : ''}</span>
