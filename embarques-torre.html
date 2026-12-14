@@ -423,9 +423,16 @@ function frota(d) {
     // O cliente agrupa pela 1ª palavra do nome (2 se ela for curta): o mesmo cliente vem com razões sociais diferentes
     // ("PERNOD RICARD BRASIL IND E COM" × "… E COM LTDA", "MARTINS URN-MG…" × "MARTINS COM E SERV…", "QUIMICA AMPARO LTDA CD01").
     const idade = c => c.posicao_idade_h == null ? Infinity : c.posicao_idade_h;
+    const ordLugar = c => c.no_patio ? 0 : (ondeEsta(c) ? 1 : 2);
+    const lugarCh = c => semAcento(ondeEsta(c).replace(/^descarregou em /, ''));   // o terceiro fica junto da cidade
     const grupoCli = c => { const p = semAcento(c.cliente).split(/[\s.]+/).filter(Boolean); return (p[0] || '').length <= 3 ? p.slice(0, 2).join(' ') : p[0] || ''; };
     const lista = f.carretas.filter(c => c.balde === b.id).sort(b.id === 'trabalhando'
       ? (x, y) => (!x.cliente - !y.cliente) || grupoCli(x).localeCompare(grupoCli(y), 'pt-BR')
+                  || (idade(x) - idade(y)) || x.carreta.localeCompare(y.carreta)
+      : b.id === 'livres'
+      // Livres (14/12/26): por ONDE ESTÁ — os pátios primeiro (cada um junto), depois as cidades, sem local por último;
+      // dentro do lugar, a posição mais recente primeiro
+      ? (x, y) => (ordLugar(x) - ordLugar(y)) || lugarCh(x).localeCompare(lugarCh(y), 'pt-BR')
                   || (idade(x) - idade(y)) || x.carreta.localeCompare(y.carreta)
       : (x, y) => (x.cidade || '').localeCompare(y.cidade || '') || x.carreta.localeCompare(y.carreta));
     // 14/12/26: a ordem da planilha (motorista, cavalo, carreta, cliente) só no Trabalhando; os outros baldes como antes
