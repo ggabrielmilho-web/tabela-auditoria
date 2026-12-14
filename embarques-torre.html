@@ -381,6 +381,7 @@ function posTxt(c) {
 function linhaFrota(c) {
   return `<tr data-k="${esc(c.chave)}">
       <td class="q">${c.motorista ? esc(c.motorista) : '<span class="faint">—</span>'}</td>
+      <td class="dim">${c.tipo ? esc(c.tipo) : '<span class="faint">—</span>'}</td>
       <td class="mono">${c.cavalo ? esc(c.cavalo) : '<span class="faint">—</span>'}</td>
       <td><span class="placa" data-p="${esc(c.carreta)}" title="ver no mapa">${esc(c.carreta)}</span></td>
       <td class="q">${c.cliente ? esc(c.cliente) : '<span class="faint">—</span>'}</td>
@@ -429,7 +430,7 @@ function frota(d) {
       : (x, y) => (x.cidade || '').localeCompare(y.cidade || '') || x.carreta.localeCompare(y.carreta));
     // 14/12/26: a ordem da planilha (motorista, cavalo, carreta, cliente) só no Trabalhando; os outros baldes como antes
     return `<div class="bloco-h" style="margin:10px 0 4px"><h2>${BALDE[b.id].k} · ${b.n}</h2></div><table class="mini lista-frota">
-      ${b.id === 'trabalhando' ? `<tr class="cab"><td>Motorista</td><td>Cavalo</td><td>Carreta</td><td>Cliente</td><td>Origem → destino</td><td>Situação</td><td>Onde está</td><td>Carga</td><td>Posição</td></tr>
+      ${b.id === 'trabalhando' ? `<tr class="cab"><td>Motorista</td><td>Vínculo</td><td>Cavalo</td><td>Carreta</td><td>Cliente</td><td>Origem → destino</td><td>Situação</td><td>Onde está</td><td>Carga</td><td>Posição</td></tr>
       ${lista.map(linhaFrota).join('')}` : `<tr class="cab"><td>Carreta</td><td>Situação</td><td>Onde está</td><td>Cavalo</td><td>Motorista</td><td>Carga</td><td>Origem → destino</td><td>Posição</td></tr>
       ${lista.map(linhaSimples).join('')}`}</table>`;
   }).join('');

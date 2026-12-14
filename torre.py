@@ -628,7 +628,7 @@ def _terceiros_livres(cur, t):
         descarga = f"{c['destino']}/{c['uf']}" if c['destino'] else None
         out.append({'carreta': c['carreta'] or c['cavalo'], 'chave': pl.mercosul(c['carreta'] or c['cavalo']),
                     'grupo': 'terceiro', 'estado': 'livre', 'carga': c['numero'], 'carga_id': c['id'],
-                    'cavalo': c['cavalo'], 'motorista': c['motorista'], 'cliente': c['cliente'],
+                    'cavalo': c['cavalo'], 'motorista': c['motorista'], 'cliente': c['cliente'], 'tipo': 'Terceiro',
                     'rota': f"{c['origem'] or '?'} → {descarga or '?'}",
                     'posicao_idade_h': gps['posicao_idade_h'],
                     'via': 'cavalo' if gps['placa_gps'] == c['cavalo'] else 'carreta',
@@ -646,13 +646,19 @@ def frota(cur, t, cargas, ordens, dias=30):
     abrir Terceiro, a carreta do terceiro entrou aqui como se fosse nossa: em viagem, "sem sinal"
     (a 3S não a vê; C-2026-001407 e C-001417 no dump de 08/10, com a Insignia tendo posição do
     cavalo de ~50 min antes); depois da entrega, 30 dias contando como carreta "livre"."""
-    cur.execute("""SELECT carreta1_placa, MAX(criado_em) FROM embarques_cargas
+    # o tipo da carga MAIS NOVA de cada grafia (14/12/26: coluna Vínculo — a carreta vazia não tem carga ativa)
+    cur.execute("""SELECT carreta1_placa, MAX(criado_em),
+                           (ARRAY_AGG(tipo_operacao ORDER BY criado_em DESC))[1] FROM embarques_cargas
                     WHERE carreta1_placa IS NOT NULL AND carreta1_placa <> ''
                       AND tipo_operacao IN ('Frota', 'Agregado')
                       AND NOT COALESCE(viagem_vazia, FALSE) AND criado_em BETWEEN %s AND %s
                     GROUP BY 1 ORDER BY 2 DESC""",
                 (t - timedelta(days=dias), t))
-    cruas = [r[0] for r in cur.fetchall()]
+    linhas_c = cur.fetchall()
+    cruas = [r[0] for r in linhas_c]
+    tipo_ultimo = {}
+    for r in linhas_c:                                      # já vem da mais nova para a mais velha
+        tipo_ultimo.setdefault(pl.mercosul(r[0]), r[2])
     # chave Mercosul junta as duas grafias; o que se MOSTRA é a placa da carga (a do SSW) —
     # a chave convertida é uma placa que não existe (GZQ3A80 para a GZQ3080, 03/10/2026)
     rot = pl.rotulos(cruas)
@@ -717,6 +723,7 @@ def frota(cur, t, cargas, ordens, dias=30):
         linhas.append({'carreta': rot.get(p, p), 'chave': p, 'grupo': grupo, 'estado': est, 'carga': c['numero'] if c else None,
                        'carga_id': c['id'] if c else None, 'cavalo': c['cavalo'] if c else None,
                        'motorista': c['motorista'] if c else None, 'cliente': c['cliente'] if c else None,
+                       'tipo': c['tipo'] if c else tipo_ultimo.get(p),
                        'rota': f"{c['origem'] or '?'} → {c['destino'] or '?'}" if c else None,
                        'posicao_idade_h': round(idade, 1) if idade is not None else None, 'via': via,
                        'lat': pos[1] if pos else None, 'lng': pos[2] if pos else None,
