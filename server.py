@@ -183,7 +183,8 @@ PAGINAS_VALIDAS = {'auditoria', 'tarifas', 'embarques', 'reuniao', 'dre',
                    'rh_admissoes', 'acompanhamento', 'consumo', 'cais', 'manutencao',
                    'conciliacao',               # 11/12/2026: conciliação bancária (OFX × 456)
                    'pagamentos_ctrb_liberar',   # 08/12/2026: não é aba — a flag dos botões de liberar exceção / 7 dias
-                   'pagamentos_ctrb_475'}       # 09/12/2026: não é aba — a flag dos botões que rodam a 475 no SSW
+                   'pagamentos_ctrb_475',       # 09/12/2026: não é aba — a flag dos botões que rodam a 475 no SSW
+                   'frota_completa'}            # 14/12/2026: não é aba — a Frota completa da Torre (detalhe e status)
 # O de-para aba → rota e a ordem de preferência viviam aqui para escolher em qual
 # aba o usuário caía no login. Não existem mais: quem escolhe é ele, na /inicio.
 # As rotas de cada aba são declaradas uma vez só, no `ABAS` do nav-perms.js.
@@ -4713,7 +4714,7 @@ def api_embarques_torre():
         agora = datetime.fromisoformat(os.getenv('TORRE_AGORA'))
     conn = get_db(); cur = conn.cursor()
     try:
-        return jsonify({'ok': True, **torre.montar(cur, dia=dia, agora=agora)})
+        return jsonify({'ok': True, 'pode_frota_completa': _pode_frota_completa(), **torre.montar(cur, dia=dia, agora=agora)})
     except Exception as e:
         return jsonify({'ok': False, 'error': str(e)}), 500
     finally:
@@ -4737,6 +4738,87 @@ def api_embarques_torre_busca():
     try:
         return jsonify({'ok': True, 'q': q, 'resultados': torre.buscar(cur, q, t)})
     except Exception as e:
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        cur.close(); conn.close()
+
+
+def _pode_frota_completa():
+    """14/12/2026 (Gabriel: "somente quem a gente liberar acesso no adm"): a aba Frota completa da Torre, o 2º nível e
+    o status manual — admin ou quem tem a flag `frota_completa` (Admin → abas)."""
+    return session.get('role') == 'admin' or 'frota_completa' in (session.get('paginas_permitidas') or [])
+
+
+@app.route('/api/embarques/torre/frota-completa')
+@page_required('embarques')
+def api_embarques_torre_frota_completa():
+    """Aba Frota completa da Torre: todas as carretas da Rizza, sempre, na
+    mesma régua da Torre (`torre.frota_completa`). `?dia=` e `TORRE_AGORA` como em /api/embarques/torre."""
+    import torre
+    from datetime import date as _date, datetime
+    dia = None
+    try:
+        if request.args.get('dia'):
+            dia = _date.fromisoformat(request.args.get('dia'))
+    except ValueError:
+        return jsonify({'ok': False, 'error': 'dia inválido'}), 400
+    if not _pode_frota_completa():
+        return jsonify({'ok': False, 'error': 'Acesso negado (Admin → Torre: Frota completa)'}), 403
+    agora = datetime.fromisoformat(os.getenv('TORRE_AGORA')) if os.getenv('TORRE_AGORA') else None
+    conn = get_db(); cur = conn.cursor()
+    try:
+        return jsonify({'ok': True, **torre.frota_completa(cur, dia=dia, agora=agora)})
+    except Exception as e:
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        cur.close(); conn.close()
+
+
+@app.route('/api/embarques/torre/carreta')
+@page_required('embarques')
+def api_embarques_torre_carreta():
+    """2º nível da Frota completa: últimas cargas da carreta (`?placa=`) com manifesto, CTRB, coleta e CTRC, mais o
+    histórico de anotações e de status. `?t=` (ISO, UTC) no retrato; `TORRE_AGORA` como no resto da Torre."""
+    import torre
+    from datetime import datetime
+    if not _pode_frota_completa():
+        return jsonify({'ok': False, 'error': 'Acesso negado'}), 403
+    try:
+        t = datetime.fromisoformat(request.args.get('t') or os.getenv('TORRE_AGORA') or datetime.utcnow().isoformat())
+    except ValueError:
+        return jsonify({'ok': False, 'error': 't inválido'}), 400
+    conn = get_db(); cur = conn.cursor()
+    try:
+        return jsonify({'ok': True, **torre.detalhe_carreta(cur, request.args.get('placa') or '', t)})
+    except ValueError as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+    except Exception as e:
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    finally:
+        cur.close(); conn.close()
+
+
+@app.route('/api/embarques/torre/status', methods=['POST'])
+@page_required('embarques')
+def api_embarques_torre_status():
+    """Marca (ou tira, com status vazio) o status manual da carreta: {placa, status, obs}. Sai sozinho quando a
+    carreta se afasta ou entra numa carga nova (`torre.marcar_status`)."""
+    import torre
+    from datetime import datetime
+    if not _pode_frota_completa():
+        return jsonify({'ok': False, 'error': 'Acesso negado'}), 403
+    d = request.get_json(silent=True) or {}
+    conn = get_db(); cur = conn.cursor()
+    try:
+        agora = datetime.fromisoformat(os.getenv('TORRE_AGORA')) if os.getenv('TORRE_AGORA') else None
+        r = torre.marcar_status(cur, d.get('placa') or '', d.get('status') or '', d.get('obs') or '', session.get('nome'), agora)
+        conn.commit()
+        return jsonify({'ok': True, **r})
+    except ValueError as e:
+        conn.rollback()
+        return jsonify({'ok': False, 'error': str(e)}), 400
+    except Exception as e:
+        conn.rollback()
         return jsonify({'ok': False, 'error': str(e)}), 500
     finally:
         cur.close(); conn.close()

@@ -179,6 +179,51 @@
   .hist-caixa td { padding: 6px 6px; border-bottom: 1px dashed var(--border); vertical-align: top; }
   .hist-caixa tr.cab td { font-size: .6rem; text-transform: uppercase; letter-spacing: .08em; color: var(--text-faint); border-bottom: 1px solid var(--border); }
   .hist-caixa .vale { color: var(--green); font-weight: 600; }
+  /* 14/12/26: aba Frota completa — a lista fixa (a "planilha") das carretas */
+  .abas { display: flex; gap: 6px; margin: -6px 0 14px; }
+  .aba { background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; padding: 7px 16px; color: var(--text-dim); font: 600 .8rem 'DM Sans'; cursor: pointer; }
+  .aba:hover, .aba.on { border-color: var(--accent); color: var(--accent); }
+  .fc-filtros { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-bottom: 12px; font-size: .74rem; color: var(--text-faint); }
+  .fc-filtros .grp { display: inline-flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+  .fc-filtros .btn-sm b { font-family: 'JetBrains Mono'; font-weight: 600; margin-left: 3px; }
+  #fc-q { flex: 0 1 340px; padding: 7px 11px; background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; color: var(--text); font: .8rem 'DM Sans'; }
+  #fc-q:focus { outline: none; border-color: var(--accent); }
+  .fc-caixa { overflow: auto; max-height: calc(100vh - 170px); border: 1px solid var(--border); border-radius: 10px; margin: 0 0 20px; background: var(--surface); }
+  .fc-caixa table { border-collapse: collapse; }
+  .fc-caixa thead th { position: sticky; top: 0; z-index: 2; background: var(--surface); text-align: left; font-weight: 600; padding: 7px 6px;
+                       font-size: .6rem; text-transform: uppercase; letter-spacing: .08em; color: var(--text-faint); border-bottom: 1px solid var(--border); cursor: pointer; user-select: none; white-space: nowrap; }
+  .fc-caixa thead th:hover, .fc-caixa thead th.ord { color: var(--accent); }
+  .fc-caixa td { vertical-align: top; }
+  .bd { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--text-faint); }
+  .bd.trabalhando { background: var(--accent); } .bd.livres { background: var(--green); } .bd.olhar { background: var(--red); } .bd.sem_info { background: var(--gray-escuro); }
+  .mapa-lnk { text-decoration: none; margin-left: 4px; font-size: .72rem; opacity: .7; }
+  .mapa-lnk:hover { opacity: 1; }
+  .seta-l { display: inline-block; width: 12px; color: var(--text-faint); font-size: .7rem; }
+  .fc-caixa tr.lin:hover .seta-l, .fc-caixa tr.lin.aberta .seta-l { color: var(--accent); }
+  .fc-caixa td.va small { white-space: nowrap; }
+  .prev { white-space: nowrap; color: var(--text-dim); } .prev.atras { color: var(--red); font-weight: 600; }
+  .fc-vazio { padding: 14px; color: var(--text-faint); font-size: .78rem; }
+  /* 2º nível, status manual e mapa seco (14/12/26) */
+  .fc-caixa tbody tr.lin { cursor: pointer; }
+  .fc-caixa tbody tr.lin:hover td { background: rgba(var(--accent-rgb),.05); }
+  .fc-caixa tbody tr.lin.aberta td { background: rgba(var(--accent-rgb),.08); }
+  .fc-caixa tr.det > td { padding: 0; background: rgba(var(--realce-rgb),.025); white-space: normal; cursor: default; }
+  .det-in { position: sticky; left: 0; box-sizing: border-box; width: var(--fc-w, 100%); padding: 12px 16px 16px; border-left: 3px solid var(--accent); }
+  .det-topo { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; font-size: .76rem; color: var(--text-dim); margin: 12px 0 10px; }
+  .det-topo b { color: var(--text); font-family: 'JetBrains Mono'; font-weight: 600; }
+  .det-grade { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 12px; }
+  .det-grade h3, .det-in h3 { font-size: .6rem; text-transform: uppercase; letter-spacing: .08em; color: var(--text-faint); margin: 0 0 4px; font-weight: 700; }
+  .det-tab { width: 100%; border-collapse: collapse; font-size: .72rem; }
+  .det-tab td { padding: 4px 6px; border-bottom: 1px dashed var(--border); white-space: nowrap; vertical-align: top; }
+  .det-tab td.q { white-space: normal; }
+  .det-tab tr.cab td { font-size: .58rem; text-transform: uppercase; letter-spacing: .08em; color: var(--text-faint); border-bottom: 1px solid var(--border); }
+  .st-ed { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .st-ed select, .st-ed input { padding: 5px 8px; background: var(--surface2); border: 1px solid var(--border); border-radius: 6px; color: var(--text); font: .76rem 'DM Sans'; }
+  .st-ed input { width: 240px; }
+  .st-man { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 5px; font-size: .68rem; font-weight: 700; color: var(--orange); border: 1px solid var(--orange); white-space: nowrap; }
+  .onde-lnk { color: inherit; text-decoration: none; border-bottom: 1px dotted var(--text-faint); cursor: pointer; }
+  .onde-lnk:hover { color: var(--accent); border-bottom-color: var(--accent); }
+  #mapa-seco-mapa { height: min(60vh, 520px); border-radius: 10px; margin-top: 8px; }
   @keyframes flash { 0%, 40% { background: rgba(var(--accent-rgb),.28); } 100% { background: transparent; } }
 
   @media (max-width: 1100px) {
@@ -190,6 +235,13 @@
 </style>
 </head>
 <body>
+<div id="mapa-seco" class="hist-fundo" hidden>
+  <div class="hist-caixa" style="width:min(980px,94vw);max-height:none;overflow:visible">
+    <div class="hist-cab"><b id="ms-tit">Mapa</b><span><a class="btn-sm" id="ms-google" target="_blank" style="text-decoration:none;margin-right:6px">Google Maps ↗</a><button class="btn-sm" id="ms-fechar" title="fechar (Esc)">✕</button></span></div>
+    <div class="nota" id="ms-sub" style="font-size:.74rem;color:var(--text-faint)"></div>
+    <div id="mapa-seco-mapa"></div>
+  </div>
+</div>
 <div id="hist-anot" class="hist-fundo" hidden>
   <div class="hist-caixa" role="dialog" aria-modal="true" aria-labelledby="hist-tit">
     <div class="hist-cab"><b id="hist-tit">Anotações</b><button class="btn-sm" id="hist-fechar" title="fechar (Esc)">✕</button></div>
@@ -209,6 +261,11 @@
       <input type="date" id="f-dia" title="Retrato de um dia anterior">
       <span data-nav-menu data-nav-style="btn-wrap" data-nav-active="torre"></span>
     </div>
+  </div>
+
+  <div class="abas" id="abas" hidden>
+    <button class="aba on" data-aba="torre">🛰️ Torre</button>
+    <button class="aba" data-aba="frota" title="todas as carretas, sempre, na mesma ordem — como a planilha">🚛 Frota completa</button>
   </div>
 
   <div id="corpo"><!-- o que fica apagado com o mapa girando enquanto o dia escolhido chega -->
@@ -271,6 +328,19 @@
     <div class="prod" id="prod"></div>
   </div>
   </div><!-- #corpo -->
+
+  <!-- FROTA COMPLETA (14/12/26) -->
+  <div id="fc" hidden>
+    <div class="fc-filtros">
+      <input type="search" id="fc-q" placeholder="🔎 filtrar: placa, motorista, cliente, cidade" autocomplete="off" spellcheck="false">
+      <span class="grp" id="fc-vinc"></span>
+      <span class="grp" id="fc-balde"></span>
+      <span id="fc-nota"></span>
+    </div>
+    <div class="bloco-h" style="margin:4px 0 6px"><h2 id="fc-h">Frota completa</h2><span class="nota">uma linha por carreta, com o cavalo e o motorista engatados · Vínculo: Frota até um agregado engatar · clique na linha para abrir · ✎ na Situação marca o status · clique no título para ordenar</span></div>
+    <div class="fc-caixa" id="fc-lista"></div>
+    <div style="margin-top:-12px;font-size:.72rem;color:var(--text-faint);line-height:1.5">Toda carreta da Rizza com carga nos últimos 180 dias, ou do cadastro do SSW que posicionou nos últimos 30.</div>
+  </div>
 </div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -386,7 +456,9 @@ const ROTULO = {
   sem_info:    { 'vazia:sem sinal': 'vazias sem GPS', 'carregada:sem sinal': 'carregadas sem GPS' },
 };
 // 14/12/26 (pedido do Gabriel): a lista na ordem da planilha do operacional — motorista, cavalo, carreta, cliente
-function situacao(c) {
+// 14/12/26: o status manual (marcado na Frota completa) entra na situação, em todo lugar — só informa
+const situacao = c => situacaoBase(c) + (c.status_manual ? ' · ' + c.status_manual.status : '');
+function situacaoBase(c) {
   return c.grupo === 'terceiro' ? 'terceiro · livre até ' + fmtHora(c.livre_ate)
     : ((ROTULO[c.balde] || {})[c.grupo + ':' + c.estado] || c.estado);
 }
@@ -417,7 +489,8 @@ function linhaFrota(c) {
 // ── Livres (14/12/26): última viagem, próxima coleta (ordem já marcada nos próximos 7 dias) e a anotação do
 // operacional (o bilhete da planilha). A anotação some sozinha quando a carreta entra numa carga nova.
 let ANOT_EDIT = null;                 // {chave, placa, texto} enquanto alguém escreve — sobrevive à atualização de 60 s
-const haTempo = iso => iso && DADOS ? fmtIdade(Math.max(0, (brt(DADOS.instante) - brt(iso)) / 3600000)) : '';
+const REF = () => (ABA === 'frota' && FC) ? FC : DADOS;    // o instante da aba à vista
+const haTempo = iso => iso && REF() ? fmtIdade(Math.max(0, (brt(REF().instante) - brt(iso)) / 3600000)) : '';
 const fmtDiaHora = iso => { const d = brt(iso); return d ? d.toLocaleString('pt-BR', {timeZone: 'America/Sao_Paulo', weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'}).replace('.', '') : '—'; };
 function ultimaViagem(c) {
   if (c.grupo === 'terceiro')
@@ -431,7 +504,7 @@ function proximaColeta(c) {
   return `<b>${esc(p.coleta)}</b> · ${esc(p.origem || '?')} → ${esc(p.destino || '?')}<small>limite ${fmtDiaHora(p.limite)}${p.agendamento ? ' · entrega agendada ' + p.agendamento.slice(8, 10) + '/' + p.agendamento.slice(5, 7) : ''}${p.remetente ? ' · ' + esc(p.remetente) : ''}</small>`;
 }
 function anotacaoHtml(c) {
-  const vivo = DADOS && DADOS.modo === 'ao_vivo', a = c.anotacao;
+  const vivo = REF() && REF().modo === 'ao_vivo', a = c.anotacao;
   if (ANOT_EDIT && ANOT_EDIT.chave === c.chave)
     return `<span class="anot-ed"><input id="anot-in" maxlength="200" value="${esc(ANOT_EDIT.texto)}" placeholder="ex.: CARGIL AG 10, DEV SERRA, PALETE NESTLE">
       <button class="btn-sm" data-anot-salvar>Salvar</button>${a ? '<button class="btn-sm" data-anot-limpar>Limpar</button>' : ''}<button class="btn-sm" data-anot-cancelar>Cancelar</button><span class="erro-anot" id="anot-erro"></span></span>`;
@@ -457,9 +530,11 @@ async function salvarAnotacao(texto) {
                                                              body: JSON.stringify({ placa: ed.placa, texto }) });
     const d = await r.json();
     if (!d.ok) throw new Error(d.error || r.status);
-    const c = DADOS.frota.carretas.find(x => x.chave === ed.chave);
-    if (c) c.anotacao = d.texto ? { texto: d.texto, por: d.por, em: d.em } : null;
-    ANOT_EDIT = null; frota(DADOS);
+    [DADOS && DADOS.frota.carretas, FC && FC.carretas].forEach(l => {     // a mesma carreta nas duas abas
+      const c = l && l.find(x => x.chave === ed.chave);
+      if (c) c.anotacao = d.texto ? { texto: d.texto, por: d.por, em: d.em } : null;
+    });
+    ANOT_EDIT = null; anotRedesenhar();
   } catch (e) { const el = $('anot-erro'); if (el) el.textContent = 'não gravou: ' + e.message; }
 }
 async function abrirHistorico(placa) {
@@ -490,23 +565,24 @@ function fecharHistorico() { $('hist-anot').hidden = true; }
 $('hist-fechar').onclick = fecharHistorico;
 $('hist-anot').onclick = e => { if (e.target.id === 'hist-anot') fecharHistorico(); };
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('hist-anot').hidden) fecharHistorico(); });
+const anotRedesenhar = () => ABA === 'frota' ? fcRender() : frota(DADOS);
 function ligarAnotacoes() {
-  document.querySelectorAll('#baldes-det [data-hist], #busca-res [data-hist]').forEach(b => b.onclick = ev => { ev.stopPropagation(); abrirHistorico(b.dataset.hist); });
-  document.querySelectorAll('#baldes-det [data-anot]').forEach(b => b.onclick = ev => {
+  document.querySelectorAll('#baldes-det [data-hist], #busca-res [data-hist], #fc [data-hist]').forEach(b => b.onclick = ev => { ev.stopPropagation(); abrirHistorico(b.dataset.hist); });
+  document.querySelectorAll('#baldes-det [data-anot], #fc [data-anot]').forEach(b => b.onclick = ev => {
     ev.stopPropagation();
-    const c = DADOS.frota.carretas.find(x => x.chave === b.dataset.anot);
+    const c = (ABA === 'frota' && FC ? FC.carretas : DADOS.frota.carretas).find(x => x.chave === b.dataset.anot);
     ANOT_EDIT = { chave: b.dataset.anot, placa: b.dataset.placa, texto: (c && c.anotacao && c.anotacao.texto) || '' };
-    frota(DADOS);
+    anotRedesenhar();
   });
   const inp = $('anot-in');
   if (inp) {
     inp.oninput = () => { ANOT_EDIT.texto = inp.value; };
-    inp.onkeydown = e => { if (e.key === 'Enter') salvarAnotacao(inp.value); if (e.key === 'Escape') { ANOT_EDIT = null; frota(DADOS); } };
+    inp.onkeydown = e => { if (e.key === 'Enter') salvarAnotacao(inp.value); if (e.key === 'Escape') { ANOT_EDIT = null; anotRedesenhar(); } };
     inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length);
   }
   const sv = document.querySelector('[data-anot-salvar]'); if (sv) sv.onclick = () => salvarAnotacao($('anot-in').value);
   const lp = document.querySelector('[data-anot-limpar]'); if (lp) lp.onclick = () => salvarAnotacao('');
-  const cc = document.querySelector('[data-anot-cancelar]'); if (cc) cc.onclick = () => { ANOT_EDIT = null; frota(DADOS); };
+  const cc = document.querySelector('[data-anot-cancelar]'); if (cc) cc.onclick = () => { ANOT_EDIT = null; anotRedesenhar(); };
 }
 function linhaSimples(c) {          // o formato de antes (Livres, Precisa olhar, Sem informação)
   return `<tr data-k="${esc(c.chave)}">
@@ -793,6 +869,250 @@ function produtividade(d) {
   document.querySelectorAll('#prod .placa').forEach(el => el.onclick = ev => { ev.stopPropagation(); irPara(el.dataset.p); });
 }
 
+// ── aba Frota completa (14/12/26, pedido do Gabriel): a lista FIXA, como a planilha do operacional — toda carreta da
+// Rizza e todo cavalo (frota e agregado), sempre, na mesma ordem. A Torre mostra por exceção; aqui ninguém some.
+let ABA = location.hash === '#frota' ? 'frota' : 'torre', FC = null, FC_SEQ = 0, FC_TIMER = null;
+const FC_F = { vinc: '', balde: '', q: '', st: false };
+const FC_ABERTA = new Set(), FC_DET = {};          // linhas abertas (sobrevivem à atualização) · detalhe por carreta
+let ST_EDIT = null;                                 // {chave, status, obs} enquanto alguém marca o status
+const BALDE_N = { trabalhando: 0, olhar: 1, livres: 2, sem_info: 3 };
+const nada = '<span class="faint">—</span>';
+const linkCarga = c => c.carga_id ? `<a class="lnk" href="/embarques/cargas/${c.carga_id}/mapa" target="_blank">${esc(c.carga)}</a>` : '';
+// a cidade abre o MAPA SECO (14/12/26, Gabriel): o ponto, sem rota — para a carreta sem carga, que não tem ficha
+const ondeFC = c => {
+  const t = ondeEsta(c) || (c.lat != null ? 'última posição' : '');
+  return !t ? nada : c.lat != null ? `<a class="onde-lnk" data-seco="${esc(c.chave)}" title="ver no mapa">${esc(t)}</a>` : esc(t);
+};
+// 15/12/26 (Gabriel): só a viagem ATUAL, com a previsão de entrega ao lado da rota — as anteriores estão no detalhe
+const prevTxt = p => !p ? '' : ` · <span class="prev${p.atrasada ? ' atras' : ''}" title="${p.regua === 'agenda' ? 'entrega agendada pelo cliente' : 'estimativa: 600 km por dia a partir da saída'}${p.atrasada ? ' · passou do prazo' : ''}">${p.regua === 'agenda' ? 'agendada' : 'prev.'} ${p.dia.slice(8, 10)}/${p.dia.slice(5, 7)}</span>`;
+const viagemAtual = c => c.carga_id ? `${linkCarga(c)}<small>${esc(c.rota || '')}${prevTxt(c.previsao)}</small>` : nada;
+// [chave, título, valor para ordenar, célula]
+// SÓ CARRETA (14/12/26, Gabriel): a 1ª versão tinha uma tabela de cavalos e depois linhas de "cavalo sem carreta" —
+// "ficou muito estranho". Uma linha por carreta, com o cavalo e o motorista engatados.
+// [chave, título, valor para ordenar, célula]
+const FC_COLS = [
+  ['carreta', 'Carreta', c => c.carreta, c => `<td class="mono" title="clique para ver as últimas cargas, o status e as anotações"><span class="seta-l">${FC_ABERTA.has(c.chave) ? '▾' : '▸'}</span>${esc(c.carreta)}</td>`],
+  ['cavalo', 'Cavalo', c => c.cavalo, c => `<td class="mono dim">${c.cavalo ? esc(c.cavalo) : ''}</td>`],
+  ['mot', 'Motorista', c => c.motorista, c => `<td class="q">${c.motorista ? esc(c.motorista) : ''}</td>`],
+  ['vinc', 'Vínculo', c => c.tipo, c => `<td class="dim">${esc(c.tipo || '')}</td>`],
+  ['sit', 'Situação', c => BALDE_N[c.balde] + situacao(c),
+   c => `<td class="dim"><span class="bd ${c.balde}" title="${esc(BALDE[c.balde].k)}"></span>${esc(situacaoBase(c))}${c.status_manual ? `<span class="st-man" title="${esc((c.status_manual.obs ? c.status_manual.obs + ' · ' : '') + 'marcado por ' + (c.status_manual.por || '?') + ' há ' + haTempo(c.status_manual.em))}">${esc(c.status_manual.status)}</span>` : ''}${FC.modo === 'ao_vivo' ? `<button class="anot-bt" data-st-editar="${esc(c.chave)}" title="${c.status_manual ? 'trocar ou tirar o status' : 'marcar status: ' + esc((FC.status_opcoes || []).join(', '))}">✎</button>` : ''}</td>`],
+  ['onde', 'Onde está', c => ondeEsta(c), c => `<td class="dim">${ondeFC(c)}</td>`],
+  ['cli', 'Cliente', c => c.cliente, c => `<td class="q">${c.cliente ? esc(c.cliente) : ''}</td>`],
+  ['carga', 'Viagem atual', c => c.carga, c => `<td class="va">${viagemAtual(c)}</td>`],
+  ['prox', 'Próxima coleta', c => (c.proxima_coleta || {}).limite, c => `<td class="q">${c.grupo === 'vazia' ? proximaColeta(c) : ''}</td>`],
+  ['anot', 'Anotação', c => (c.anotacao || {}).texto, c => `<td class="q anot-td">${anotacaoHtml(c)}</td>`],
+  ['pos', 'Posição', c => c.posicao_idade_h, c => `<td class="mono dim">${esc(posTxt(c))}</td>`],
+];
+const FC_ORD = { col: 'carreta', dir: 1 };
+const fcPlaca = c => c.carreta;
+function fcOrdena(l) {
+  const f = FC_COLS.find(x => x[0] === FC_ORD.col)[2];
+  return l.slice().sort((x, y) => {
+    const a = f(x), b = f(y), va = a == null || a === '', vb = b == null || b === '';
+    if (va || vb) return (va - vb) || fcPlaca(x).localeCompare(fcPlaca(y));        // vazio sempre por último
+    const r = typeof a === 'number' ? a - b : semAcento(String(a)).localeCompare(semAcento(String(b)), 'pt-BR');
+    return r * FC_ORD.dir || fcPlaca(x).localeCompare(fcPlaca(y));
+  });
+}
+function fcFiltra(l) {
+  const q = semAcento(FC_F.q).trim(), qp = limpaPl(FC_F.q);
+  return l.filter(c => (!FC_F.st || c.status_manual) && (!FC_F.vinc || c.tipo === FC_F.vinc) && (!FC_F.balde || c.balde === FC_F.balde)
+    && (!q || semAcento([c.carreta, c.cavalo, c.motorista, c.cliente, ondeEsta(c), c.carga, (c.anotacao || {}).texto,
+                         (c.status_manual || {}).status].join(' | ')).includes(q)
+        || (qp.length >= 3 && /\d/.test(qp) && [c.carreta, c.cavalo].some(p => p && limpaPl(p).includes(qp)))));
+}
+function fcTabela(lista) {
+  if (!lista.length) return `<div class="fc-vazio">nada com esse filtro</div>`;
+  return `<table class="mini lista-frota"><thead><tr class="cab">${FC_COLS.map(([k, t]) =>
+      `<th data-ord="${k}" class="${FC_ORD.col === k ? 'ord' : ''}">${t}${FC_ORD.col === k ? (FC_ORD.dir > 0 ? ' ▴' : ' ▾') : ''}</th>`).join('')}</tr></thead>
+    <tbody>${lista.map(c => `<tr class="lin${FC_ABERTA.has(c.chave) ? ' aberta' : ''}" data-k="${esc(c.chave)}">${FC_COLS.map(x => x[3](c)).join('')}</tr>`
+      + (FC_ABERTA.has(c.chave) ? `<tr class="det"><td colspan="${FC_COLS.length}"><div class="det-in">${detalheHtml(c)}</div></td></tr>` : '')).join('')}</tbody></table>`;
+}
+function fcRender() {
+  const d = FC; if (!d) return;
+  const todas = d.carretas;
+  const n = f => todas.filter(f).length;
+  // a contagem de cada botão respeita o OUTRO filtro (a situação conta dentro do vínculo e vice-versa)
+  $('fc-vinc').innerHTML = 'Vínculo ' + [['', 'Todos'], ['Frota', 'Frota'], ['Agregado', 'Agregado']].map(([v, t]) =>
+    `<button class="btn-sm ${FC_F.vinc === v ? 'on' : ''}" data-vinc="${v}">${t}<b>${n(c => (!v || c.tipo === v) && (!FC_F.balde || c.balde === FC_F.balde))}</b></button>`).join('');
+  $('fc-balde').innerHTML = 'Situação ' + [['', 'Todas']].concat(Object.keys(BALDE).map(b => [b, BALDE[b].k])).map(([v, t]) =>
+    `<button class="btn-sm ${FC_F.balde === v ? 'on' : ''}" data-balde="${v}">${v ? `<span class="bd ${v}"></span>` : ''}${t}<b>${n(c => (!FC_F.vinc || c.tipo === FC_F.vinc) && (!v || c.balde === v))}</b></button>`).join('');
+  const nst = n(c => c.status_manual);
+  $('fc-balde').innerHTML += ` <button class="btn-sm ${FC_F.st ? 'on' : ''}" data-st title="só as carretas com status marcado">com status<b>${nst}</b></button>`;
+  $('fc-nota').innerHTML = (d.modo === 'ao_vivo' ? `ao vivo · ${fmtHora(d.instante)}` : `à meia-noite de ${new Date(d.dia + 'T12:00').toLocaleDateString('pt-BR')}`)
+    + (d.cadastro ? '' : ' · <span style="color:var(--yellow)">cadastro do SSW indisponível: só as que rodaram carga</span>');
+  const lista = fcOrdena(fcFiltra(todas));
+  $('fc-h').textContent = `Frota completa · ${lista.length}${lista.length !== todas.length ? ' de ' + todas.length : ''} carretas`;
+  const rol = $('fc-lista').scrollLeft, rolT = $('fc-lista').scrollTop;      // a atualização não joga a tabela de volta
+  const foco = document.activeElement && ['st-sel', 'st-obs'].includes(document.activeElement.id) ? document.activeElement.id : null;
+  $('fc-lista').innerHTML = fcTabela(lista);
+  $('fc-lista').scrollLeft = rol; $('fc-lista').scrollTop = rolT;
+  document.querySelectorAll('#fc [data-vinc]').forEach(b => b.onclick = () => { FC_F.vinc = b.dataset.vinc; fcRender(); });
+  document.querySelectorAll('#fc [data-balde]').forEach(b => b.onclick = () => { FC_F.balde = b.dataset.balde; fcRender(); });
+  document.querySelectorAll('#fc [data-st]').forEach(b => b.onclick = () => { FC_F.st = !FC_F.st; fcRender(); });
+  $('fc-lista').style.setProperty('--fc-w', $('fc-lista').clientWidth + 'px');      // o detalhe ocupa a caixa, não a tabela
+  document.querySelectorAll('#fc tr.lin').forEach(tr => tr.onclick = ev => {
+    if (ev.target.closest('a, button, input, select, textarea')) return;
+    const k = tr.dataset.k;
+    if (FC_ABERTA.has(k)) FC_ABERTA.delete(k); else { FC_ABERTA.add(k); carregarDetalhe(k); }
+    fcRender();
+  });
+  document.querySelectorAll('#fc [data-seco]').forEach(a => a.onclick = ev => { ev.stopPropagation(); abrirMapaSeco(FC.carretas.find(x => x.chave === a.dataset.seco)); });
+  ligarDetalhe();
+  if (foco && $(foco)) $(foco).focus();
+  document.querySelectorAll('#fc th[data-ord]').forEach(th => th.onclick = () => {
+    const k = th.dataset.ord;
+    if (FC_ORD.col === k) FC_ORD.dir = -FC_ORD.dir; else { FC_ORD.col = k; FC_ORD.dir = 1; }
+    fcRender();
+  });
+  ligarAnotacoes();
+  if (window.TabelaLarga) TabelaLarga.atualizar();
+}
+// ── 2º nível (14/12/26): últimas cargas com o administrativo, status manual e os históricos ──────────────────────
+const fmtDia = iso => { const d = brt(iso); return d ? d.toLocaleString('pt-BR', {timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: '2-digit'}) : ''; };
+const fichaLnk = (numero, txt) => `<a class="lnk" href="/viagem/${encodeURIComponent(numero)}" target="_blank" title="abrir a ficha da viagem">${txt || esc(numero)}</a>`;
+const FIM_ST = { carga: 'entrou em carga', moveu: 'saiu do lugar', tirado: 'tirado', trocado: 'trocado' };
+async function carregarDetalhe(k, forcar) {
+  if (FC_DET[k] && !forcar && FC_DET[k].ok) return;
+  const c = FC.carretas.find(x => x.chave === k); if (!c) return;
+  if (!FC_DET[k]) FC_DET[k] = { carregando: true };
+  try {
+    const t = FC.modo === 'ao_vivo' ? '' : '&t=' + encodeURIComponent(FC.instante);
+    const r = await fetch('/api/embarques/torre/carreta?placa=' + encodeURIComponent(c.carreta) + t, { credentials: 'include' });
+    const d = await r.json();
+    if (!d.ok) throw new Error(d.error || r.status);
+    FC_DET[k] = d;
+  } catch (e) { FC_DET[k] = { erro: e.message }; }
+  if (ABA === 'frota' && FC_ABERTA.has(k)) fcRender();
+}
+function statusHtml(c) {
+  const vivo = FC.modo === 'ao_vivo', s = c.status_manual, opc = FC.status_opcoes || [];
+  const atual = s ? `<span class="st-man" style="margin:0">${esc(s.status)}</span> ${s.obs ? esc(s.obs) + ' · ' : ''}<span class="faint">por ${esc(s.por || '?')} há ${haTempo(s.em)} — sai sozinho quando ela se afastar ou entrar em carga</span>`
+                  : '<span class="faint">sem status manual</span>';
+  if (!vivo) return `<h3>Status</h3>${atual}`;
+  if (ST_EDIT && ST_EDIT.chave === c.chave)
+    return `<h3>Status</h3><span class="st-ed"><select id="st-sel">${opc.map(o => `<option ${ST_EDIT.status === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>
+      <input id="st-obs" maxlength="200" placeholder="observação (opcional)" value="${esc(ST_EDIT.obs)}">
+      <button class="btn-sm" data-st-salvar>Marcar</button><button class="btn-sm" data-st-cancelar>Cancelar</button><span class="erro-anot" id="st-erro"></span></span>`;
+  return `<h3>Status</h3>${atual} <button class="btn-sm" data-st-editar="${esc(c.chave)}" ${opc.length ? '' : 'disabled'}>${s ? 'trocar' : 'marcar status'}</button>${s ? ' <button class="btn-sm" data-st-tirar>tirar</button>' : ''}`;
+}
+function detalheHtml(c) {
+  const d = FC_DET[c.chave];
+  if (!d || d.carregando) return statusHtml(c) + '<div class="faint" style="margin-top:10px">carregando as últimas cargas…</div>';
+  if (d.erro) return statusHtml(c) + `<span class="erro-anot">não carregou: ${esc(d.erro)}</span>`;
+  const r = d.resumo;
+  const topo = `<div class="det-topo"><span><b>${r.cargas_30d}</b> carga${r.cargas_30d === 1 ? '' : 's'} em 30 dias · <b>${r.cargas_90d}</b> em 90</span>
+      <span><b>${(r.km_plan_30d || 0).toLocaleString('pt-BR')}</b> km planejados em 30 dias</span>
+      ${r.parada_media_d != null ? `<span>parada média entre cargas <b>${String(r.parada_media_d).replace('.', ',')} d</b></span>` : ''}</div>`;
+  const cargas = d.cargas.length ? `<table class="det-tab"><tr class="cab"><td></td><td>Carga</td><td>Vínculo</td><td>Cliente</td><td>Origem → destino</td><td>Saída</td><td>Entrega</td><td>Motorista</td><td>Cavalo</td><td>Manifesto</td><td>CTRB</td><td>CTRC</td><td>Coleta</td><td>Parada antes</td></tr>
+      ${d.cargas.map(x => `<tr><td><a class="btn-sm" style="text-decoration:none;padding:3px 9px;font-size:.7rem" href="/viagem/${encodeURIComponent(x.carga)}" target="_blank" title="abrir a ficha da viagem ${esc(x.carga)}">📄 ficha</a></td><td>${fichaLnk(x.carga)}<small class="faint" style="display:block">${esc(x.status)}</small></td><td class="dim">${esc(x.tipo || '')}</td>
+        <td class="q">${esc(x.cliente || '')}</td><td class="q dim">${esc(x.origem || '?')} → ${esc(x.destino || '?')}</td>
+        <td class="mono dim">${fmtDia(x.saida)}</td><td class="mono dim">${fmtDia(x.entrega)}</td><td class="q">${esc(x.motorista || '')}</td>
+        <td class="mono dim">${esc(x.cavalo || '')}</td><td class="mono">${esc(x.manifesto || '')}</td><td class="mono">${esc(x.ctrb || '')}</td>
+        <td class="mono">${esc(x.ctrc || '')}</td><td class="mono dim">${esc(x.coleta || '')}</td>
+        <td class="mono dim">${x.parada_antes_d != null ? String(x.parada_antes_d).replace('.', ',') + ' d' : ''}</td></tr>`).join('')}</table>`
+    : '<span class="faint">nenhuma carga nos registros</span>';
+  const hSt = d.status.length ? `<table class="det-tab">${d.status.map(x => `<tr><td class="mono dim">${fmtDiaHora(x.em)}</td><td><b>${esc(x.status)}</b>${x.obs ? ' · ' + esc(x.obs) : ''}<small class="faint" style="display:block">${esc(x.por || '?')}</small></td>
+      <td class="dim">${x.fim ? `${FIM_ST[x.fim.tipo] || x.fim.tipo} ${fmtDiaHora(x.fim.em)}${x.fim.carga ? ' · ' + fichaLnk(x.fim.carga) : ''}` : '<span class="vale" style="color:var(--green);font-weight:600">vale agora</span>'}</td></tr>`).join('')}</table>`
+    : '<span class="faint">nenhum status marcado ainda</span>';
+  const hAn = d.anotacoes.length ? `<table class="det-tab">${d.anotacoes.map(x => `<tr><td class="mono dim">${fmtDiaHora(x.em)}</td><td class="q">${x.texto ? esc(x.texto) : '<span class="faint">—</span>'}<small class="faint" style="display:block">${esc(x.por || '?')}</small></td>
+      <td class="dim">${x.fim ? (x.fim.tipo === 'carga' ? 'até a carga ' + fichaLnk(x.fim.carga) : '—') : (x.texto ? '<span style="color:var(--green);font-weight:600">vale agora</span>' : '')}</td></tr>`).join('')}</table>`
+    : '<span class="faint">nenhuma anotação</span>';
+  return statusHtml(c) + topo + `<div style="margin-top:12px"><h3>Últimas 5 cargas</h3><div style="overflow-x:auto">${cargas}</div></div>
+    <div class="det-grade"><div><h3>Histórico de status</h3>${hSt}</div><div><h3>Anotações</h3>${hAn}</div></div>`;
+}
+async function salvarStatus(placa, k, status, obs) {
+  try {
+    const r = await fetch('/api/embarques/torre/status', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+                                                           body: JSON.stringify({ placa, status, obs }) });
+    const d = await r.json();
+    if (!d.ok) throw new Error(d.error || r.status);
+    [DADOS && DADOS.frota.carretas, FC && FC.carretas].forEach(l => {
+      const c = l && l.find(x => x.chave === k);
+      if (c) c.status_manual = d.status ? { status: d.status, obs: d.obs, por: d.por, em: d.em } : null;
+    });
+    ST_EDIT = null; fcRender(); carregarDetalhe(k, true);
+  } catch (e) { const el = $('st-erro'); if (el) el.textContent = 'não gravou: ' + e.message; else alert('não gravou: ' + e.message); }
+}
+function ligarDetalhe() {
+  document.querySelectorAll('#fc [data-st-editar]').forEach(b => b.onclick = () => {
+    const c = FC.carretas.find(x => x.chave === b.dataset.stEditar), s = c.status_manual;
+    ST_EDIT = { chave: c.chave, status: s ? s.status : (FC.status_opcoes || [''])[0], obs: s ? s.obs : '' };
+    if (!FC_ABERTA.has(c.chave)) { FC_ABERTA.add(c.chave); carregarDetalhe(c.chave); }     // o ✎ da Situação abre a linha
+    fcRender(); if ($('st-sel')) $('st-sel').focus();
+  });
+  const sel = $('st-sel'), obs = $('st-obs');
+  if (sel) sel.onchange = () => { ST_EDIT.status = sel.value; };
+  if (obs) { obs.oninput = () => { ST_EDIT.obs = obs.value; }; obs.onkeydown = e => { if (e.key === 'Enter') document.querySelector('[data-st-salvar]').click(); }; }
+  const sv = document.querySelector('[data-st-salvar]');
+  if (sv) sv.onclick = () => { const c = FC.carretas.find(x => x.chave === ST_EDIT.chave); salvarStatus(c.carreta, c.chave, sel.value, obs.value); };
+  const cc = document.querySelector('[data-st-cancelar]'); if (cc) cc.onclick = () => { ST_EDIT = null; fcRender(); };
+  document.querySelectorAll('#fc [data-st-tirar]').forEach(b => b.onclick = () => {
+    const k = b.closest('tr.det').previousElementSibling.dataset.k, c = FC.carretas.find(x => x.chave === k);
+    if (confirm(`Tirar o status "${c.status_manual.status}" da ${c.carreta}?`)) salvarStatus(c.carreta, k, '', '');
+  });
+}
+// ── mapa seco (14/12/26): só o ponto da carreta, sem rota ──
+let MS_MAPA = null, MS_MARC = null;
+function abrirMapaSeco(c) {
+  if (!c || c.lat == null) return;
+  $('mapa-seco').hidden = false;
+  $('ms-tit').textContent = `${c.carreta} · ${ondeEsta(c) || 'última posição'}`;
+  $('ms-sub').textContent = `${situacao(c)} · posição ${posTxt(c)}${c.cavalo ? ' · cavalo ' + c.cavalo : ''}${c.motorista ? ' · ' + c.motorista : ''}`;
+  $('ms-google').href = `https://www.google.com/maps?q=${c.lat},${c.lng}`;
+  if (!MS_MAPA) {
+    MS_MAPA = L.map('mapa-seco-mapa', { zoomControl: true, attributionControl: false });
+    const t = e => `https://{s}.basemaps.cartocdn.com/${e}/{z}/{x}/{y}{r}.png` + (window.CARTO_KEY ? `?key=${window.CARTO_KEY}` : '');
+    L.tileLayer(t('dark_nolabels'), { subdomains: 'abcd', maxZoom: 19 }).addTo(MS_MAPA);
+    L.tileLayer(t('dark_only_labels'), { subdomains: 'abcd', maxZoom: 19, className: 'leaflet-labels-bright' }).addTo(MS_MAPA);
+  }
+  if (MS_MARC) MS_MARC.remove();
+  MS_MARC = L.circleMarker([c.lat, c.lng], { radius: 9, color: '#fff', weight: 2, fillColor: '#38bdf8', fillOpacity: .95 })
+    .bindTooltip(c.carreta, { permanent: true, direction: 'top', offset: [0, -8] }).addTo(MS_MAPA);
+  setTimeout(() => { MS_MAPA.invalidateSize(); MS_MAPA.setView([c.lat, c.lng], 15); }, 30);
+}
+const fecharMapaSeco = () => { $('mapa-seco').hidden = true; };
+$('ms-fechar').onclick = fecharMapaSeco;
+$('mapa-seco').onclick = e => { if (e.target.id === 'mapa-seco') fecharMapaSeco(); };
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('mapa-seco').hidden) fecharMapaSeco(); });
+
+async function carregarFC(mostrar) {
+  const dia = $('f-dia').value, seq = ++FC_SEQ;
+  const fim = mostrar === true ? Carregando.sobre('fc', 'Montando a frota completa…') : () => {};
+  let d;
+  try {
+    const r = await fetch('/api/embarques/torre/frota-completa' + (dia ? '?dia=' + dia : ''), { credentials: 'include' });
+    d = await r.json();
+    if (r.status === 403) { fim(); trocarAba('torre'); return; }
+    if (!d.ok) throw new Error(d.error || r.status);
+  } catch (e) {
+    if (seq === FC_SEQ) { fim(); $('fc-nota').textContent = 'erro: ' + e.message; }
+    return;
+  }
+  if (seq !== FC_SEQ) return;
+  fim(); d._dia = dia; FC = d; $('abas').hidden = false; fcRender();     // veio a lista = tem a flag
+  clearTimeout(FC_TIMER);
+  if (d.modo === 'ao_vivo') {
+    const passo = () => { if (ABA !== 'frota') return; if (ST_EDIT || ANOT_EDIT) FC_TIMER = setTimeout(passo, 5000); else carregarFC(); };
+    FC_TIMER = setTimeout(passo, 60000);               // quem está escrevendo não é interrompido
+  }
+}
+function trocarAba(a) {
+  ABA = a;
+  history.replaceState(null, '', location.pathname + location.search + (a === 'frota' ? '#frota' : ''));
+  document.querySelectorAll('#abas .aba').forEach(b => b.classList.toggle('on', b.dataset.aba === a));
+  $('corpo').hidden = a !== 'torre'; $('fc').hidden = a !== 'frota';
+  ANOT_EDIT = null; ST_EDIT = null;
+  if (a === 'frota') carregarFC(!FC || FC._dia !== $('f-dia').value ? true : undefined);
+  else {
+    carregar(DADOS && DADOS._dia === $('f-dia').value ? undefined : true);
+    setTimeout(() => MAPA && MAPA.invalidateSize(), 60);     // o mapa nasceu escondido se a página abriu na aba Frota
+  }
+}
+document.querySelectorAll('#abas .aba').forEach(b => b.onclick = () => { if (b.dataset.aba !== ABA) trocarAba(b.dataset.aba); });
+$('fc-q').oninput = () => { FC_F.q = $('fc-q').value; fcRender(); };
+
 function render() {
   const d = DADOS; if (!d) return;
   const vivo = d.modo === 'ao_vivo';
@@ -801,6 +1121,7 @@ function render() {
   $('retrato').innerHTML = `📸 <b>Retrato de ${new Date(d.dia + 'T12:00').toLocaleDateString('pt-BR', {weekday: 'long', day: '2-digit', month: '2-digit'})}</b> · o estado à meia-noite, deduzido das datas de cada carga. É o que hoje sabemos daquele dia — o motor corrige datas depois, e o retrato melhora junto.`;
   $('h-agora').textContent = vivo ? 'Agora · cargas em aberto, de qualquer dia' : 'À meia-noite · cargas em aberto naquele instante';
   $('b-hoje').classList.toggle('on', vivo);
+  $('abas').hidden = !d.pode_frota_completa;           // 14/12/26: a Frota completa é por flag (Admin)
   relogios(d); caixas(d); frota(d); excecoes(d); mapa(d); proximas(d); linhaDoTempo(d); produtividade(d); renderBusca();
 }
 
@@ -808,6 +1129,7 @@ function render() {
 // A atualização de 60 s do ao vivo segue quieta. SEQ: trocou o dia no meio, vale o pedido novo.
 let SEQ = 0;
 async function carregar(mostrar) {
+  if (ABA !== 'torre' && DADOS && mostrar !== true) { clearTimeout(TIMER); return; }   // escondida: volta a atualizar ao voltar a aba
   const dia = $('f-dia').value, seq = ++SEQ;
   const fim = mostrar === true
     ? Carregando.sobre('corpo', dia ? 'Montando o retrato de ' + new Date(dia + 'T12:00').toLocaleDateString('pt-BR') + '…' : 'Carregando o agora da operação…')
@@ -823,6 +1145,7 @@ async function carregar(mostrar) {
   if (seq !== SEQ) return;
   fim();
   if (!d.ok) { $('sub').textContent = 'erro: ' + (d.error || r.status); return; }
+  d._dia = dia;
   const trocouInstante = !DADOS || DADOS.modo !== d.modo || (d.modo !== 'ao_vivo' && DADOS.instante !== d.instante);
   DADOS = d; render();
   if (BUSCA && trocouInstante) { BUSCA_SRV = null; renderBusca(); buscarServidor(BUSCA); }
@@ -830,10 +1153,11 @@ async function carregar(mostrar) {
   if (d.modo === 'ao_vivo') TIMER = setTimeout(carregar, 60000);
 }
 
-$('b-hoje').onclick = () => { $('f-dia').value = ''; FILTRO = null; carregar(true); };
-$('f-dia').onchange = () => { FILTRO = null; MAPA._ajustado = false; carregar(true); };
+$('b-hoje').onclick = () => { $('f-dia').value = ''; FILTRO = null; ABA === 'frota' ? carregarFC(true) : carregar(true); };
+$('f-dia').onchange = () => { FILTRO = null; MAPA._ajustado = false; ABA === 'frota' ? carregarFC(true) : carregar(true); };
 iniciarMapa();
-carregar(true);
+carregar(ABA === 'torre');
+if (ABA === 'frota') trocarAba('frota');
 </script>
 <script src="/nav-perms.js"></script>
 </body>

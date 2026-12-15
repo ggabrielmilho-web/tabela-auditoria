@@ -308,6 +308,17 @@ def _atrasando(c, t):
     return lim is not None and t > lim
 
 
+def previsao_entrega(c, t):
+    """O dia previsto da entrega, para MOSTRAR (Frota completa, 15/12/26), na mesma prioridade do `prazo`: a entrega
+    agendada pelo cliente; sem ela, os 600 km/dia (sem a folga). `atrasada` = a mesma régua da exceção, e só
+    enquanto a carga não chegou."""
+    p = _previsao(c)
+    if not (c.get('agenda') or p):
+        return None
+    dia, regua = (c['agenda'], 'agenda') if c.get('agenda') else ((p - BRT).date(), '600 km/dia')
+    return {'dia': dia.isoformat(), 'regua': regua, 'atrasada': c['etapa'] != 'No destino' and _atrasando(c, t)}
+
+
 def vai_atrasar(c, t):
     """Com agenda, ainda no prazo, mas a chegada estimada (600 km/dia, sem folga) cai depois
     do fim do dia agendado. Sem saída, a estimativa parte de agora."""
@@ -771,9 +782,11 @@ def _livres_detalhe(cur, t, linhas, terceiros):
             u = ultima.get(k)
             if texto and not (u and u['criado'] > em):     # carga nova depois do bilhete: ele era da espera anterior
                 anot[k] = {'texto': texto, 'por': por, 'em': em.isoformat()}
+    st = _status_vigentes(cur, t, ultima)            # 14/12/26: o status manual (Frota completa); só informa
     for l in linhas + terceiros:
         k = l['chave']
         l['anotacao'] = anot.get(k)
+        l['status_manual'] = st.get(k)
         if l['grupo'] == 'vazia':
             u = ultima.get(k)
             l['ultima_viagem'] = {x: v for x, v in u.items() if x != 'criado'} if u else None
@@ -781,26 +794,28 @@ def _livres_detalhe(cur, t, linhas, terceiros):
             l['proxima_coleta'] = {x: v for x, v in pc.items() if x != '_limite'} if pc else None
 
 
-def frota(cur, t, cargas, ordens, dias=30):
+def _tipo_ordem(o):
+    """Vínculo da carreta sem carga: o da ordem de coleta que ela vai buscar, se for Agregado; senão Frota."""
+    return 'Agregado' if o and (o.get('tipo') or '').lower() == 'agregado' else 'Frota'
+
+
+def frota(cur, t, cargas, ordens, dias=30, extras=()):
     """Estado de cada carreta que teve carga (Frota/Agregado) nos últimos `dias`.
 
     O filtro de tipo era implícito — até 07/10/26 o robô só abria Frota/Agregado. Quando passou a
     abrir Terceiro, a carreta do terceiro entrou aqui como se fosse nossa: em viagem, "sem sinal"
     (a 3S não a vê; C-2026-001407 e C-001417 no dump de 08/10, com a Insignia tendo posição do
     cavalo de ~50 min antes); depois da entrega, 30 dias contando como carreta "livre"."""
-    # o tipo da carga MAIS NOVA de cada grafia (14/12/26: coluna Vínculo — a carreta vazia não tem carga ativa)
-    cur.execute("""SELECT carreta1_placa, MAX(criado_em),
-                           (ARRAY_AGG(tipo_operacao ORDER BY criado_em DESC))[1] FROM embarques_cargas
+    # `extras` (14/12/26, aba Frota completa): placas cruas a incluir mesmo sem carga nos `dias` — a carreta da
+    # Rizza parada há 40 dias, que a Torre não mostra e a planilha do operacional mostra
+    cur.execute("""SELECT carreta1_placa, MAX(criado_em) FROM embarques_cargas
                     WHERE carreta1_placa IS NOT NULL AND carreta1_placa <> ''
                       AND tipo_operacao IN ('Frota', 'Agregado')
                       AND NOT COALESCE(viagem_vazia, FALSE) AND criado_em BETWEEN %s AND %s
                     GROUP BY 1 ORDER BY 2 DESC""",
                 (t - timedelta(days=dias), t))
     linhas_c = cur.fetchall()
-    cruas = [r[0] for r in linhas_c]
-    tipo_ultimo = {}
-    for r in linhas_c:                                      # já vem da mais nova para a mais velha
-        tipo_ultimo.setdefault(pl.mercosul(r[0]), r[2])
+    cruas = [r[0] for r in linhas_c] + [e for e in extras if e]
     # chave Mercosul junta as duas grafias; o que se MOSTRA é a placa da carga (a do SSW) —
     # a chave convertida é uma placa que não existe (GZQ3A80 para a GZQ3080, 03/10/2026)
     rot = pl.rotulos(cruas)
@@ -865,8 +880,11 @@ def frota(cur, t, cargas, ordens, dias=30):
         linhas.append({'carreta': rot.get(p, p), 'chave': p, 'grupo': grupo, 'estado': est, 'carga': c['numero'] if c else None,
                        'carga_id': c['id'] if c else None, 'cavalo': c['cavalo'] if c else None,
                        'motorista': c['motorista'] if c else None, 'cliente': c['cliente'] if c else None,
-                       'tipo': c['tipo'] if c else tipo_ultimo.get(p),
+                       # Vínculo (14/12/26, regra do Gabriel): a carreta é da Rizza — é Frota até um agregado
+                       # engatar nela; quem diz é a carga em andamento (ou a ordem de coleta), não a última
+                       'tipo': c['tipo'] if c else _tipo_ordem(coleta_por.get(p)),
                        'rota': f"{c['origem'] or '?'} → {c['destino'] or '?'}" if c else None,
+                       'previsao': previsao_entrega(c, t) if c else None,
                        'posicao_idade_h': round(idade, 1) if idade is not None else None, 'via': via,
                        'lat': pos[1] if pos else None, 'lng': pos[2] if pos else None,
                        'cidade': _cidade_pos(cur, pos) if atual else None, 'fonte': pos[6] if pos else None,
@@ -1360,15 +1378,267 @@ def buscar(cur, q, t, limite=8):
     return out
 
 
+# ── aba Frota completa (14/12/26) ──────────────────────────────────────────────────────────
+# A Torre mostra a frota POR EXCEÇÃO (baldes): quem não cai em nenhum some da tela. O operacional trabalha
+# numa planilha que é um CADASTRO — toda carreta e todo cavalo, sempre, na mesma ordem (o Ctrl+F de sexta,
+# 12/12, numa carreta que nem estava nos baldes). Esta aba é essa lista, com os dados do painel. Só CARRETA: a 1ª versão
+# trazia os cavalos sem carreta em linhas próprias e o Gabriel achou estranho (14/12/26) — o cavalo aparece na carreta.
+COMPLETA_CARGA_D = 180      # carreta/cavalo da Rizza com carga nesse tempo entra na lista
+COMPLETA_GPS_D = 30         # do cadastro, sem carga nesse tempo: entra se posicionou nesses dias (vendido não posiciona)
+
+
+def _cadastro_rizza(cur):
+    """{chave: 'Carreta'} das carretas da Rizza no cache do cadastro do SSW (`pgr_cadastro_veiculos`,
+    que o server.py renova a cada 12 h). O cache não guarda o `disponivel` do SSW: quem decide se o veículo ainda
+    roda é o GPS (`_grafia_gps`)."""
+    cur.execute("SELECT to_regclass('pgr_cadastro_veiculos') IS NOT NULL")
+    if not cur.fetchone()[0]:
+        return {}
+    cur.execute("SELECT placa_norm, tipo FROM pgr_cadastro_veiculos "
+                "WHERE eh_rizza AND tipo = 'Carreta'")
+    return {pl.mercosul(p): tp for p, tp in cur.fetchall() if pl.mercosul(p)}
+
+
+def _grafia_gps(cur, chave, t, dias):
+    """A placa como o rastreador a escreve, se ela posicionou nos `dias`; None = não posicionou.
+    A chave do cadastro é Mercosul convertida — pode ser uma placa que não existe (GZQ3A80 para a GZQ3080)."""
+    cur.execute("""SELECT placa FROM embarques_posicoes_historico
+                    WHERE placa = ANY(%s) AND data_posicao BETWEEN %s AND %s
+                    ORDER BY data_posicao DESC LIMIT 1""", (pl.grafias(chave), t - timedelta(days=dias), t))
+    r = cur.fetchone()
+    if r:
+        return r[0]
+    pi, _ = _ultima_insignia(cur, chave, t, dias * 24)
+    return chave if pi else None
+
+
+def frota_completa(cur, dia=None, agora=None):
+    """A aba Frota completa: TODAS as carretas da Rizza, com a mesma régua da Torre. Carreta: a que rodou carga nos últimos COMPLETA_CARGA_D dias, mais a do cadastro do SSW que posicionou
+    nos últimos COMPLETA_GPS_D (a parada no pátio há 40 dias). Vínculo: Frota até um agregado engatar nela."""
+    t, retrato = _instante(dia, agora)
+    cargas = _cargas(cur, t, retrato)
+    _marcar_nao_fechadas(cur, t, cargas)
+    ordens = _ordens_do_dia(cur, t)
+    cad = _cadastro_rizza(cur)
+    cur.execute("""SELECT carreta1_placa, MAX(criado_em) FROM embarques_cargas
+                    WHERE carreta1_placa IS NOT NULL AND carreta1_placa <> '' AND carreta1_eh_rizza
+                      AND status <> 'Cancelada' AND NOT COALESCE(viagem_vazia, FALSE) AND criado_em BETWEEN %s AND %s
+                    GROUP BY 1 ORDER BY 2 DESC""", (t - timedelta(days=COMPLETA_CARGA_D), t))
+    extras = [r[0] for r in cur.fetchall()]
+    vistas = {pl.mercosul(e) for e in extras}
+    for k, tp in cad.items():
+        if k not in vistas:
+            g = _grafia_gps(cur, k, t, COMPLETA_GPS_D)
+            if g:
+                extras.append(g)
+    fr = frota(cur, t, cargas, ordens, extras=extras)
+    carretas = [l for l in fr['carretas'] if l['grupo'] != 'terceiro']
+    return {'modo': 'retrato' if retrato else 'ao_vivo', 'dia': ((t - BRT).date()).isoformat(),
+            'instante': t.isoformat(), 'cadastro': bool(cad), 'carretas': carretas,
+            'status_opcoes': list(STATUS_MANUAIS)}
+
+
+# ── status manual da carreta (14/12/26, pedido do Gabriel) ─────────────────────────────────────────────────
+# O operacional marca o que o GPS e o SSW não sabem: a carreta em manutenção, desengatada no pátio, com carga no
+# armazém. O status NÃO trava a Torre: fica por cima até aparecer prova de que mudou — a carreta se afastou mais de
+# STATUS_RAIO_KM do ponto onde foi marcada, ou entrou numa carga nova — e aí sai sozinho; o histórico fica (a tabela
+# só recebe linhas). Por ora só INFORMA (o balde é o de sempre). A lista cresce aqui (eles ainda estão vendo).
+STATUS_MANUAIS = ('Manutenção', 'Desengatada no pátio', 'Carga no armazém')
+STATUS_RAIO_KM = 2.0           # manobra no pátio e o GPS pulando parado não derrubam; ir embora derruba
+STATUS_OBS_MAX = 200
+DDL_STATUS = """
+CREATE TABLE IF NOT EXISTS torre_status (
+    id      BIGSERIAL PRIMARY KEY,
+    chave   VARCHAR(10) NOT NULL,
+    placa   VARCHAR(10) NOT NULL,
+    status  VARCHAR(40) NOT NULL DEFAULT '',
+    obs     VARCHAR(200) NOT NULL DEFAULT '',
+    por     VARCHAR(120),
+    em      TIMESTAMP NOT NULL DEFAULT (now() AT TIME ZONE 'UTC'),
+    lat     NUMERIC(10,7),
+    lng     NUMERIC(10,7)
+);
+CREATE INDEX IF NOT EXISTS ix_torre_status_chave_em ON torre_status (chave, em DESC);
+"""
+
+
+def marcar_status(cur, placa, status, obs, por, agora=None):
+    """Grava o status ('' = tirar) com o ponto da carreta AGORA — é dele que se mede o "se afastou". Sem posição
+    atual (até GPS_ATUAL_H), grava sem ponto: aí só a carga nova ou a mão tiram o status. `agora` só para a base de
+    lab congelada (TORRE_AGORA) — em produção é o relógio."""
+    placa = pl.limpar(placa)
+    if not re.fullmatch(r'[A-Z]{3}[0-9][A-Z0-9][0-9]{2}', placa or ''):
+        raise ValueError('placa inválida')
+    status = (status or '').strip()
+    if status and status not in STATUS_MANUAIS:
+        raise ValueError('status inválido')
+    obs = (obs or '').strip()[:STATUS_OBS_MAX] if status else ''
+    ddl_seguro.garantir(cur, DDL_STATUS)
+    agora = agora or datetime.utcnow()
+    pos = _ultima_posicao_embarques(cur, placa, agora, janela_h=GPS_ATUAL_H) if status else None
+    cur.execute("""INSERT INTO torre_status (chave, placa, status, obs, por, em, lat, lng) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                   RETURNING em""", (pl.mercosul(placa), placa, status, obs, por, agora,
+                                     pos[1] if pos else None, pos[2] if pos else None))
+    em = cur.fetchone()[0]
+    return {'chave': pl.mercosul(placa), 'status': status, 'obs': obs, 'por': por, 'em': em.isoformat()}
+
+
+def _saiu_em(cur, placa, lat, lng, de, ate, raio=STATUS_RAIO_KM):
+    """Quando a placa se afastou mais de `raio` km do ponto, entre `de` e `ate` (None = não se afastou). Vale o 2º
+    ponto fora do raio: um ponto falso sozinho (o GPS que pula — ver posição falsa no HANDOFF-INSIGNIA) não derruba."""
+    dist = "111.32 * sqrt(power({la}::float8 - %s, 2) + power(({lo}::float8 - %s) * cos(radians(%s)), 2))"
+    achados = []
+    cur.execute(f"""SELECT data_posicao FROM embarques_posicoes_historico
+                     WHERE placa = ANY(%s) AND data_posicao > %s AND data_posicao <= %s
+                       AND {dist.format(la='latitude', lo='longitude')} > %s
+                     ORDER BY data_posicao LIMIT 1 OFFSET 1""", (pl.grafias(placa), de, ate, lat, lng, lat, raio))
+    r = cur.fetchone()
+    if r:
+        achados.append(r[0])
+    if fontes_gps._ativo(cur):
+        cur.execute(f"""SELECT em FROM insignia_posicoes
+                         WHERE placa_chave = %s AND em > %s AND em <= %s AND {dist.format(la='lat', lo='lng')} > %s
+                         ORDER BY em LIMIT 1 OFFSET 1""", (pl.mercosul(placa), de, ate, lat, lng, lat, raio))
+        r = cur.fetchone()
+        if r:
+            achados.append(r[0])
+    return min(achados) if achados else None
+
+
+def _status_vigentes(cur, t, ultima):
+    """{chave: status} que valem em `t`: o último marcado até `t`, não vazio, sem carga criada depois e sem a carreta
+    ter se afastado. `ultima` = a última carga de cada carreta (a de `_livres_detalhe`)."""
+    cur.execute("SELECT to_regclass('torre_status') IS NOT NULL")
+    if not cur.fetchone()[0]:
+        return {}
+    cur.execute("""SELECT DISTINCT ON (chave) chave, placa, status, obs, por, em, lat, lng FROM torre_status
+                    WHERE em <= %s ORDER BY chave, em DESC, id DESC""", (t,))
+    out = {}
+    for k, placa, status, obs, por, em, lat, lng in cur.fetchall():
+        u = ultima.get(k)
+        if not status or (u and u['criado'] > em):
+            continue
+        if lat is not None and _saiu_em(cur, placa, float(lat), float(lng), em, t):
+            continue
+        out[k] = {'status': status, 'obs': obs, 'por': por, 'em': em.isoformat()}
+    return out
+
+
+def historico_status(cur, placa, t=None, limite=100):
+    """Os status da carreta, do mais novo ao mais velho, cada um com o que o encerrou: 'carga' (carga nova),
+    'moveu' (se afastou), 'tirado' / 'trocado' (alguém mexeu) — o que veio primeiro; sem fim = vale agora."""
+    t = t or datetime.utcnow()
+    chave = pl.mercosul(placa)
+    cur.execute("SELECT to_regclass('torre_status') IS NOT NULL")
+    if not chave or not cur.fetchone()[0]:
+        return []
+    cur.execute("""SELECT placa, status, obs, por, em, lat, lng FROM torre_status WHERE chave = %s AND em <= %s
+                    ORDER BY em DESC, id DESC LIMIT %s""", (chave, t, limite))
+    regs = [dict(zip(('placa', 'status', 'obs', 'por', 'em', 'lat', 'lng'), r)) for r in cur.fetchall()][::-1]
+    if not regs:
+        return []
+    limpa = "upper(regexp_replace(coalesce(c.carreta1_placa, ''), '[^A-Za-z0-9]', '', 'g'))"
+    cur.execute(f"""SELECT c.id, c.numero, c.criado_em FROM embarques_cargas c
+                     WHERE {pl.sql_chave(limpa)} = %s AND c.status <> 'Cancelada' AND NOT COALESCE(c.viagem_vazia, FALSE)
+                       AND c.criado_em >= %s AND c.criado_em <= %s ORDER BY c.criado_em""", (chave, regs[0]['em'], t))
+    cargas = cur.fetchall()
+    out = []
+    for i, s in enumerate(regs):
+        if not s['status']:
+            continue                                           # o "tirar" aparece como fim do anterior
+        prox = regs[i + 1] if i + 1 < len(regs) else None
+        ate = prox['em'] if prox else t
+        fins = []
+        carga = next((c for c in cargas if s['em'] < c[2] <= ate), None)
+        if carga:
+            fins.append({'tipo': 'carga', 'em': carga[2], 'carga': carga[1], 'carga_id': carga[0]})
+        if s['lat'] is not None:
+            saiu = _saiu_em(cur, s['placa'], float(s['lat']), float(s['lng']), s['em'], ate)
+            if saiu:
+                fins.append({'tipo': 'moveu', 'em': saiu})
+        if prox:
+            fins.append({'tipo': 'tirado' if not prox['status'] else 'trocado', 'em': prox['em'], 'por': prox['por']})
+        fim = min(fins, key=lambda f: f['em']) if fins else None
+        if fim:
+            fim = {**fim, 'em': fim['em'].isoformat()}
+        out.append({'status': s['status'], 'obs': s['obs'], 'por': s['por'], 'em': s['em'].isoformat(), 'fim': fim})
+    return out[::-1]
+
+
+# ── 2º nível da Frota completa (14/12/26): clicar na carreta abre as últimas cargas, com o administrativo de cada uma
+# (manifesto, CTRB e coleta do robô; CTRC pela ordem de coleta), as anotações e os status.
+DETALHE_CARGAS = 5             # 14/12/26, Gabriel: "umas 5 cargas tá bom"
+
+
+def detalhe_carreta(cur, placa, t=None):
+    t = t or datetime.utcnow()
+    chave = pl.mercosul(placa)
+    if not chave:
+        raise ValueError('placa inválida')
+    limpa = "upper(regexp_replace(coalesce(c.carreta1_placa, ''), '[^A-Za-z0-9]', '', 'g'))"
+    cur.execute(f"""
+        SELECT c.id, c.numero, c.status, c.tipo_operacao, c.cliente_nome, c.origem_cidade, c.origem_uf,
+               (SELECT d.cidade || COALESCE('/' || d.uf, '') FROM embarques_cargas_destinos d
+                 WHERE d.carga_id = c.id ORDER BY d.ordem DESC LIMIT 1),
+               c.criado_em, c.data_saida_real, c.data_conclusao, c.motorista_nome, c.cavalo_placa,
+               c.manifesto_origem, c.ctrb_origem, c.coleta_origem, c.distancia_planejada_km
+          FROM embarques_cargas c
+         WHERE {pl.sql_chave(limpa)} = %s AND c.status <> 'Cancelada' AND NOT COALESCE(c.viagem_vazia, FALSE)
+           AND c.criado_em <= %s
+         ORDER BY c.criado_em DESC LIMIT %s""", (chave, t, DETALHE_CARGAS))
+    cols = ('id', 'numero', 'status', 'tipo', 'cliente', 'origem', 'origem_uf', 'destino', 'criado', 'saida', 'entrega',
+            'motorista', 'cavalo', 'manifesto', 'ctrb', 'coleta', 'km')
+    cargas = [dict(zip(cols, r)) for r in cur.fetchall()]
+    ctrc = {}
+    coletas = [c['coleta'] for c in cargas if c['coleta']]
+    if coletas:
+        cur.execute("SELECT to_regclass('embarques_programacao') IS NOT NULL")
+        if cur.fetchone()[0]:
+            cur.execute("""SELECT coleta_origem, ctrc_gerado FROM embarques_programacao
+                            WHERE coleta_origem = ANY(%s) AND ctrc_gerado IS NOT NULL AND ctrc_gerado <> ''""", (coletas,))
+            ctrc = dict(cur.fetchall())
+    out = []
+    for i, c in enumerate(cargas):
+        ant = cargas[i + 1] if i + 1 < len(cargas) else None    # a carga ANTERIOR (a lista vem da mais nova)
+        inicio = c['saida'] or c['criado']
+        parada = _h(inicio, ant['entrega']) / 24 if ant and ant['entrega'] and inicio and inicio > ant['entrega'] else None
+        out.append({'carga_id': c['id'], 'carga': c['numero'], 'status': c['status'], 'tipo': c['tipo'], 'cliente': c['cliente'],
+                    'origem': f"{c['origem']}/{c['origem_uf']}" if c['origem'] and c['origem_uf'] else c['origem'],
+                    'destino': c['destino'], 'criado': c['criado'].isoformat() if c['criado'] else None,
+                    'saida': c['saida'].isoformat() if c['saida'] else None,
+                    'entrega': c['entrega'].isoformat() if c['entrega'] else None,
+                    'motorista': c['motorista'], 'cavalo': c['cavalo'], 'manifesto': c['manifesto'], 'ctrb': c['ctrb'],
+                    'coleta': c['coleta'], 'ctrc': ctrc.get(c['coleta']),
+                    'km': float(c['km']) if c['km'] is not None else None,
+                    'parada_antes_d': round(parada, 1) if parada is not None else None})
+    cur.execute(f"""SELECT COUNT(*) FILTER (WHERE c.criado_em > %s), COUNT(*),
+                           SUM(c.distancia_planejada_km) FILTER (WHERE c.criado_em > %s)
+                      FROM embarques_cargas c
+                     WHERE {pl.sql_chave(limpa)} = %s AND c.status <> 'Cancelada' AND NOT COALESCE(c.viagem_vazia, FALSE)
+                       AND c.criado_em > %s AND c.criado_em <= %s""",
+                (t - timedelta(days=30), t - timedelta(days=30), chave, t - timedelta(days=90), t))
+    n30, n90, km30 = cur.fetchone()
+    paradas = [x['parada_antes_d'] for x in out if x['parada_antes_d'] is not None]
+    return {'placa': placa, 'chave': chave, 'cargas': out,
+            'resumo': {'cargas_30d': n30, 'cargas_90d': n90, 'km_plan_30d': round(float(km30)) if km30 else 0,
+                       'parada_media_d': round(sum(paradas) / len(paradas), 1) if paradas else None},
+            'anotacoes': historico_anotacoes(cur, placa), 'status': historico_status(cur, placa, t)}
+
+
 # ── a consulta única ───────────────────────────────────────────────────────────────────────
+def _instante(dia, agora):
+    """(t, retrato): ao vivo = agora; dia anterior = o último segundo daquele dia (Brasília), em UTC."""
+    agora = agora or datetime.utcnow()
+    retrato = dia is not None and dia < (agora - BRT).date()
+    t = (datetime.combine(dia + timedelta(days=1), datetime.min.time()) + BRT - timedelta(seconds=1)
+         if retrato else agora)
+    return t, retrato
+
+
 def montar(cur, dia=None, agora=None):
     """`dia` (date, de Brasília): None ou hoje = AO VIVO; anterior = RETRATO daquele dia,
     no instante da meia-noite. `agora` (UTC) só para teste — simula o "ao vivo" no passado."""
-    agora = agora or datetime.utcnow()
-    hoje = (agora - BRT).date()
-    retrato = dia is not None and dia < hoje
-    t = (datetime.combine(dia + timedelta(days=1), datetime.min.time()) + BRT - timedelta(seconds=1)
-         if retrato else agora)
+    t, retrato = _instante(dia, agora)
     cargas = _cargas(cur, t, retrato)
     _marcar_nao_fechadas(cur, t, cargas)
     ordens = _ordens_do_dia(cur, t)
