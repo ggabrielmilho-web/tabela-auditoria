@@ -54,6 +54,7 @@
   .card-top h3 { font-size: 0.95rem; font-weight: 700; }
   .card-top .expl { font-size: 0.74rem; color: var(--text-dim); line-height: 1.4; max-width: 820px; margin-top: 3px; }
   .vazio-msg { font-size: 0.8rem; color: var(--text-dim); padding: 16px 0; line-height: 1.5; }
+  tr.lin.gravando { opacity: .4; pointer-events: none; }
   .caixa { overflow: auto; max-height: calc(100vh - 300px); border-radius: 8px; }
   table { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
   th { position: sticky; top: 0; background: var(--cab-tabela, var(--surface2)); color: var(--text-dim); font-size: 0.64rem; text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600; text-align: left; padding: 8px; white-space: nowrap; z-index: 1; }
@@ -255,7 +256,52 @@ function periodo(p, recarrega = true) {
   if (recarrega) carregar();
 }
 
+// Relê por trás, sem esconder a tela: quem está no meio da lista continua no mesmo lugar (pedido de 15/12/2026).
+// Âncora = a linha em que se mexeu e as de baixo: a primeira que ainda existir depois volta para a mesma altura.
+function ancorar(tab, id) {
+  const trs = [...document.querySelectorAll(`#${tab} tr.lin`)];
+  const i = trs.findIndex(t => t.dataset.id === id);
+  if (i < 0) return null;
+  return {tab, topo: trs[i].getBoundingClientRect().top, ids: trs.slice(i).map(t => t.dataset.id), antes: trs.slice(0, i).reverse().map(t => t.dataset.id)};
+}
+function voltarAncora(a, y) {
+  window.scrollTo(0, y);
+  if (!a) return;
+  const trs = new Map([...document.querySelectorAll(`#${a.tab} tr.lin`)].map(t => [t.dataset.id, t]));
+  const id = a.ids.find(x => trs.has(x)) || a.antes.find(x => trs.has(x));
+  if (!id) return;
+  const tr = trs.get(id), cx = document.querySelector(`#${a.tab} .caixa`);
+  if (cx) cx.scrollTop += tr.getBoundingClientRect().top - a.topo;      // primeiro a caixa da lista…
+  const falta = tr.getBoundingClientRect().top - a.topo;                 // …o que ela não alcança, a página
+  if (Math.abs(falta) > 1) window.scrollBy(0, falta);
+}
+function gravando(tab, id) {
+  const tr = [...document.querySelectorAll(`#${tab} tr.lin`)].find(t => t.dataset.id === id);
+  if (!tr) return;
+  tr.classList.remove('aberta'); tr.classList.add('gravando');
+  const det = tr.nextElementSibling;
+  if (det && det.classList.contains('det')) det.remove();
+}
+let CARGA = 0;
+async function reler(ancora, recarregar) {
+  const minha = ++CARGA;
+  const q = new URLSearchParams({conta: D.conta, de: D.de, ate: D.ate});
+  if (recarregar) q.set('recarregar', '1');
+  try {
+    const r = await fetch('/api/conciliacao?' + q); const d = await r.json();
+    if (!d.ok) throw new Error(d.error || 'erro');
+    if (minha !== CARGA) return;                 // já há uma releitura mais nova (ou trocou de conta/período)
+    const a = typeof ancora === 'function' ? ancora() : ancora, y = window.scrollY;
+    D = d; desenhar(); voltarAncora(a, y);
+  } catch (e) {
+    if (minha !== CARGA) return;
+    toast('Não consegui reler a tela: ' + e.message, 5000);
+    desenharBanco(); desenharSobras();
+  }
+}
+
 async function carregar(recarregar) {
+  const minha = ++CARGA;
   const conta = $('conta').value;
   if (!conta) { $('app').style.display = 'none'; $('erro').innerHTML = '<div class="vazio-msg">Escolha a conta ou anexe um extrato (OFX).</div>'; return; }
   localStorage.setItem('rizza:conc:conta', conta);
@@ -265,14 +311,16 @@ async function carregar(recarregar) {
   $('erro').innerHTML = ''; $('carregando').style.display = ''; $('app').style.display = 'none';
   try {
     const r = await fetch('/api/conciliacao?' + q); const d = await r.json();
+    if (minha !== CARGA) return;
     if (!d.ok) throw new Error(d.error || 'erro');
     D = d;
     $('de').value = d.de; $('ate').value = d.ate;
     desenhar();
     $('app').style.display = '';
   } catch (e) {
+    if (minha !== CARGA) return;
     $('erro').innerHTML = `<div class="error-box">Não consegui montar a conciliação: ${esc(e.message)}</div>`;
-  } finally { $('carregando').style.display = 'none'; }
+  } finally { if (minha === CARGA) $('carregando').style.display = 'none'; }
 }
 
 // ── desenho ─────────────────────────────────────────────────────────────────
@@ -488,7 +536,7 @@ function ligarDetalhe() {
       for (const bid of (l.banco_grupo || [l.id])) {
         if (!await enviar({conta: D.conta, acao: 'recusar', banco: [bid], ssw: l.ssw})) return;
       }
-      toast('Recusado. A tela não propõe mais este par.'); return carregar();
+      toast('Recusado. A tela não propõe mais este par.'); return depoisDeGravar('tabBanco', l.id);
     }
     else if (a === 'desfazer') corpo = {...corpo, acao: 'desfazer', id: +b.dataset.dec};
     else if (a === 'vincular') corpo = {...corpo, acao: 'vincular',
@@ -498,10 +546,25 @@ function ligarDetalhe() {
     else if (a === 'marcar') corpo = {...corpo, acao: 'marcar', banco: [l.id],
       motivo: det.querySelector('[data-motivo]').value, obs: det.querySelector('[data-obs]').value};
     b.disabled = true;
-    if (await enviar(corpo)) { toast({vincular: 'Conciliado.', marcar: 'Marcado.', desfazer: 'Desfeito.'}[corpo.acao] || 'Gravado.'); carregar(); }
+    if (await enviar(corpo)) { toast({vincular: 'Conciliado.', marcar: 'Marcado.', desfazer: 'Desfeito.'}[corpo.acao] || 'Gravado.'); depoisDeGravar('tabBanco', l.id); }
     else b.disabled = false;
   });
   det.onclick = ev => ev.stopPropagation();
+}
+
+// a linha fecha e fica apagada na hora; a posição é medida quando a resposta chega (a pessoa pode ter rolado)
+function depoisDeGravar(tab, id) {
+  gravando(tab, id);
+  return reler(() => ancorar(tab, linhaVisivel(tab) || id));
+}
+// a primeira linha à vista na lista: é ela que fica parada enquanto as outras entram e saem
+function linhaVisivel(tab) {
+  const cx = document.querySelector(`#${tab} .caixa`);
+  if (!cx) return null;
+  const c = cx.getBoundingClientRect(), th = cx.querySelector('thead');
+  const topo = Math.max(c.top + (th ? th.offsetHeight : 0), 0);
+  const tr = [...cx.querySelectorAll('tr.lin')].find(t => t.getBoundingClientRect().top >= topo - 2);
+  return tr && tr.getBoundingClientRect().top < Math.min(c.bottom, innerHeight) ? tr.dataset.id : null;
 }
 
 async function enviar(corpo) {
@@ -538,7 +601,7 @@ function desenharSobras() {
     const corpo = b.dataset.acao === 'desfazer' ? {conta: D.conta, acao: 'desfazer', id: +b.dataset.dec}
       : {conta: D.conta, acao: 'marcar', ssw: [s.id], motivo: det.querySelector('[data-motivo]').value, obs: det.querySelector('[data-obs]').value};
     b.disabled = true;
-    if (await enviar(corpo)) { toast(corpo.acao === 'desfazer' ? 'Desfeito.' : 'Marcado.'); carregar(); } else b.disabled = false;
+    if (await enviar(corpo)) { toast(corpo.acao === 'desfazer' ? 'Desfeito.' : 'Marcado.'); depoisDeGravar('tabSobras', s.id); } else b.disabled = false;
   });
 }
 
@@ -619,7 +682,7 @@ function vigiarRobo() {
   // com pedido na fila ou rodando, relê a cada 15 s; quando termina, relê a tela (o resultado aparece nas linhas)
   // relê a tela quando QUALQUER pedido termina (o BI do 477 pode acabar com uma simulação ainda na fila)
   const vivos = new Set((ROBO ? ROBO.pedidos : []).filter(emAndamento).map(p => p.id));
-  if ([...ROBO_ATIVO].some(id => !vivos.has(id))) { toast('O robô terminou — relendo a tela.', 4000); carregar(true); }
+  if ([...ROBO_ATIVO].some(id => !vivos.has(id))) { toast('O robô terminou — relendo a tela.', 4000); if (D) reler(() => ancorar('tabBanco', linhaVisivel('tabBanco')), true); else carregar(true); }
   ROBO_ATIVO = vivos;
   const ativo = vivos.size > 0;
   clearTimeout(ROBO_TIMER);
