@@ -184,7 +184,7 @@ PAGINAS_VALIDAS = {'auditoria', 'tarifas', 'embarques', 'reuniao', 'dre',
                    'conciliacao',               # 11/12/2026: conciliação bancária (OFX × 456)
                    'pagamentos_ctrb_liberar',   # 08/12/2026: não é aba — a flag dos botões de liberar exceção / 7 dias
                    'pagamentos_ctrb_475',       # 09/12/2026: não é aba — a flag dos botões que rodam a 475 no SSW
-                   'frota_completa'}            # 14/12/2026: não é aba — a Frota completa da Torre (detalhe e status)
+                   'frota_completa'}            # 14/12/2026: não é aba — MEXER na Frota completa da Torre (ver é de todos do Embarques)
 # O de-para aba → rota e a ordem de preferência viviam aqui para escolher em qual
 # aba o usuário caía no login. Não existem mais: quem escolhe é ele, na /inicio.
 # As rotas de cada aba são declaradas uma vez só, no `ABAS` do nav-perms.js.
@@ -4714,7 +4714,7 @@ def api_embarques_torre():
         agora = datetime.fromisoformat(os.getenv('TORRE_AGORA'))
     conn = get_db(); cur = conn.cursor()
     try:
-        return jsonify({'ok': True, 'pode_frota_completa': _pode_frota_completa(), **torre.montar(cur, dia=dia, agora=agora)})
+        return jsonify({'ok': True, **torre.montar(cur, dia=dia, agora=agora)})
     except Exception as e:
         return jsonify({'ok': False, 'error': str(e)}), 500
     finally:
@@ -4743,9 +4743,9 @@ def api_embarques_torre_busca():
         cur.close(); conn.close()
 
 
-def _pode_frota_completa():
-    """14/12/2026 (Gabriel: "somente quem a gente liberar acesso no adm"): a aba Frota completa da Torre, o 2º nível e
-    o status manual — admin ou quem tem a flag `frota_completa` (Admin → abas)."""
+def _pode_editar_frota_completa():
+    """15/12/2026 (Gabriel: os outros usuários do Embarques podem VER a planilha, só não podem mexer): marcar status e
+    anotar pela Frota completa — admin ou quem tem a flag `frota_completa` (Admin → abas)."""
     return session.get('role') == 'admin' or 'frota_completa' in (session.get('paginas_permitidas') or [])
 
 
@@ -4762,12 +4762,10 @@ def api_embarques_torre_frota_completa():
             dia = _date.fromisoformat(request.args.get('dia'))
     except ValueError:
         return jsonify({'ok': False, 'error': 'dia inválido'}), 400
-    if not _pode_frota_completa():
-        return jsonify({'ok': False, 'error': 'Acesso negado (Admin → Torre: Frota completa)'}), 403
     agora = datetime.fromisoformat(os.getenv('TORRE_AGORA')) if os.getenv('TORRE_AGORA') else None
     conn = get_db(); cur = conn.cursor()
     try:
-        return jsonify({'ok': True, **torre.frota_completa(cur, dia=dia, agora=agora)})
+        return jsonify({'ok': True, 'pode_editar': _pode_editar_frota_completa(), **torre.frota_completa(cur, dia=dia, agora=agora)})
     except Exception as e:
         return jsonify({'ok': False, 'error': str(e)}), 500
     finally:
@@ -4781,8 +4779,6 @@ def api_embarques_torre_carreta():
     histórico de anotações e de status. `?t=` (ISO, UTC) no retrato; `TORRE_AGORA` como no resto da Torre."""
     import torre
     from datetime import datetime
-    if not _pode_frota_completa():
-        return jsonify({'ok': False, 'error': 'Acesso negado'}), 403
     try:
         t = datetime.fromisoformat(request.args.get('t') or os.getenv('TORRE_AGORA') or datetime.utcnow().isoformat())
     except ValueError:
@@ -4805,8 +4801,8 @@ def api_embarques_torre_status():
     carreta se afasta ou entra numa carga nova (`torre.marcar_status`)."""
     import torre
     from datetime import datetime
-    if not _pode_frota_completa():
-        return jsonify({'ok': False, 'error': 'Acesso negado'}), 403
+    if not _pode_editar_frota_completa():
+        return jsonify({'ok': False, 'error': 'Só quem tem a permissão "Torre: Frota completa (editar)" no Admin'}), 403
     d = request.get_json(silent=True) or {}
     conn = get_db(); cur = conn.cursor()
     try:

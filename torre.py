@@ -1433,6 +1433,11 @@ def frota_completa(cur, dia=None, agora=None):
                 extras.append(g)
     fr = frota(cur, t, cargas, ordens, extras=extras)
     carretas = [l for l in fr['carretas'] if l['grupo'] != 'terceiro']
+    # 15/12/26 (Gabriel): na planilha não existe "sem informação" — documento emitido abre viagem, então ou a carreta
+    # está carregada (Trabalhando) ou está livre; sem GPS é só um aviso na situação. Na Torre o balde continua.
+    for l in carretas:
+        if l['balde'] == 'sem_info':
+            l['balde'] = 'trabalhando' if l['grupo'] == 'carregada' or l['estado'] == 'a caminho da coleta' else 'livres'
     return {'modo': 'retrato' if retrato else 'ao_vivo', 'dia': ((t - BRT).date()).isoformat(),
             'instante': t.isoformat(), 'cadastro': bool(cad), 'carretas': carretas,
             'status_opcoes': list(STATUS_MANUAIS)}

@@ -263,7 +263,7 @@
     </div>
   </div>
 
-  <div class="abas" id="abas" hidden>
+  <div class="abas" id="abas">
     <button class="aba on" data-aba="torre">🛰️ Torre</button>
     <button class="aba" data-aba="frota" title="todas as carretas, sempre, na mesma ordem — como a planilha">🚛 Frota completa</button>
   </div>
@@ -337,7 +337,7 @@
       <span class="grp" id="fc-balde"></span>
       <span id="fc-nota"></span>
     </div>
-    <div class="bloco-h" style="margin:4px 0 6px"><h2 id="fc-h">Frota completa</h2><span class="nota">uma linha por carreta, com o cavalo e o motorista engatados · Vínculo: Frota até um agregado engatar · clique na linha para abrir · ✎ na Situação marca o status · clique no título para ordenar</span></div>
+    <div class="bloco-h" style="margin:4px 0 6px"><h2 id="fc-h">Frota completa</h2><span class="nota">uma linha por carreta, com o cavalo e o motorista engatados · Vínculo: Frota até um agregado engatar · clique na linha para abrir<span id="fc-dica" hidden> · ✎ na Situação marca o status</span> · clique no título para ordenar</span></div>
     <div class="fc-caixa" id="fc-lista"></div>
     <div style="margin-top:-12px;font-size:.72rem;color:var(--text-faint);line-height:1.5">Toda carreta da Rizza com carga nos últimos 180 dias, ou do cadastro do SSW que posicionou nos últimos 30.</div>
   </div>
@@ -448,8 +448,10 @@ const ROTULO = {
   trabalhando: { 'carregada:no cliente': 'no cliente', 'carregada:aguardando saída': 'aguardando saída',
                  'carregada:parada fora': 'parada no percurso', 'carregada:fora da rota': 'parada fora da rota há menos de 1 h',
                  'carregada:parada no pátio': 'carregada no pátio',
-                 'carregada:rodando': 'rodando carregada', 'vazia:a caminho da coleta': 'indo coletar' },
+                 'carregada:rodando': 'rodando carregada', 'vazia:a caminho da coleta': 'indo coletar',
+                 'carregada:sem sinal': 'carregada, sem GPS' },            // só na Frota completa (na Torre é "Sem informação")
   livres:      { 'vazia:pátio': 'no pátio', 'vazia:parada fora': 'paradas fora do pátio', 'vazia:rodando': 'rodando vazias',
+                 'vazia:sem sinal': 'vazia, sem GPS',
                  'terceiro:livre': 'terceiros, até 48 h da entrega' },
   olhar:       { 'carregada:parada fora': 'parada longa no percurso (≥ 4 h de dia, ≥ 11 h à noite)',
                  'carregada:fora da rota': 'parada fora da rota planejada (> 15 km, ≥ 1 h)', 'carregada:desengatada': 'desengatada, sem cavalo' },
@@ -504,7 +506,7 @@ function proximaColeta(c) {
   return `<b>${esc(p.coleta)}</b> · ${esc(p.origem || '?')} → ${esc(p.destino || '?')}<small>limite ${fmtDiaHora(p.limite)}${p.agendamento ? ' · entrega agendada ' + p.agendamento.slice(8, 10) + '/' + p.agendamento.slice(5, 7) : ''}${p.remetente ? ' · ' + esc(p.remetente) : ''}</small>`;
 }
 function anotacaoHtml(c) {
-  const vivo = REF() && REF().modo === 'ao_vivo', a = c.anotacao;
+  const vivo = ABA === 'frota' ? fcEdita() : REF() && REF().modo === 'ao_vivo', a = c.anotacao;
   if (ANOT_EDIT && ANOT_EDIT.chave === c.chave)
     return `<span class="anot-ed"><input id="anot-in" maxlength="200" value="${esc(ANOT_EDIT.texto)}" placeholder="ex.: CARGIL AG 10, DEV SERRA, PALETE NESTLE">
       <button class="btn-sm" data-anot-salvar>Salvar</button>${a ? '<button class="btn-sm" data-anot-limpar>Limpar</button>' : ''}<button class="btn-sm" data-anot-cancelar>Cancelar</button><span class="erro-anot" id="anot-erro"></span></span>`;
@@ -896,7 +898,7 @@ const FC_COLS = [
   ['mot', 'Motorista', c => c.motorista, c => `<td class="q">${c.motorista ? esc(c.motorista) : ''}</td>`],
   ['vinc', 'Vínculo', c => c.tipo, c => `<td class="dim">${esc(c.tipo || '')}</td>`],
   ['sit', 'Situação', c => BALDE_N[c.balde] + situacao(c),
-   c => `<td class="dim"><span class="bd ${c.balde}" title="${esc(BALDE[c.balde].k)}"></span>${esc(situacaoBase(c))}${c.status_manual ? `<span class="st-man" title="${esc((c.status_manual.obs ? c.status_manual.obs + ' · ' : '') + 'marcado por ' + (c.status_manual.por || '?') + ' há ' + haTempo(c.status_manual.em))}">${esc(c.status_manual.status)}</span>` : ''}${FC.modo === 'ao_vivo' ? `<button class="anot-bt" data-st-editar="${esc(c.chave)}" title="${c.status_manual ? 'trocar ou tirar o status' : 'marcar status: ' + esc((FC.status_opcoes || []).join(', '))}">✎</button>` : ''}</td>`],
+   c => `<td class="dim"><span class="bd ${c.balde}" title="${esc(BALDE[c.balde].k)}"></span>${esc(situacaoBase(c))}${c.status_manual ? `<span class="st-man" title="${esc((c.status_manual.obs ? c.status_manual.obs + ' · ' : '') + 'marcado por ' + (c.status_manual.por || '?') + ' há ' + haTempo(c.status_manual.em))}">${esc(c.status_manual.status)}</span>` : ''}${fcEdita() ? `<button class="anot-bt" data-st-editar="${esc(c.chave)}" title="${c.status_manual ? 'trocar ou tirar o status' : 'marcar status: ' + esc((FC.status_opcoes || []).join(', '))}">✎</button>` : ''}</td>`],
   ['onde', 'Onde está', c => ondeEsta(c), c => `<td class="dim">${ondeFC(c)}</td>`],
   ['cli', 'Cliente', c => c.cliente, c => `<td class="q">${c.cliente ? esc(c.cliente) : ''}</td>`],
   ['carga', 'Viagem atual', c => c.carga, c => `<td class="va">${viagemAtual(c)}</td>`],
@@ -935,22 +937,23 @@ function fcRender() {
   const n = f => todas.filter(f).length;
   // a contagem de cada botão respeita o OUTRO filtro (a situação conta dentro do vínculo e vice-versa)
   $('fc-vinc').innerHTML = 'Vínculo ' + [['', 'Todos'], ['Frota', 'Frota'], ['Agregado', 'Agregado']].map(([v, t]) =>
-    `<button class="btn-sm ${FC_F.vinc === v ? 'on' : ''}" data-vinc="${v}">${t}<b>${n(c => (!v || c.tipo === v) && (!FC_F.balde || c.balde === FC_F.balde))}</b></button>`).join('');
-  $('fc-balde').innerHTML = 'Situação ' + [['', 'Todas']].concat(Object.keys(BALDE).map(b => [b, BALDE[b].k])).map(([v, t]) =>
-    `<button class="btn-sm ${FC_F.balde === v ? 'on' : ''}" data-balde="${v}">${v ? `<span class="bd ${v}"></span>` : ''}${t}<b>${n(c => (!FC_F.vinc || c.tipo === FC_F.vinc) && (!v || c.balde === v))}</b></button>`).join('');
-  const nst = n(c => c.status_manual);
+    `<button class="btn-sm ${FC_F.vinc === v ? 'on' : ''}" data-vinc="${v}">${t}<b>${n(c => (!v || c.tipo === v) && (!FC_F.st || c.status_manual) && (!FC_F.balde || c.balde === FC_F.balde))}</b></button>`).join('');
+  $('fc-balde').innerHTML = 'Situação ' + [['', 'Todas']].concat(Object.keys(BALDE).filter(b => b !== 'sem_info').map(b => [b, BALDE[b].k])).map(([v, t]) =>
+    `<button class="btn-sm ${!FC_F.st && FC_F.balde === v ? 'on' : ''}" data-balde="${v}">${v ? `<span class="bd ${v}"></span>` : ''}${t}<b>${n(c => (!FC_F.vinc || c.tipo === FC_F.vinc) && (!v || c.balde === v))}</b></button>`).join('');
+  const nst = n(c => c.status_manual && (!FC_F.vinc || c.tipo === FC_F.vinc));
   $('fc-balde').innerHTML += ` <button class="btn-sm ${FC_F.st ? 'on' : ''}" data-st title="só as carretas com status marcado">com status<b>${nst}</b></button>`;
   $('fc-nota').innerHTML = (d.modo === 'ao_vivo' ? `ao vivo · ${fmtHora(d.instante)}` : `à meia-noite de ${new Date(d.dia + 'T12:00').toLocaleDateString('pt-BR')}`)
     + (d.cadastro ? '' : ' · <span style="color:var(--yellow)">cadastro do SSW indisponível: só as que rodaram carga</span>');
   const lista = fcOrdena(fcFiltra(todas));
+  $('fc-dica').hidden = !fcEdita();
   $('fc-h').textContent = `Frota completa · ${lista.length}${lista.length !== todas.length ? ' de ' + todas.length : ''} carretas`;
   const rol = $('fc-lista').scrollLeft, rolT = $('fc-lista').scrollTop;      // a atualização não joga a tabela de volta
   const foco = document.activeElement && ['st-sel', 'st-obs'].includes(document.activeElement.id) ? document.activeElement.id : null;
   $('fc-lista').innerHTML = fcTabela(lista);
   $('fc-lista').scrollLeft = rol; $('fc-lista').scrollTop = rolT;
   document.querySelectorAll('#fc [data-vinc]').forEach(b => b.onclick = () => { FC_F.vinc = b.dataset.vinc; fcRender(); });
-  document.querySelectorAll('#fc [data-balde]').forEach(b => b.onclick = () => { FC_F.balde = b.dataset.balde; fcRender(); });
-  document.querySelectorAll('#fc [data-st]').forEach(b => b.onclick = () => { FC_F.st = !FC_F.st; fcRender(); });
+  document.querySelectorAll('#fc [data-balde]').forEach(b => b.onclick = () => { FC_F.balde = b.dataset.balde; FC_F.st = false; fcRender(); });
+  document.querySelectorAll('#fc [data-st]').forEach(b => b.onclick = () => { FC_F.st = !FC_F.st; FC_F.balde = ''; fcRender(); });   // um de cada vez (15/12/26)
   $('fc-lista').style.setProperty('--fc-w', $('fc-lista').clientWidth + 'px');      // o detalhe ocupa a caixa, não a tabela
   document.querySelectorAll('#fc tr.lin').forEach(tr => tr.onclick = ev => {
     if (ev.target.closest('a, button, input, select, textarea')) return;
@@ -986,8 +989,10 @@ async function carregarDetalhe(k, forcar) {
   } catch (e) { FC_DET[k] = { erro: e.message }; }
   if (ABA === 'frota' && FC_ABERTA.has(k)) fcRender();
 }
+// 15/12/26: todo o Embarques VÊ a Frota completa; mexer (status, anotação) só com a flag do Admin — o servidor confere
+const fcEdita = () => !!FC && FC.modo === 'ao_vivo' && FC.pode_editar;
 function statusHtml(c) {
-  const vivo = FC.modo === 'ao_vivo', s = c.status_manual, opc = FC.status_opcoes || [];
+  const vivo = fcEdita(), s = c.status_manual, opc = FC.status_opcoes || [];
   const atual = s ? `<span class="st-man" style="margin:0">${esc(s.status)}</span> ${s.obs ? esc(s.obs) + ' · ' : ''}<span class="faint">por ${esc(s.por || '?')} há ${haTempo(s.em)} — sai sozinho quando ela se afastar ou entrar em carga</span>`
                   : '<span class="faint">sem status manual</span>';
   if (!vivo) return `<h3>Status</h3>${atual}`;
@@ -1084,14 +1089,13 @@ async function carregarFC(mostrar) {
   try {
     const r = await fetch('/api/embarques/torre/frota-completa' + (dia ? '?dia=' + dia : ''), { credentials: 'include' });
     d = await r.json();
-    if (r.status === 403) { fim(); trocarAba('torre'); return; }
     if (!d.ok) throw new Error(d.error || r.status);
   } catch (e) {
     if (seq === FC_SEQ) { fim(); $('fc-nota').textContent = 'erro: ' + e.message; }
     return;
   }
   if (seq !== FC_SEQ) return;
-  fim(); d._dia = dia; FC = d; $('abas').hidden = false; fcRender();     // veio a lista = tem a flag
+  fim(); d._dia = dia; FC = d; fcRender();
   clearTimeout(FC_TIMER);
   if (d.modo === 'ao_vivo') {
     const passo = () => { if (ABA !== 'frota') return; if (ST_EDIT || ANOT_EDIT) FC_TIMER = setTimeout(passo, 5000); else carregarFC(); };
@@ -1121,7 +1125,6 @@ function render() {
   $('retrato').innerHTML = `📸 <b>Retrato de ${new Date(d.dia + 'T12:00').toLocaleDateString('pt-BR', {weekday: 'long', day: '2-digit', month: '2-digit'})}</b> · o estado à meia-noite, deduzido das datas de cada carga. É o que hoje sabemos daquele dia — o motor corrige datas depois, e o retrato melhora junto.`;
   $('h-agora').textContent = vivo ? 'Agora · cargas em aberto, de qualquer dia' : 'À meia-noite · cargas em aberto naquele instante';
   $('b-hoje').classList.toggle('on', vivo);
-  $('abas').hidden = !d.pode_frota_completa;           // 14/12/26: a Frota completa é por flag (Admin)
   relogios(d); caixas(d); frota(d); excecoes(d); mapa(d); proximas(d); linhaDoTempo(d); produtividade(d); renderBusca();
 }
 
