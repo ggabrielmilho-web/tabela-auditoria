@@ -73,7 +73,7 @@
   .balde { background: var(--surface2); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; border-top: 3px solid var(--text-faint); }
   .balde.trabalhando { border-top-color: var(--accent); } .balde.livres { border-top-color: var(--green); }
   .balde.olhar { border-top-color: var(--text-faint); } .balde.olhar.tem { border-top-color: var(--red); background: rgba(var(--red-rgb),.06); }
-  .balde.sem_info { border-top-color: var(--gray-escuro); }
+  .balde.status { border-top-color: var(--orange); } .balde.status.tem .v { color: var(--orange); }
   .balde .k { font-size: .68rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--text-dim); }
   .balde .v { font-family: 'JetBrains Mono'; font-size: 2.4rem; font-weight: 600; line-height: 1.15; margin: 4px 0 6px; }
   .balde.livres .v { color: var(--green); } .balde.olhar.tem .v { color: var(--red); }
@@ -81,6 +81,8 @@
   .balde .d b { color: var(--text); font-family: 'JetBrains Mono'; font-weight: 600; display: inline-block; min-width: 22px; }
   .balde .cid { font-size: .72rem; color: var(--text-faint); margin-top: 6px; line-height: 1.5; }
   .balde .ver { margin-top: 8px; font-size: .74rem; color: var(--accent); cursor: pointer; user-select: none; display: inline-block; }
+  .balde .ver-fc { margin: 8px 0 0 14px; font-size: .74rem; color: var(--text-faint); cursor: pointer; display: inline-block; }
+  .balde .ver-fc:first-child, .balde .d + .ver-fc { margin-left: 0; } .balde .ver-fc:hover { color: var(--accent); }
   .balde .ver:hover { text-decoration: underline; }
   #baldes-det { margin-top: 10px; }
 
@@ -195,7 +197,7 @@
   .fc-caixa thead th:hover, .fc-caixa thead th.ord { color: var(--accent); }
   .fc-caixa td { vertical-align: top; }
   .bd { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--text-faint); }
-  .bd.trabalhando { background: var(--accent); } .bd.livres { background: var(--green); } .bd.olhar { background: var(--red); } .bd.sem_info { background: var(--gray-escuro); }
+  .bd.trabalhando { background: var(--accent); } .bd.livres { background: var(--green); } .bd.olhar { background: var(--red); } .bd.status { background: var(--orange); }
   .mapa-lnk { text-decoration: none; margin-left: 4px; font-size: .72rem; opacity: .7; }
   .mapa-lnk:hover { opacity: 1; }
   .seta-l { display: inline-block; width: 12px; color: var(--text-faint); font-size: .7rem; }
@@ -442,27 +444,26 @@ const BALDE = {
   trabalhando: { k: 'Trabalhando', nota: 'carregadas ou indo coletar' },
   livres:      { k: 'Livres para carga', nota: 'vazias, sem coleta marcada' },
   olhar:       { k: 'Precisa olhar', nota: 'o que foge do normal' },
-  sem_info:    { k: 'Sem informação', nota: 'sem GPS há mais de 12 h' },
+  status:      { k: 'Status manual', nota: 'marcadas na Frota completa' },
 };
 const ROTULO = {
   trabalhando: { 'carregada:no cliente': 'no cliente', 'carregada:aguardando saída': 'aguardando saída',
                  'carregada:parada fora': 'parada no percurso', 'carregada:fora da rota': 'parada fora da rota há menos de 1 h',
                  'carregada:parada no pátio': 'carregada no pátio',
                  'carregada:rodando': 'rodando carregada', 'vazia:a caminho da coleta': 'indo coletar',
-                 'carregada:sem sinal': 'carregada, sem GPS' },            // só na Frota completa (na Torre é "Sem informação")
+                 'carregada:sem sinal': 'carregada, sem GPS' },            // 15/12/26: sem GPS não é mais um balde
   livres:      { 'vazia:pátio': 'no pátio', 'vazia:parada fora': 'paradas fora do pátio', 'vazia:rodando': 'rodando vazias',
                  'vazia:sem sinal': 'vazia, sem GPS',
                  'terceiro:livre': 'terceiros, até 48 h da entrega' },
   olhar:       { 'carregada:parada fora': 'parada longa no percurso (≥ 4 h de dia, ≥ 11 h à noite)',
                  'carregada:fora da rota': 'parada fora da rota planejada (> 15 km, ≥ 1 h)', 'carregada:desengatada': 'desengatada, sem cavalo' },
-  sem_info:    { 'vazia:sem sinal': 'vazias sem GPS', 'carregada:sem sinal': 'carregadas sem GPS' },
 };
 // 14/12/26 (pedido do Gabriel): a lista na ordem da planilha do operacional — motorista, cavalo, carreta, cliente
-// 14/12/26: o status manual (marcado na Frota completa) entra na situação, em todo lugar — só informa
+// o status manual (marcado na Frota completa) entra na situação; `balde_auto` = o balde que o GPS e o documento dariam
 const situacao = c => situacaoBase(c) + (c.status_manual ? ' · ' + c.status_manual.status : '');
 function situacaoBase(c) {
   return c.grupo === 'terceiro' ? 'terceiro · livre até ' + fmtHora(c.livre_ate)
-    : ((ROTULO[c.balde] || {})[c.grupo + ':' + c.estado] || c.estado);
+    : ((ROTULO[c.balde_auto || c.balde] || {})[c.grupo + ':' + c.estado] || c.estado);
 }
 function ondeEsta(c) {
   if (c.oficina) return 'oficina ' + c.oficina;      // 14/12/26: só informa — o balde e a situação são os de sempre
@@ -586,7 +587,20 @@ function ligarAnotacoes() {
   const lp = document.querySelector('[data-anot-limpar]'); if (lp) lp.onclick = () => salvarAnotacao('');
   const cc = document.querySelector('[data-anot-cancelar]'); if (cc) cc.onclick = () => { ANOT_EDIT = null; anotRedesenhar(); };
 }
-function linhaSimples(c) {          // o formato de antes (Livres, Precisa olhar, Sem informação)
+function linhaStatus(c) {           // 15/12/26: o balde Status manual — o que marcaram, quem e há quanto tempo
+  const s = c.status_manual || {};
+  return `<tr data-k="${esc(c.chave)}">
+      <td><span class="placa" data-p="${esc(c.carreta)}" title="ver no mapa">${esc(c.carreta)}</span></td>
+      <td><span class="st-man" style="margin:0">${esc(s.status)}</span></td>
+      <td class="q">${s.obs ? esc(s.obs) : ''}</td>
+      <td class="dim">há ${haTempo(s.em)}<small>${esc(s.por || '?')}</small></td>
+      <td class="dim">${esc(situacaoBase(c))}</td>
+      <td class="dim">${esc(ondeEsta(c))}</td>
+      <td class="q">${c.motorista ? esc(c.motorista) : ''}${c.cavalo ? `<small class="mono">${esc(c.cavalo)}</small>` : ''}</td>
+      <td>${c.carga_id ? `<a class="lnk" href="/embarques/cargas/${c.carga_id}/mapa" target="_blank">${esc(c.carga)}</a><small>${esc(c.rota || '')}</small>` : ''}</td>
+      <td class="mono dim">${esc(posTxt(c))}</td></tr>`;
+}
+function linhaSimples(c) {          // o formato de antes (Precisa olhar)
   return `<tr data-k="${esc(c.chave)}">
       <td><span class="placa" data-p="${esc(c.carreta)}" title="ver no mapa">${esc(c.carreta)}</span></td>
       <td class="dim">${esc(situacao(c))}</td>
@@ -603,12 +617,12 @@ function frota(d) {
   $('baldes').innerHTML = f.baldes.map(b => {
     const cfg = BALDE[b.id], ab = ABERTOS.has('bd:' + b.id);
     const det = b.detalhe.map(x => `<div><b>${x.n}</b> ${esc((ROTULO[b.id] || {})[x.estado] || x.estado.replace(':', ' · '))}</div>`).join('')
-      || `<div class="faint">nada ${b.id === 'olhar' ? 'fora do normal ✓' : ''}</div>`;
+      || `<div class="faint">${b.id === 'status' ? 'nenhuma carreta marcada' : 'nada ' + (b.id === 'olhar' ? 'fora do normal ✓' : '')}</div>`;
     const cid = b.id === 'livres' && f.livres_por_cidade.length
       ? `<div class="cid">${f.livres_por_cidade.slice(0, 6).map(c => `${esc(c.cidade)} <b style="color:var(--text)">${c.n}</b>`).join(' · ')}${f.livres_por_cidade.length > 6 ? ` · +${f.livres_por_cidade.length - 6} cidades` : ''}</div>` : '';
     return `<div class="balde ${b.id} ${b.n ? 'tem' : ''}"><div class="k">${cfg.k}</div><div class="v">${b.n}</div>
       <div class="d">${det}</div>${cid}
-      ${b.n ? `<span class="ver" data-b="${b.id}">${ab ? '▾ esconder placas' : '▸ ver placas'}</span>` : ''}</div>`;
+      ${b.n ? `<span class="ver" data-b="${b.id}">${ab ? '▾ esconder placas' : '▸ ver placas'}</span>` : ''}${b.id === 'status' ? `<span class="ver-fc" title="o status se marca na Frota completa">abrir a Frota completa →</span>` : ''}</div>`;
   }).join('');
   // lista das placas dos baldes abertos
   const abertos = f.baldes.filter(b => ABERTOS.has('bd:' + b.id) && b.n);
@@ -629,14 +643,18 @@ function frota(d) {
       // dentro do lugar, a posição mais recente primeiro
       ? (x, y) => (ordLugar(x) - ordLugar(y)) || lugarCh(x).localeCompare(lugarCh(y), 'pt-BR')
                   || (idade(x) - idade(y)) || x.carreta.localeCompare(y.carreta)
+      : b.id === 'status'          // por status e, dentro dele, o mais antigo primeiro
+      ? (x, y) => x.status_manual.status.localeCompare(y.status_manual.status, 'pt-BR') || x.status_manual.em.localeCompare(y.status_manual.em)
       : (x, y) => (x.cidade || '').localeCompare(y.cidade || '') || x.carreta.localeCompare(y.carreta));
     // 14/12/26: a ordem da planilha (motorista, cavalo, carreta, cliente) só no Trabalhando; os outros baldes como antes
     return `<div class="bloco-h" style="margin:10px 0 4px"><h2>${BALDE[b.id].k} · ${b.n}</h2></div><table class="mini lista-frota">
       ${b.id === 'trabalhando' ? `<tr class="cab"><td>Motorista</td><td>Vínculo</td><td>Cavalo</td><td>Carreta</td><td>Cliente</td><td>Origem → destino</td><td>Situação</td><td>Onde está</td><td>Carga</td><td>Posição</td></tr>
       ${lista.map(linhaFrota).join('')}` : b.id === 'livres' ? `<tr class="cab"><td>Carreta</td><td>Vínculo</td><td>Situação</td><td>Onde está</td><td>Última viagem</td><td>Próxima coleta</td><td>Anotação</td><td>Posição</td></tr>
-      ${lista.map(linhaLivre).join('')}` : `<tr class="cab"><td>Carreta</td><td>Situação</td><td>Onde está</td><td>Cavalo</td><td>Motorista</td><td>Carga</td><td>Origem → destino</td><td>Posição</td></tr>
+      ${lista.map(linhaLivre).join('')}` : b.id === 'status' ? `<tr class="cab"><td>Carreta</td><td>Status</td><td>Observação</td><td>Marcado</td><td>Situação</td><td>Onde está</td><td>Motorista</td><td>Carga</td><td>Posição</td></tr>
+      ${lista.map(linhaStatus).join('')}` : `<tr class="cab"><td>Carreta</td><td>Situação</td><td>Onde está</td><td>Cavalo</td><td>Motorista</td><td>Carga</td><td>Origem → destino</td><td>Posição</td></tr>
       ${lista.map(linhaSimples).join('')}`}</table>`;
   }).join('');
+  document.querySelectorAll('#baldes .ver-fc').forEach(el => el.onclick = () => trocarAba('frota'));
   document.querySelectorAll('#baldes .ver').forEach(el => el.onclick = () => {
     // um balde aberto por vez: abrir outro fecha o anterior (os 'emb:' da produtividade ficam)
     const k = 'bd:' + el.dataset.b, ja = ABERTOS.has(k);
@@ -874,10 +892,10 @@ function produtividade(d) {
 // ── aba Frota completa (14/12/26, pedido do Gabriel): a lista FIXA, como a planilha do operacional — toda carreta da
 // Rizza e todo cavalo (frota e agregado), sempre, na mesma ordem. A Torre mostra por exceção; aqui ninguém some.
 let ABA = location.hash === '#frota' ? 'frota' : 'torre', FC = null, FC_SEQ = 0, FC_TIMER = null;
-const FC_F = { vinc: '', balde: '', q: '', st: false };
+const FC_F = { vinc: '', balde: '', q: '' };
 const FC_ABERTA = new Set(), FC_DET = {};          // linhas abertas (sobrevivem à atualização) · detalhe por carreta
 let ST_EDIT = null;                                 // {chave, status, obs} enquanto alguém marca o status
-const BALDE_N = { trabalhando: 0, olhar: 1, livres: 2, sem_info: 3 };
+const BALDE_N = { trabalhando: 0, olhar: 1, livres: 2, status: 3 };
 const nada = '<span class="faint">—</span>';
 const linkCarga = c => c.carga_id ? `<a class="lnk" href="/embarques/cargas/${c.carga_id}/mapa" target="_blank">${esc(c.carga)}</a>` : '';
 // a cidade abre o MAPA SECO (14/12/26, Gabriel): o ponto, sem rota — para a carreta sem carga, que não tem ficha
@@ -919,7 +937,7 @@ function fcOrdena(l) {
 }
 function fcFiltra(l) {
   const q = semAcento(FC_F.q).trim(), qp = limpaPl(FC_F.q);
-  return l.filter(c => (!FC_F.st || c.status_manual) && (!FC_F.vinc || c.tipo === FC_F.vinc) && (!FC_F.balde || c.balde === FC_F.balde)
+  return l.filter(c => (!FC_F.vinc || c.tipo === FC_F.vinc) && (!FC_F.balde || c.balde === FC_F.balde)
     && (!q || semAcento([c.carreta, c.cavalo, c.motorista, c.cliente, ondeEsta(c), c.carga, (c.anotacao || {}).texto,
                          (c.status_manual || {}).status].join(' | ')).includes(q)
         || (qp.length >= 3 && /\d/.test(qp) && [c.carreta, c.cavalo].some(p => p && limpaPl(p).includes(qp)))));
@@ -937,11 +955,9 @@ function fcRender() {
   const n = f => todas.filter(f).length;
   // a contagem de cada botão respeita o OUTRO filtro (a situação conta dentro do vínculo e vice-versa)
   $('fc-vinc').innerHTML = 'Vínculo ' + [['', 'Todos'], ['Frota', 'Frota'], ['Agregado', 'Agregado']].map(([v, t]) =>
-    `<button class="btn-sm ${FC_F.vinc === v ? 'on' : ''}" data-vinc="${v}">${t}<b>${n(c => (!v || c.tipo === v) && (!FC_F.st || c.status_manual) && (!FC_F.balde || c.balde === FC_F.balde))}</b></button>`).join('');
-  $('fc-balde').innerHTML = 'Situação ' + [['', 'Todas']].concat(Object.keys(BALDE).filter(b => b !== 'sem_info').map(b => [b, BALDE[b].k])).map(([v, t]) =>
-    `<button class="btn-sm ${!FC_F.st && FC_F.balde === v ? 'on' : ''}" data-balde="${v}">${v ? `<span class="bd ${v}"></span>` : ''}${t}<b>${n(c => (!FC_F.vinc || c.tipo === FC_F.vinc) && (!v || c.balde === v))}</b></button>`).join('');
-  const nst = n(c => c.status_manual && (!FC_F.vinc || c.tipo === FC_F.vinc));
-  $('fc-balde').innerHTML += ` <button class="btn-sm ${FC_F.st ? 'on' : ''}" data-st title="só as carretas com status marcado">com status<b>${nst}</b></button>`;
+    `<button class="btn-sm ${FC_F.vinc === v ? 'on' : ''}" data-vinc="${v}">${t}<b>${n(c => (!v || c.tipo === v) && (!FC_F.balde || c.balde === FC_F.balde))}</b></button>`).join('');
+  $('fc-balde').innerHTML = 'Situação ' + [['', 'Todas']].concat(Object.keys(BALDE).map(b => [b, BALDE[b].k])).map(([v, t]) =>
+    `<button class="btn-sm ${FC_F.balde === v ? 'on' : ''}" data-balde="${v}">${v ? `<span class="bd ${v}"></span>` : ''}${t}<b>${n(c => (!FC_F.vinc || c.tipo === FC_F.vinc) && (!v || c.balde === v))}</b></button>`).join('');
   $('fc-nota').innerHTML = (d.modo === 'ao_vivo' ? `ao vivo · ${fmtHora(d.instante)}` : `à meia-noite de ${new Date(d.dia + 'T12:00').toLocaleDateString('pt-BR')}`)
     + (d.cadastro ? '' : ' · <span style="color:var(--yellow)">cadastro do SSW indisponível: só as que rodaram carga</span>');
   const lista = fcOrdena(fcFiltra(todas));
@@ -952,8 +968,7 @@ function fcRender() {
   $('fc-lista').innerHTML = fcTabela(lista);
   $('fc-lista').scrollLeft = rol; $('fc-lista').scrollTop = rolT;
   document.querySelectorAll('#fc [data-vinc]').forEach(b => b.onclick = () => { FC_F.vinc = b.dataset.vinc; fcRender(); });
-  document.querySelectorAll('#fc [data-balde]').forEach(b => b.onclick = () => { FC_F.balde = b.dataset.balde; FC_F.st = false; fcRender(); });
-  document.querySelectorAll('#fc [data-st]').forEach(b => b.onclick = () => { FC_F.st = !FC_F.st; FC_F.balde = ''; fcRender(); });   // um de cada vez (15/12/26)
+  document.querySelectorAll('#fc [data-balde]').forEach(b => b.onclick = () => { FC_F.balde = b.dataset.balde; fcRender(); });
   $('fc-lista').style.setProperty('--fc-w', $('fc-lista').clientWidth + 'px');      // o detalhe ocupa a caixa, não a tabela
   document.querySelectorAll('#fc tr.lin').forEach(tr => tr.onclick = ev => {
     if (ev.target.closest('a, button, input, select, textarea')) return;
@@ -1035,7 +1050,9 @@ async function salvarStatus(placa, k, status, obs) {
     if (!d.ok) throw new Error(d.error || r.status);
     [DADOS && DADOS.frota.carretas, FC && FC.carretas].forEach(l => {
       const c = l && l.find(x => x.chave === k);
-      if (c) c.status_manual = d.status ? { status: d.status, obs: d.obs, por: d.por, em: d.em } : null;
+      if (!c) return;
+      c.status_manual = d.status ? { status: d.status, obs: d.obs, por: d.por, em: d.em } : null;
+      c.balde = d.status ? 'status' : c.balde_auto;
     });
     ST_EDIT = null; fcRender(); carregarDetalhe(k, true);
   } catch (e) { const el = $('st-erro'); if (el) el.textContent = 'não gravou: ' + e.message; else alert('não gravou: ' + e.message); }

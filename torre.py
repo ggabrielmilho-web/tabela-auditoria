@@ -782,7 +782,7 @@ def _livres_detalhe(cur, t, linhas, terceiros):
             u = ultima.get(k)
             if texto and not (u and u['criado'] > em):     # carga nova depois do bilhete: ele era da espera anterior
                 anot[k] = {'texto': texto, 'por': por, 'em': em.isoformat()}
-    st = _status_vigentes(cur, t, ultima)            # 14/12/26: o status manual (Frota completa); só informa
+    st = _status_vigentes(cur, t, ultima)            # 14/12/26: o status manual (Frota completa)
     for l in linhas + terceiros:
         k = l['chave']
         l['anotacao'] = anot.get(k)
@@ -816,6 +816,8 @@ def frota(cur, t, cargas, ordens, dias=30, extras=()):
                 (t - timedelta(days=dias), t))
     linhas_c = cur.fetchall()
     cruas = [r[0] for r in linhas_c] + [e for e in extras if e]
+    base = {pl.mercosul(c) for c in cruas}
+    cruas += _placas_com_status(cur, t)      # a carreta em manutenção há 40 dias, sem carga, também aparece (15/12/26)
     # chave Mercosul junta as duas grafias; o que se MOSTRA é a placa da carga (a do SSW) —
     # a chave convertida é uma placa que não existe (GZQ3A80 para a GZQ3080, 03/10/2026)
     rot = pl.rotulos(cruas)
@@ -825,7 +827,7 @@ def frota(cur, t, cargas, ordens, dias=30, extras=()):
     ativa_por = {pl.mercosul(c['carreta']): c for c in cargas if c['etapa'] in ATIVAS and c['carreta']}
     coleta_por = {pl.mercosul(o['carreta']): o for o in ordens
                   if o['estado'] == 'aguardando manifesto' and o['carreta']}
-    linhas, cont = [], Counter()
+    linhas = []
     for p in carretas:
         c = ativa_por.get(p)
         # 14/12/26: carreta e cavalo pela régua do Embarques (3S + Insignia, com o escopo e o tapa-buraco de produção).
@@ -876,7 +878,6 @@ def frota(cur, t, cargas, ordens, dias=30, extras=()):
             if km_rota is not None and km_rota > R_ROTA_KM:
                 est = 'fora da rota'
         balde = _balde(cur, grupo, est, c['cavalo'] if (via == 'cavalo' and c) else p, t, c, camada)
-        cont[(grupo, est)] += 1
         linhas.append({'carreta': rot.get(p, p), 'chave': p, 'grupo': grupo, 'estado': est, 'carga': c['numero'] if c else None,
                        'carga_id': c['id'] if c else None, 'cavalo': c['cavalo'] if c else None,
                        'motorista': c['motorista'] if c else None, 'cliente': c['cliente'] if c else None,
@@ -896,14 +897,23 @@ def frota(cur, t, cargas, ordens, dias=30, extras=()):
     # `total` e `por_estado` seguem sendo a NOSSA frota (Frota + Agregado).
     terceiros = _terceiros_livres(cur, t)
     _livres_detalhe(cur, t, linhas, terceiros)
+    linhas = [l for l in linhas if l['chave'] in base or l['status_manual']]      # o status já tinha saído: não entra
+    cont = Counter((l['grupo'], l['estado']) for l in linhas)
     todas = linhas + terceiros
+    # 15/12/26 (Gabriel): o 4º balde é o STATUS MANUAL — a carreta marcada sai do balde dela enquanto o status valer (a
+    # que está em manutenção não é oferecida como livre). `balde_auto` = onde ela estaria (e volta quando o status sai).
+    for l in todas:
+        l['balde_auto'] = l['balde']
+        if l['status_manual']:
+            l['balde'] = 'status'
     baldes = {b: Counter() for b in BALDES}
     for l in todas:
-        baldes[l['balde']][l['grupo'] + ':' + l['estado']] += 1
+        baldes[l['balde']][l['status_manual']['status'] if l['balde'] == 'status' else l['grupo'] + ':' + l['estado']] += 1
     livres_cidade = Counter(f"oficina {l['oficina']}" if l.get('oficina') else
-                            f"{l['patio']} (pátio)" if l['no_patio'] else (l['cidade'] or 'sem cidade')
+                            f"{l['patio']} (pátio)" if l['no_patio'] else
+                            (l['cidade'] or ('sem GPS' if l['estado'] == 'sem sinal' else 'sem cidade'))
                             for l in todas if l['balde'] == 'livres')
-    return {'total': len(carretas), 'terceiros_livres': len(terceiros),
+    return {'total': len(linhas), 'terceiros_livres': len(terceiros),
             'por_estado': [{'grupo': g, 'estado': e, 'n': n} for (g, e), n in sorted(cont.items())],
             'baldes': [{'id': b, 'n': sum(baldes[b].values()),
                         'detalhe': [{'estado': k, 'n': v} for k, v in baldes[b].most_common()]} for b in BALDES],
@@ -913,13 +923,13 @@ def frota(cur, t, cargas, ordens, dias=30, extras=()):
 
 # OS QUATRO BALDES DA FROTA (25/09, pedido do Gabriel): doze estados técnicos viraram as três
 # perguntas de quem programa carga — quem está trabalhando, quem está livre para carregar, quem
-# precisa que eu olhe — mais a falta de dado, separada para não virar "problema da viagem".
-BALDES = ('trabalhando', 'livres', 'olhar', 'sem_info')
+# precisa que eu olhe — mais, desde 15/12/26, o STATUS MANUAL no lugar do "Sem informação" (pedido do Gabriel: com
+# documento abre viagem, então ou a carreta está carregada ou está livre; sem GPS é só um aviso na situação — a
+# exceção "Rastreador sem sinal" segue cobrando a carregada muda).
+BALDES = ('trabalhando', 'livres', 'olhar', 'status')
 
 
 def _balde(cur, grupo, est, placa, t, c, camada=False):
-    if est == 'sem sinal':
-        return 'sem_info'
     if grupo == 'vazia':
         return 'trabalhando' if est == 'a caminho da coleta' else 'livres'
     if est == 'desengatada':
@@ -1173,7 +1183,8 @@ def proximas(cur, t, frota_):
     """PRÓXIMAS 12 h, não 'amanhã': a ordem é cadastrada no próprio dia, com prazo poucas horas
     à frente (1 a 7 h na base de 01-14/09) — 'amanhã' dava sempre 0 na simulação."""
     prev = [o for o in _ordens_proximas(cur, t) if o['tipo'] != 'Terceiro']
-    livres = sum(1 for f in frota_['carretas'] if f['grupo'] == 'vazia' and f['estado'] != 'a caminho da coleta')
+    livres = sum(1 for f in frota_['carretas'] if f['grupo'] == 'vazia' and f['estado'] != 'a caminho da coleta'
+                 and not f.get('status_manual'))
     return {'horas': PROXIMAS_H, 'coletas_previstas': len(prev),
             'coletas_sem_carreta': sum(1 for o in prev if not o['carreta']), 'carretas_livres': livres}
 
@@ -1433,11 +1444,6 @@ def frota_completa(cur, dia=None, agora=None):
                 extras.append(g)
     fr = frota(cur, t, cargas, ordens, extras=extras)
     carretas = [l for l in fr['carretas'] if l['grupo'] != 'terceiro']
-    # 15/12/26 (Gabriel): na planilha não existe "sem informação" — documento emitido abre viagem, então ou a carreta
-    # está carregada (Trabalhando) ou está livre; sem GPS é só um aviso na situação. Na Torre o balde continua.
-    for l in carretas:
-        if l['balde'] == 'sem_info':
-            l['balde'] = 'trabalhando' if l['grupo'] == 'carregada' or l['estado'] == 'a caminho da coleta' else 'livres'
     return {'modo': 'retrato' if retrato else 'ao_vivo', 'dia': ((t - BRT).date()).isoformat(),
             'instante': t.isoformat(), 'cadastro': bool(cad), 'carretas': carretas,
             'status_opcoes': list(STATUS_MANUAIS)}
@@ -1447,7 +1453,7 @@ def frota_completa(cur, dia=None, agora=None):
 # O operacional marca o que o GPS e o SSW não sabem: a carreta em manutenção, desengatada no pátio, com carga no
 # armazém. O status NÃO trava a Torre: fica por cima até aparecer prova de que mudou — a carreta se afastou mais de
 # STATUS_RAIO_KM do ponto onde foi marcada, ou entrou numa carga nova — e aí sai sozinho; o histórico fica (a tabela
-# só recebe linhas). Por ora só INFORMA (o balde é o de sempre). A lista cresce aqui (eles ainda estão vendo).
+# só recebe linhas). Enquanto vale, a carreta fica no balde "Status manual" (15/12/26). A lista cresce aqui (eles ainda estão vendo).
 STATUS_MANUAIS = ('Manutenção', 'Desengatada no pátio', 'Carga no armazém')
 STATUS_RAIO_KM = 2.0           # manobra no pátio e o GPS pulando parado não derrubam; ir embora derruba
 STATUS_OBS_MAX = 200
@@ -1508,6 +1514,16 @@ def _saiu_em(cur, placa, lat, lng, de, ate, raio=STATUS_RAIO_KM):
         if r:
             achados.append(r[0])
     return min(achados) if achados else None
+
+
+def _placas_com_status(cur, t):
+    """Placas cujo último registro até `t` é um status (pode já ter saído sozinho: quem decide é `_status_vigentes`)."""
+    cur.execute("SELECT to_regclass('torre_status') IS NOT NULL")
+    if not cur.fetchone()[0]:
+        return []
+    cur.execute("""SELECT placa FROM (SELECT DISTINCT ON (chave) placa, status FROM torre_status WHERE em <= %s
+                                       ORDER BY chave, em DESC, id DESC) s WHERE status <> ''""", (t,))
+    return [r[0] for r in cur.fetchall()]
 
 
 def _status_vigentes(cur, t, ultima):
