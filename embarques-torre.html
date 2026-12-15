@@ -267,7 +267,7 @@
 
   <div class="abas" id="abas">
     <button class="aba on" data-aba="torre">🛰️ Torre</button>
-    <button class="aba" data-aba="frota" title="todas as carretas, sempre, na mesma ordem — como a planilha">🚛 Frota completa</button>
+    <button class="aba" data-aba="frota" title="todas as carretas, sempre, na mesma ordem — como a planilha">🚛 Carretas Rizza</button>
   </div>
 
   <div id="corpo"><!-- o que fica apagado com o mapa girando enquanto o dia escolhido chega -->
@@ -339,7 +339,7 @@
       <span class="grp" id="fc-balde"></span>
       <span id="fc-nota"></span>
     </div>
-    <div class="bloco-h" style="margin:4px 0 6px"><h2 id="fc-h">Frota completa</h2><span class="nota">uma linha por carreta, com o cavalo e o motorista engatados · Vínculo: Frota até um agregado engatar · clique na linha para abrir<span id="fc-dica" hidden> · ✎ na Situação marca o status</span> · clique no título para ordenar</span></div>
+    <div class="bloco-h" style="margin:4px 0 6px"><h2 id="fc-h">Carretas Rizza</h2><span class="nota">uma linha por carreta, com o cavalo e o motorista engatados · Vínculo: Frota até um agregado engatar · clique na linha para abrir<span id="fc-dica" hidden> · ✎ na Situação marca o status</span> · clique no título para ordenar</span></div>
     <div class="fc-caixa" id="fc-lista"></div>
     <div style="margin-top:-12px;font-size:.72rem;color:var(--text-faint);line-height:1.5">Toda carreta da Rizza com carga nos últimos 180 dias, ou do cadastro do SSW que posicionou nos últimos 30.</div>
   </div>
@@ -444,7 +444,7 @@ const BALDE = {
   trabalhando: { k: 'Trabalhando', nota: 'carregadas ou indo coletar' },
   livres:      { k: 'Livres para carga', nota: 'vazias, sem coleta marcada' },
   olhar:       { k: 'Precisa olhar', nota: 'o que foge do normal' },
-  status:      { k: 'Status manual', nota: 'marcadas na Frota completa' },
+  status:      { k: 'Status manual', nota: 'marcadas em Carretas Rizza' },
 };
 const ROTULO = {
   trabalhando: { 'carregada:no cliente': 'no cliente', 'carregada:aguardando saída': 'aguardando saída',
@@ -622,7 +622,7 @@ function frota(d) {
       ? `<div class="cid">${f.livres_por_cidade.slice(0, 6).map(c => `${esc(c.cidade)} <b style="color:var(--text)">${c.n}</b>`).join(' · ')}${f.livres_por_cidade.length > 6 ? ` · +${f.livres_por_cidade.length - 6} cidades` : ''}</div>` : '';
     return `<div class="balde ${b.id} ${b.n ? 'tem' : ''}"><div class="k">${cfg.k}</div><div class="v">${b.n}</div>
       <div class="d">${det}</div>${cid}
-      ${b.n ? `<span class="ver" data-b="${b.id}">${ab ? '▾ esconder placas' : '▸ ver placas'}</span>` : ''}${b.id === 'status' ? `<span class="ver-fc" title="o status se marca na Frota completa">abrir a Frota completa →</span>` : ''}</div>`;
+      ${b.n ? `<span class="ver" data-b="${b.id}">${ab ? '▾ esconder placas' : '▸ ver placas'}</span>` : ''}${b.id === 'status' ? `<span class="ver-fc" title="o status se marca em Carretas Rizza">abrir Carretas Rizza →</span>` : ''}</div>`;
   }).join('');
   // lista das placas dos baldes abertos
   const abertos = f.baldes.filter(b => ABERTOS.has('bd:' + b.id) && b.n);
@@ -962,7 +962,7 @@ function fcRender() {
     + (d.cadastro ? '' : ' · <span style="color:var(--yellow)">cadastro do SSW indisponível: só as que rodaram carga</span>');
   const lista = fcOrdena(fcFiltra(todas));
   $('fc-dica').hidden = !fcEdita();
-  $('fc-h').textContent = `Frota completa · ${lista.length}${lista.length !== todas.length ? ' de ' + todas.length : ''} carretas`;
+  $('fc-h').textContent = `Carretas Rizza · ${lista.length}${lista.length !== todas.length ? ' de ' + todas.length : ''}`;
   const rol = $('fc-lista').scrollLeft, rolT = $('fc-lista').scrollTop;      // a atualização não joga a tabela de volta
   const foco = document.activeElement && ['st-sel', 'st-obs'].includes(document.activeElement.id) ? document.activeElement.id : null;
   $('fc-lista').innerHTML = fcTabela(lista);
@@ -1101,7 +1101,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('mapa-s
 
 async function carregarFC(mostrar) {
   const dia = $('f-dia').value, seq = ++FC_SEQ;
-  const fim = mostrar === true ? Carregando.sobre('fc', 'Montando a frota completa…') : () => {};
+  const fim = mostrar === true ? Carregando.sobre('fc', 'Montando a lista das carretas…') : () => {};
   let d;
   try {
     const r = await fetch('/api/embarques/torre/frota-completa' + (dia ? '?dia=' + dia : ''), { credentials: 'include' });
