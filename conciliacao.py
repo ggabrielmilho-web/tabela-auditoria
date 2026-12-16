@@ -17,7 +17,8 @@ Regras (nesta ordem; um movimento só casa uma vez):
   1. decisões gravadas pela tela (vincular, marcar) — sempre vencem;
   2. mesmo dia e mesmo valor, 1:1 — conciliado. Com vários do mesmo valor no dia, pareia pela prova
      (CNPJ, os 6 dígitos visíveis do CPF mascarado, nome);
-  3. lote RET BCO: componentes do 477 contra os débitos do banco no dia — conciliado;
+  3. lote RET BCO: componentes do 477 contra os débitos do banco no dia — conciliado; com o lote sem fechar
+     (477 mais novo que o 456), conciliado só com nome/documento ou valor único no dia, senão SUGESTÃO;
   4. soma no mesmo dia (até 4 de um lado contra 1 do outro, ou 2 × 2) — SUGESTÃO;
   5. mesmo valor em até 3 dias de diferença, com prova ou valor único — SUGESTÃO.
 "Não é este" grava uma recusa, e a regra nunca mais propõe aquele par.
@@ -459,7 +460,10 @@ def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=
                     prova = 'lote RET BCO' + (f' · {rot}' if rot else '')
                 casar([b['id']], [s['id']], 'ok', prova)
 
-    # 3. lote que NÃO fecha com o 477: os componentes viram sugestão
+    # 3. lote que NÃO fecha com o 477. O normal é o 477 estar mais novo que o 456 (baixou e atualizou o 477 no mesmo
+    # dia; o 456 só vem de madrugada): a despesa está baixada nesta conta, neste dia e com este valor, então vale a
+    # mesma régua da regra 2 — nome/documento ou valor único no dia = conciliado; valor repetido sem prova = sugestão.
+    # Até 16/12/2026 tudo virava sugestão: uma baixa do dia derrubava até o que já estava conciliado.
     for dia in dias:
         if dia in abertos:
             continue
@@ -474,8 +478,14 @@ def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=
             por_v_c.setdefault(_r2(c['valor']), []).append(c)
         for v, bs in {v: [b for b in livres_b(dia) if b['valor'] == v] for v in por_v_c}.items():
             for b, c, rot in _parear(bs, por_v_c[v], recusas):
-                casar([b['id']], [c['id']], 'ok' if fecha else 'sug',
-                      'lote RET BCO' + (f' · {rot}' if rot else '') + ('' if fecha else ' (lote não fecha)'))
+                unico = len(bs) == 1 and len(por_v_c[v]) == 1
+                if fecha:
+                    status, prova = 'ok', 'lote RET BCO' + (f' · {rot}' if rot else '')
+                elif rot or unico:
+                    status, prova = 'ok', 'baixada no 477 · ' + (rot or 'valor único no dia')
+                else:
+                    status, prova = 'sug', 'baixada no 477 · só o valor (há iguais no dia)'
+                casar([b['id']], [c['id']], status, prova)
         if all(c['id'] in usado_s for c in cs) and fecha:
             for s in lotes:
                 usado_s[s['id']] = 'lote'
