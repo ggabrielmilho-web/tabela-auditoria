@@ -49,7 +49,7 @@
   .luz.ok { background: var(--green); } .luz.sug { background: var(--violet); } .luz.falta { background: var(--red); }
   .luz.baixar { background: var(--accent); }
   .luz.outra { background: var(--orange); }
-  .luz.marcado { background: var(--gray); } .luz.aguarda { background: var(--yellow); } .luz.sobra { background: var(--orange); }
+  .luz.marcado { background: var(--gray); } .luz.aguarda, .luz.transf { background: var(--yellow); } .luz.sobra { background: var(--orange); }
   .barra { height: 6px; border-radius: 4px; background: rgba(var(--text-dim-rgb),0.15); overflow: hidden; margin-top: 8px; display: flex; }
   .barra span { display: block; height: 100%; }
 
@@ -79,7 +79,7 @@
   .chip.sug { background: rgba(var(--violet-rgb),0.16); color: var(--violet-txt); }
   .chip.falta { background: rgba(var(--red-rgb),0.13); color: var(--red-txt); }
   .chip.marcado { background: rgba(var(--text-dim-rgb),0.13); color: var(--text-dim); }
-  .chip.aguarda { background: rgba(var(--yellow-rgb),0.14); color: var(--yellow-txt); }
+  .chip.aguarda, .chip.transf { background: rgba(var(--yellow-rgb),0.14); color: var(--yellow-txt); }
   .chip.sobra { background: rgba(var(--orange-rgb),0.14); color: var(--orange-txt); }
   .chip.man { background: rgba(var(--accent-rgb),0.12); color: var(--accent-txt); }
   .chip.baixar { background: rgba(var(--accent-rgb),0.16); color: var(--accent-txt); }
@@ -216,6 +216,7 @@
       <b>Par já conciliado</b> — quando você confirma que um PIX para uma pessoa é a despesa de outra (ex.: o PIX do saldo vai para a conta de um parente do motorista), a tela guarda o par e usa como prova das próximas vezes. Desfazer a conciliação desfaz o par.<br>
       <b>A confirmar</b> — a tela desconfia mas não garante: a soma de várias linhas de um lado dá uma do outro (ex.: dois débitos de TD contra o retorno + a tarifa), ou o mesmo valor em até 3 dias de diferença. <b>Confirmar</b> grava; <b>Não é este</b> grava a recusa e a tela nunca mais propõe aquele par.<br>
       <b>Falta no SSW</b> — nada no SSW bate. Concilie à mão escolhendo os lançamentos (a soma tem de bater) ou marque o motivo (ex.: falta lançar no SSW).<br>
+      <b>Transferência entre contas</b> — dinheiro que foi para (ou veio de) outra conta da empresa, ou a recarga do cartão de frete (Roadcard → Pambank). Não é despesa: concilia quando o lançamento "TRANSF CTA … P CTA …" aparecer no 456.<br>
       <b>Aguarda o 456</b> — o movimento é de um dia que o 456 ainda não trouxe (o robô carrega até ontem, de madrugada).<br>
       <b>Anotação</b> — um recado na linha (ex.: aguardando envio do recibo). Não muda a conciliação nem segura o robô: para uma despesa não ser baixada, é só não marcar a caixinha.<br>
       Tudo o que você grava fica com o seu nome e a hora, e pode ser desfeito. A tela só escreve no SSW pelo robô, e só o que você marcou e mandou rodar.
@@ -252,7 +253,7 @@ const iso = d => d.toISOString().slice(0, 10);
 const r2 = v => Math.round((v || 0) * 100) / 100;
 function toast(t, ms) { const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), ms || 2600); }
 
-const ROT = {ok: 'Conciliado', baixar: 'A baixar na 476', outra: 'Baixado em outra conta', sug: 'A confirmar', falta: 'Falta no SSW', marcado: 'Marcado', aguarda: 'Aguarda o 456', sobra: 'Só no SSW'};
+const ROT = {ok: 'Conciliado', baixar: 'A baixar na 476', outra: 'Baixado em outra conta', sug: 'A confirmar', falta: 'Falta no SSW', marcado: 'Marcado', aguarda: 'Aguarda o 456', transf: 'Transferência entre contas', sobra: 'Só no SSW'};
 
 // ── contas e período ────────────────────────────────────────────────────────
 async function carregarContas(escolher) {
@@ -378,6 +379,7 @@ function desenhar() {
     kp('sug', 'sug', 'A confirmar', k.sug.n, k.sug.v) +
     kp('falta', 'falta', 'Falta no SSW', k.falta.n, k.falta.v) +
     kp('marcado', 'marcado', 'Marcado', k.marcado.n, k.marcado.v) +
+    (k.transf && k.transf.n ? kp('transf', 'transf', 'Transferência entre contas', k.transf.n, k.transf.v) : '') +
     (k.aguarda.n ? kp('aguarda', 'aguarda', 'Aguarda o 456', k.aguarda.n, k.aguarda.v) : '') +
     `<div class="kpi clica" data-f="sobras"><div class="l"><span class="luz sobra"></span>Só no SSW</div><div class="v">${k.sobra.n}</div><div class="s">R$ ${brl(k.sobra.v)}</div></div>` +
     `<div class="kpi"><div class="l">Saldo em ${dm(sal.dia)}: banco × SSW</div>
@@ -394,7 +396,7 @@ function desenhar() {
 }
 
 // ── seletor de situação ─────────────────────────────────────────────────────
-const SITS = ['sug', 'baixar', 'outra', 'falta', 'aguarda', 'marcado', 'ok'];
+const SITS = ['sug', 'baixar', 'outra', 'falta', 'transf', 'aguarda', 'marcado', 'ok'];
 const ROBOS = {livre: 'Ainda não marcada p/ o robô', fila: 'Na fila do robô', ok: 'Feita pelo robô', parou: 'Robô parou'};
 const NOTAS_F = {com: '📝 Com anotação', sem: 'Sem anotação'};
 const filtrando = () => FILTRO.sit.size + FILTRO.robo.size + FILTRO.nota.size > 0;
@@ -561,6 +563,7 @@ function desenharBanco() {
   const linhas = L.map(l => {
     const itens = l.ssw_itens || [];
     const sswTxt = itens.length ? (itens.length === 1 ? descSSW(itens[0]) : `<b>${itens.length} lançamentos</b> <span class="mono dim">R$ ${brl(itens.reduce((a, s) => a + (s.valor || 0), 0))}</span>`)
+      : l.status === 'transf' ? `<span class="dim">${l.destino ? '→ ' + esc(l.destino) : 'para outra conta da empresa'}</span><span class="sub2">sem a transferência no 456 ainda</span>`
       : l.status === 'marcado' ? `<span class="dim">${esc(D.motivos_banco[l.motivo] || l.motivo || '')}${l.obs ? ' — ' + esc(l.obs) : ''}</span>` : '<span class="faint">—</span>';
     const grupo = (l.banco_grupo || []).length > 1 ? ` <span class="faint">(${l.banco_grupo.length} do banco)</span>` : '';
     const man = l.decisao && l.decisao.acao === 'vincular' ? ' <span class="chip man">manual</span>' : '';
@@ -645,8 +648,9 @@ function detalheBanco(l) {
   // falta / aguarda: conciliar à mão
   const perto = D.candidatos.filter(s => Math.abs((new Date(s.data) - new Date(l.data)) / 864e5) <= 5 && (s.valor > 0) === (l.valor > 0))
     .sort((a, b) => Math.abs(a.valor - l.valor) - Math.abs(b.valor - l.valor) || a.data.localeCompare(b.data));
-  const mesmoDia = D.banco.filter(x => x.id !== l.id && x.data === l.data && (x.status === 'falta' || x.status === 'aguarda'));
+  const mesmoDia = D.banco.filter(x => x.id !== l.id && x.data === l.data && ['falta', 'aguarda', 'transf'].includes(x.status));
   return `<div class="det">${campos}
+    ${l.status === 'transf' ? `<div class="aviso" style="margin-bottom:10px">Transferência entre contas da empresa${l.destino ? ` → <b>${esc(l.destino)}</b>` : ''}: não é despesa. No SSW ela entra como "TRANSF CTA … P CTA …". Se já foi lançada, esta linha concilia sozinha na próxima carga do 456 (a tela tem o 456 até ${dma(D.cobertura_456)}). Se ainda não foi, falta lançar a transferência no SSW.</div>` : ''}
     ${l.status === 'aguarda' ? '<div class="aviso" style="margin-bottom:10px">O 456 ainda não trouxe este dia. Amanhã cedo o robô carrega e a tela concilia sozinha — dá para esperar.</div>' : ''}
     <div class="bloco"><h4>Conciliar à mão</h4>
       <div class="soma" style="margin:0 0 6px">Marque o(s) lançamento(s) do SSW — já baixados (456) ou ainda pendentes no 477 — até 5 dias em volta, do mesmo sinal, os de valor mais perto primeiro. A soma tem de bater com o banco.</div>

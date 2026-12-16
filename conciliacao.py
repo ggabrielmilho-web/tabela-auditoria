@@ -277,6 +277,17 @@ def chave_nome(nome):
     return ' '.join(_tokens(nome)[:2])
 
 
+def transferencia_propria(b):
+    """Movimento entre contas da própria empresa → destino para mostrar ('' = outra conta nossa) ou None.
+    A Roadcard é a recarga do cartão de frete: no SSW entra como transferência para a conta 999 (Pambank)."""
+    nome = _norm_nome((b.get('cp') or {}).get('nome') or b.get('nome'))
+    if 'ROADCARD' in nome:
+        return 'Pambank (cartão de frete)'
+    if 'MESMA TIT' in (b.get('memo') or '').upper() or 'RIZZA TRANSP' in nome:
+        return ''
+    return None
+
+
 def _prova(b, s):
     """Segundo sinal além do valor. Devolve (peso, rótulo)."""
     docs = ' '.join(_dig(s.get(k)) for k in ('cnpj', 'cnpj_favorecido', 'cnpj_fornecedor') if s.get(k))
@@ -302,6 +313,8 @@ def _prova(b, s):
     if s.get('transferencia_interna') and ('MESMA TIT' in (b.get('memo') or '').upper()
                                           or 'RIZZA' in _norm_nome(cp['nome'])):
         return 2, 'transferência própria'
+    if s.get('transferencia_interna') and 'ROADCARD' in _norm_nome(cp['nome']) and re.search(r'CTA 999\b', str(s.get('historico') or '')):
+        return 2, 'transferência Pambank'
     return 0, ''
 
 
@@ -369,6 +382,15 @@ def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=
             k = f"P{str(s.get('ref_477_uni') or '').strip().upper()}-{_sem_zero(s['ref_477_numlancto'])}-" \
                 f"{_sem_zero(s.get('ref_477_parcela'))}"
             cpg_por_chave[k] = s['id']
+    def atual(x):
+        """A mesma despesa troca de id no caminho: pendente (P) → baixada no 477 (L) → linha CPG do 456. O vínculo
+        gravado acompanha; senão, entre a baixa e o 456 da madrugada, o que a pessoa confirmou ficava solto."""
+        if x in P or x in S or x in comp or x[:1] not in ('P', 'L'):
+            return x
+        if f'P{x[1:]}' in cpg_por_chave:
+            return cpg_por_chave[f'P{x[1:]}']
+        return f'L{x[1:]}' if f'L{x[1:]}' in comp else x
+
     res = {bid: {'status': None} for bid in B}
     usado_s = {}                      # id ssw -> grupo
     recusas = set()
@@ -398,8 +420,7 @@ def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=
     for d in decisoes:
         bids = [x for x in (d.get('banco') or []) if x in B]
         if d['acao'] == 'vincular':
-            sids = [x if x in P or x in S or x in comp or x not in cpg_por_chave else cpg_por_chave[x]
-                    for x in (d.get('ssw') or [])]
+            sids = [atual(x) for x in (d.get('ssw') or [])]
             faltam = [x for x in sids if x not in S and x not in comp and x not in P]
             if faltam or not bids or any(res[b]['status'] for b in bids) or any(x in usado_s for x in sids):
                 for b in bids:
@@ -461,6 +482,10 @@ def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=
                     prova = 'lote RET BCO' + (f' · {rot}' if rot else '')
                 casar([b['id']], [s['id']], 'ok', prova)
 
+    def tem_pendente_com_prova(b):
+        return any(p['id'] not in usado_s and _r2(p['valor']) == b['valor'] and (b['id'], p['id']) not in recusas
+                   and abs((_data(p['data']) - b['data']).days) <= JANELA_CANDIDATOS and _prova(b, p)[0] for p in P.values())
+
     # 3. lote que NÃO fecha com o 477. O normal é o 477 estar mais novo que o 456 (baixou e atualizou o 477 no mesmo
     # dia; o 456 só vem de madrugada): a despesa está baixada nesta conta, neste dia e com este valor, então vale a
     # mesma régua da regra 2 — nome/documento, valor único no dia ou a mesma quantidade de iguais dos dois lados =
@@ -479,6 +504,10 @@ def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=
         for c in cs:
             por_v_c.setdefault(_r2(c['valor']), []).append(c)
         for v, bs in {v: [b for b in livres_b(dia) if b['valor'] == v] for v in por_v_c}.items():
+            # o PIX que tem a despesa DELE pendente, com o nome, não disputa a baixa de outra pessoa só pelo valor
+            iguais = len(bs)
+            bs = [b for b in bs if any(_prova(b, c)[0] for c in por_v_c[v] if (b['id'], c['id']) not in recusas)
+                  or not tem_pendente_com_prova(b)]
             pares = _parear(bs, por_v_c[v], recusas)
             com_prova = sum(1 for _, _, rot in pares if rot)
             # tirando os que têm nome, sobrou a mesma quantidade dos dois lados (2 boletos de 500 e 2 baixas de 500):
@@ -489,9 +518,12 @@ def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=
                     status, prova = 'ok', 'lote RET BCO' + (f' · {rot}' if rot else '')
                 elif rot or empata:
                     status = 'ok'
-                    prova = 'baixada no 477 · ' + (rot or ('valor único no dia' if len(pares) == 1 else
+                    prova = 'baixada no 477 · ' + (rot or ('valor único no dia' if len(pares) == 1 == iguais else
                                                            f'{len(pares) - com_prova} iguais no dia, todos baixados'
                                                            if len(pares) - com_prova > 1 else 'a única que sobrou com este valor'))
+                    # concilia, mas a pessoa vê: o banco mostra um nome e o SSW outro (pode ser a conta de um parente)
+                    if not rot and len(_tokens(b['cp']['nome'])) >= 2:
+                        prova += ' · nome diferente no banco'
                 else:
                     status, prova = 'sug', 'baixada no 477 · só o valor (há iguais no dia)'
                 casar([b['id']], [c['id']], status, prova)
@@ -552,7 +584,7 @@ def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=
         com_prova = [(p, _prova(b, p)) for p in perto]
         com_prova.sort(key=lambda x: (-x[1][0], abs((_data(x[0]['data']) - b['data']).days)))
         s, (peso, rot) = com_prova[0]
-        if peso or len(perto) == 1:
+        if peso or (len(perto) == 1 and not tem_pendente_com_prova(b)):
             dias_ = (_data(s['data']) - b['data']).days
             casar([b['id']], [s['id']], 'sug',
                   f'mesmo valor {abs(dias_)} dia(s) {"depois" if dias_ > 0 else "antes"}' + (f' · {rot}' if rot else ''))
@@ -611,7 +643,12 @@ def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=
     for bid, b in B.items():
         if not res[bid]['status']:
             aguarda = cobertura_456 and b['data'] > cobertura_456
-            res[bid].update({'status': 'aguarda' if aguarda else 'falta', 'ssw': []})
+            destino = transferencia_propria(b)
+            if destino is not None:
+                # não é despesa: no SSW é um lançamento "TRANSF CTA … P CTA …", que concilia quando o 456 trouxer
+                res[bid].update({'status': 'transf', 'ssw': [], 'destino': destino})
+            else:
+                res[bid].update({'status': 'aguarda' if aguarda else 'falta', 'ssw': []})
 
     linhas = []
     for bid, b in sorted(B.items(), key=lambda x: (x[1]['data'], x[1]['ordem'])):
@@ -665,6 +702,7 @@ def kpis(res):
         'falta': soma([x for x in L if x['status'] == 'falta']),
         'marcado': soma([x for x in L if x['status'] == 'marcado']),
         'aguarda': soma([x for x in L if x['status'] == 'aguarda']),
+        'transf': soma([x for x in L if x['status'] == 'transf']),
         'baixar': soma([x for x in L if x['status'] == 'baixar']),
         'outra': soma([x for x in L if x['status'] == 'outra']),
         'sobra': soma([x for x in res['sobras'] if x['status'] == 'sobra']),
