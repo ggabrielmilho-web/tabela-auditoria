@@ -13453,7 +13453,8 @@ _manutencao.registrar(app, page_required, lambda q: contabil_dax(q, dataset_id=_
 import conciliacao as _conciliacao
 _conciliacao.registrar(app, page_required, contabil_dax,
                        lambda q: contabil_dax(q, dataset_id=CONFIG['dre_dataset_id']), get_db,
-                       pbi={'token': get_token, 'group': CONFIG['group_id'], 'dataset': CONFIG['dre_dataset_id']})
+                       pbi={'token': get_token, 'group': CONFIG['group_id'], 'dre': CONFIG['dre_dataset_id'],
+                            'contabil': CONFIG['contabil_dataset_id']})
 
 
 if __name__ == '__main__':
