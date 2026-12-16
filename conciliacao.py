@@ -18,7 +18,8 @@ Regras (nesta ordem; um movimento só casa uma vez):
   2. mesmo dia e mesmo valor, 1:1 — conciliado. Com vários do mesmo valor no dia, pareia pela prova
      (CNPJ, os 6 dígitos visíveis do CPF mascarado, nome);
   3. lote RET BCO: componentes do 477 contra os débitos do banco no dia — conciliado; com o lote sem fechar
-     (477 mais novo que o 456), conciliado só com nome/documento ou valor único no dia, senão SUGESTÃO;
+     (477 mais novo que o 456), conciliado com nome/documento, valor único no dia ou a mesma quantidade
+     de iguais dos dois lados; senão SUGESTÃO;
   4. soma no mesmo dia (até 4 de um lado contra 1 do outro, ou 2 × 2) — SUGESTÃO;
   5. mesmo valor em até 3 dias de diferença, com prova ou valor único — SUGESTÃO.
 "Não é este" grava uma recusa, e a regra nunca mais propõe aquele par.
@@ -462,7 +463,8 @@ def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=
 
     # 3. lote que NÃO fecha com o 477. O normal é o 477 estar mais novo que o 456 (baixou e atualizou o 477 no mesmo
     # dia; o 456 só vem de madrugada): a despesa está baixada nesta conta, neste dia e com este valor, então vale a
-    # mesma régua da regra 2 — nome/documento ou valor único no dia = conciliado; valor repetido sem prova = sugestão.
+    # mesma régua da regra 2 — nome/documento, valor único no dia ou a mesma quantidade de iguais dos dois lados =
+    # conciliado; quantidade diferente e sem prova = sugestão.
     # Até 16/12/2026 tudo virava sugestão: uma baixa do dia derrubava até o que já estava conciliado.
     for dia in dias:
         if dia in abertos:
@@ -477,12 +479,19 @@ def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=
         for c in cs:
             por_v_c.setdefault(_r2(c['valor']), []).append(c)
         for v, bs in {v: [b for b in livres_b(dia) if b['valor'] == v] for v in por_v_c}.items():
-            for b, c, rot in _parear(bs, por_v_c[v], recusas):
-                unico = len(bs) == 1 and len(por_v_c[v]) == 1
+            pares = _parear(bs, por_v_c[v], recusas)
+            com_prova = sum(1 for _, _, rot in pares if rot)
+            # tirando os que têm nome, sobrou a mesma quantidade dos dois lados (2 boletos de 500 e 2 baixas de 500):
+            # estão todos baixados, e qual é de qual não muda nada. Par recusado pela pessoa deixa a conta aberta.
+            empata = len(bs) == len(por_v_c[v]) == len(pares)
+            for b, c, rot in pares:
                 if fecha:
                     status, prova = 'ok', 'lote RET BCO' + (f' · {rot}' if rot else '')
-                elif rot or unico:
-                    status, prova = 'ok', 'baixada no 477 · ' + (rot or 'valor único no dia')
+                elif rot or empata:
+                    status = 'ok'
+                    prova = 'baixada no 477 · ' + (rot or ('valor único no dia' if len(pares) == 1 else
+                                                           f'{len(pares) - com_prova} iguais no dia, todos baixados'
+                                                           if len(pares) - com_prova > 1 else 'a única que sobrou com este valor'))
                 else:
                     status, prova = 'sug', 'baixada no 477 · só o valor (há iguais no dia)'
                 casar([b['id']], [c['id']], status, prova)

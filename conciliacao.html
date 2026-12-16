@@ -26,7 +26,11 @@
   .seg button.on { background: var(--accent); color: var(--sobre-accent); }
   .seg button:hover:not(.on) { color: var(--text); }
   select, input[type=date], input[type=text], .busca { background: var(--surface2); border: 1px solid var(--border); border-radius: 9px; color: var(--text); padding: 7px 10px; font: 0.8rem 'DM Sans'; }
-  .busca { width: 220px; }
+  .busca { width: 310px; max-width: 100%; }
+  .achar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .achados { background: var(--surface2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; margin-bottom: 12px; font-size: 0.78rem; color: var(--text-dim); line-height: 1.5; }
+  .achados b { color: var(--text); } .achados h4 { font-size: 0.78rem; color: var(--text); margin-bottom: 6px; }
+  .achados button { background: none; border: none; color: var(--accent-txt); font: 600 0.78rem 'DM Sans'; cursor: pointer; padding: 0; }
   #conta { min-width: 260px; }
   .anexar { background: var(--accent); color: var(--sobre-accent); border: none; border-radius: 9px; font: 700 0.8rem 'DM Sans'; padding: 8px 14px; cursor: pointer; white-space: nowrap; }
   .anexar:hover { filter: brightness(1.08); }
@@ -172,7 +176,6 @@
         <button data-p="dia">Último dia</button><button data-p="7">7 dias</button><button data-p="mes">Mês</button>
       </div>
       <input type="date" id="de" aria-label="De"> <input type="date" id="ate" aria-label="Até">
-      <input class="busca" id="busca" placeholder="Buscar nome, valor, nº…">
       <button class="anexar" id="btnAnexar">📎 Anexar extrato (OFX)</button>
       <input type="file" id="arquivo" accept=".ofx,.OFX" multiple style="display:none">
       <span data-nav-menu data-nav-style="btn-anchor" data-nav-active="conciliacao"></span>
@@ -189,8 +192,12 @@
     <div class="card">
       <div class="card-top">
         <div><h3>Movimentos do banco</h3><div class="expl">Na ordem do extrato. Clique na linha para ver o lançamento do SSW, confirmar, recusar ou conciliar à mão.</div></div>
-        <div class="filtros" id="filtros"></div>
+        <div class="achar">
+          <input class="busca" id="busca" type="search" autocomplete="off" aria-label="Localizar despesa" placeholder="🔎 Localizar despesa: nome, valor ou nº">
+          <div class="filtros" id="filtros"></div>
+        </div>
       </div>
+      <div id="achados"></div>
       <div id="tabBanco"></div>
     </div>
     <div class="card">
@@ -202,7 +209,7 @@
     <details class="metodo"><summary>Como a tela concilia</summary><div>
       <b>De onde vem cada lado.</b> O banco é o OFX que você anexa (Internet Banking → extrato → OFX/Money). A conta é reconhecida pelo próprio arquivo; anexar o mesmo arquivo de novo não duplica nada.
       O SSW é o relatório <b>456</b> (conta corrente do banco no SSW), que o robô traz todo dia até ontem. O <b>DEBITO VIA RET BCO-LIQUIDACAO</b> do 456 é um lote: a tela abre o lote pelas liquidações do <b>477</b> daquela conta e dia, e cada PIX/boleto do banco casa com a sua despesa.<br>
-      <b>Conciliado (automático)</b> — mesmo dia e mesmo valor. Quando há mais de um com o mesmo valor no dia, quem decide o par é a prova: CNPJ, os 6 dígitos visíveis do CPF ou o nome. A baixa feita hoje aparece conciliada assim que o 477 é atualizado, sem esperar o 456 da madrugada; só fica em "A confirmar" quando há valores iguais no dia e nenhum nome ou documento que desempate.<br>
+      <b>Conciliado (automático)</b> — mesmo dia e mesmo valor. Quando há mais de um com o mesmo valor no dia, quem decide o par é a prova: CNPJ, os 6 dígitos visíveis do CPF ou o nome. A baixa feita hoje aparece conciliada assim que o 477 é atualizado, sem esperar o 456 da madrugada; com valores iguais no dia, concilia se a quantidade for a mesma dos dois lados, e fica em "A confirmar" se faltar algum e nenhum nome desempatar.<br>
       <b>A baixar na 476</b> — o banco pagou e a despesa ainda está <b>pendente</b> no 477 (foto da madrugada). Marque a caixinha <b>Robô</b> da linha para o robô baixar (o que não marcar fica pendente) e aperte <b>Rodar no servidor</b>. Ele confere no SSW na hora: se já tiver sido baixada à mão, não mexe. Depois, com a baixa no 456, a linha vira Conciliado sozinha.<br>
       <b>Baixado em outra conta</b> — o dinheiro saiu deste banco, mas a baixa foi lançada no SSW em outra conta (ex.: adiantamento pago pelo Sicoob e baixado no Bradesco). Só aparece com prova de nome ou documento. Marque a caixinha <b>Robô</b> para ele <b>estornar</b> a baixa da outra conta; estornada, a despesa volta a ficar pendente e, depois de atualizar o 477, aparece como "A baixar na 476".<br>
       <b>Atualizar 477 + Power BI</b> — o 477 é carregado de madrugada. Se você lançou uma despesa agora (a que faltava) e quer enxergar na tela, o botão recarrega o 477 inteiro no servidor da empresa e atualiza o Power BI; leva alguns minutos.<br>
@@ -495,9 +502,37 @@ function quemBanco(l) {
   return cp.nome || l.nome || '';
 }
 
+// ── localizar ───────────────────────────────────────────────────────────────
+// Cada palavra tem de aparecer, sem ligar para acento nem maiúscula. Valor: 1500 · 1.500 · 1500,00 · 1.500,00.
+// Nº: 109507 · 109507-1 · MTZ 109507-01.
+const limpo = t => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+function txtValor(v) { const a = Math.abs(v || 0), f = a.toFixed(2).replace('.', ','); return `${brl(a)} ${f} ${f.replace(/,00$/, '')}`; }
+function txtNum(n) { n = String(n || ''); return `${n} ${n.replace(/-0+(\d)/, '-$1')} ${n.replace(/\s+/g, '')}`; }
+const txtSSW = x => `${txtNum(x.nlanca)} ${x.cliente_fornecedor || ''} ${x.nome || ''} ${x.nome_favorecido || ''} ${x.historico || ''} ${txtValor(x.valor)}`;
+function acha(texto) {
+  const t = limpo(texto);
+  // só número (3 ou mais algarismos) casa com o começo do valor ou do nº: "500" não traz 1.500,00 nem 12.500
+  return BUSCA.split(/\s+/).every(p => /^[\d.,-]{1,}$/.test(p) ? t.split(/[^\d.,-]+/).some(x => x.startsWith(p)) || t.split(/[^\d]+/).some(x => x.startsWith(p) && p.length >= 4) : t.includes(p));
+}
+function desenharAchados(L) {
+  const cx = $('achados');
+  if (!BUSCA) { cx.innerHTML = ''; return; }
+  const fora = filtrando() ? D.banco.filter(l => !passaFiltro(l) && acha(textoBusca(l))).length : 0;
+  const nasLinhas = new Set(D.banco.flatMap(l => l.ssw || [])), emBaixo = new Set(D.sobras.map(s => s.id));
+  const soltas = D.candidatos.filter(s => !nasLinhas.has(s.id) && !emBaixo.has(s.id) && acha(txtSSW(s)));
+  const baixo = D.sobras.filter(s => acha(txtSSW(s) + ' ' + notasDe('ssw', s).map(n => n.texto).join(' '))).length;
+  const msg = [];
+  if (!L.length && !fora && !soltas.length && !baixo) msg.push(`Não achei <b>${esc($('busca').value.trim())}</b> nesta conta, neste período. A tela conhece o extrato destes dias e as despesas do SSW até 5 dias em volta. Tente outro período ou outra conta lá em cima.`);
+  if (fora) msg.push(`Mais <b>${fora}</b> linha(s) escondida(s) pelo filtro de situação. <button type="button" id="verFora">Mostrar</button>`);
+  if (baixo) msg.push(`<b>${baixo}</b> na lista "No SSW e não no banco", lá embaixo. <button type="button" id="irBaixo">Ir até lá</button>`);
+  if (soltas.length) msg.push(`<h4>No SSW, sem ligação com este extrato (${soltas.length})</h4><div class="caixa" style="max-height:220px" data-tabela-larga="0">${tabelaSSW(soltas.slice(0, 50))}</div>${soltas.length > 50 ? 'Mostrando as 50 primeiras: escreva mais para afinar.' : ''}`);
+  cx.innerHTML = msg.length ? `<div class="achados">${msg.map(m => `<div>${m}</div>`).join('')}</div>` : '';
+  if ($('verFora')) $('verFora').onclick = () => { limparFiltro(); desenhar(); };
+  if ($('irBaixo')) $('irBaixo').onclick = () => $('tabSobras').scrollIntoView({behavior: 'smooth', block: 'center'});
+}
+
 function textoBusca(l) {
-  const s = (l.ssw_itens || []).map(x => `${x.nlanca || ''} ${x.cliente_fornecedor || x.nome || ''} ${x.historico || ''}`).join(' ');
-  return `${l.memo || ''} ${l.nome || ''} ${brl(l.valor)} ${l.valor} ${s} ${notasDe('banco', l).map(n => n.texto).join(' ')}`.toLowerCase();
+  return `${l.memo || ''} ${l.nome || ''} ${txtValor(l.valor)} ${(l.ssw_itens || []).map(txtSSW).join(' ')} ${notasDe('banco', l).map(n => n.texto).join(' ')}`;
 }
 
 function no477(s) {
@@ -515,12 +550,12 @@ function descSSW(s) {
 
 function desenharBanco() {
   let L = D.banco.filter(passaFiltro);
-  if (BUSCA) L = L.filter(x => textoBusca(x).includes(BUSCA));
+  if (BUSCA) L = L.filter(x => acha(textoBusca(x)));
   const focoNota = guardarFocoNota();
-  desenharFiltros(L);
+  desenharFiltros(L); desenharAchados(L);
   $('notasSug').innerHTML = (D.notas_sugestoes || []).map(t => `<option value="${esc(t)}">`).join('');
   if (!L.length) {
-    $('tabBanco').innerHTML = `<div class="vazio-msg">${D.banco.length ? 'Nada neste filtro.' : 'Nenhum movimento do banco neste período. Anexe o extrato (OFX) do dia.'}</div>`;
+    $('tabBanco').innerHTML = `<div class="vazio-msg">${D.banco.length ? (BUSCA ? 'Nenhum movimento do banco com esta busca.' : 'Nada neste filtro.') : 'Nenhum movimento do banco neste período. Anexe o extrato (OFX) do dia.'}</div>`;
     return;
   }
   const linhas = L.map(l => {
@@ -707,7 +742,8 @@ async function enviar(corpo) {
 function desenharSobras() {
   let L = D.sobras;
   const focoNota = guardarFocoNota();
-  if (BUSCA) L = L.filter(s => `${s.nlanca || ''} ${s.cliente_fornecedor || s.nome || ''} ${s.historico || ''} ${brl(s.valor)} ${notasDe('ssw', s).map(n => n.texto).join(' ')}`.toLowerCase().includes(BUSCA));
+  if (BUSCA) L = L.filter(s => acha(txtSSW(s) + ' ' + notasDe('ssw', s).map(n => n.texto).join(' ')));
+  if (!L.length && D.sobras.length) { $('tabSobras').innerHTML = '<div class="vazio-msg">Nada aqui com esta busca.</div>'; return; }
   if (!L.length) { $('tabSobras').innerHTML = '<div class="vazio-msg">Nada. Tudo o que o SSW lançou nestes dias apareceu no banco.</div>'; return; }
   $('tabSobras').innerHTML = `<div class="caixa" data-congelar="0" style="max-height:420px"><table>
     <thead><tr><th>Data</th><th class="n">Valor</th><th>Origem</th><th>Nº</th><th>Fornecedor / cliente</th><th>Histórico</th><th>Situação</th><th>Anotação</th></tr></thead><tbody>` +
@@ -949,7 +985,7 @@ async function anexar(arquivos, contaEscolhida) {
 $('conta').onchange = () => { ABERTA = null; ROLAGEM.tabBanco = ROLAGEM.tabSobras = 0; periodo('dia'); };
 document.querySelectorAll('#atalhos button').forEach(b => b.onclick = () => periodo(b.dataset.p));
 $('de').onchange = $('ate').onchange = () => { document.querySelectorAll('#atalhos button').forEach(b => b.classList.remove('on')); carregar(); };
-$('busca').oninput = () => { BUSCA = $('busca').value.trim().toLowerCase(); if (D) { desenharBanco(); desenharSobras(); } };
+$('busca').oninput = () => { BUSCA = limpo($('busca').value).replace(/r\$/g, ' ').trim(); ROLAGEM.tabBanco = ROLAGEM.tabSobras = 0; if (D) { desenharBanco(); desenharSobras(); } };
 $('btnAnexar').onclick = () => $('arquivo').click();
 $('arquivo').onchange = () => { const fs = [...$('arquivo').files]; $('arquivo').value = ''; if (fs.length) anexar(fs); };
 document.addEventListener('dragover', e => e.preventDefault());
