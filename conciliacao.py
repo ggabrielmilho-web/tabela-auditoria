@@ -694,6 +694,17 @@ CREATE TABLE IF NOT EXISTS conc_par_nome (
     forn_chave TEXT NOT NULL,
     PRIMARY KEY (decisao_id, banco_chave, forn_chave)
 );
+-- anotação do financeiro na linha (16/12/2026): "aguardando envio do recibo". Não muda a conciliação nem o robô
+CREATE TABLE IF NOT EXISTS conc_nota (
+    id SERIAL PRIMARY KEY,
+    conta TEXT NOT NULL,
+    tipo TEXT NOT NULL,                -- banco (linha do extrato) | ssw (lançamento da lista "No SSW e não no banco")
+    alvo TEXT NOT NULL,                -- fitid ou id do lançamento: não muda quando a linha muda de situação
+    texto TEXT NOT NULL,
+    quem TEXT, quando TIMESTAMPTZ DEFAULT now(),
+    apagado_por TEXT, apagado_em TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS conc_nota_alvo ON conc_nota (conta, tipo, alvo) WHERE apagado_em IS NULL;
 -- robô do SLTBL-10 (14/12/2026): o painel guarda o pedido, o servidor da empresa pergunta a cada minuto
 CREATE TABLE IF NOT EXISTS conc_robo_pedido (
     id SERIAL PRIMARY KEY,
@@ -883,6 +894,56 @@ def gravar(get_db, b, quem):
         return None, novo
     finally:
         conn.close()
+
+
+# ── anotações (16/12/2026) ───────────────────────────────────────────────────
+
+NOTA_MAX = 500
+
+
+def notas_das_linhas(cur, conta, banco_ids, ssw_ids):
+    """As anotações ativas das linhas na tela, da mais nova para a mais antiga."""
+    cur.execute("""SELECT id, tipo, alvo, texto, quem, quando FROM conc_nota
+                    WHERE conta = %s AND apagado_em IS NULL
+                      AND ((tipo = 'banco' AND alvo = ANY(%s)) OR (tipo = 'ssw' AND alvo = ANY(%s)))
+                    ORDER BY id DESC""", (conta, list(banco_ids), list(ssw_ids)))
+    return [dict(zip(('id', 'tipo', 'alvo', 'texto', 'quem', 'quando'), r)) for r in cur.fetchall()]
+
+
+def notas_sugestoes(cur, n=12):
+    """Os textos mais usados nos últimos 90 dias: a pessoa escolhe em vez de digitar de novo."""
+    cur.execute("""SELECT MIN(texto) FROM conc_nota
+                    WHERE quando > now() - INTERVAL '90 days' AND length(texto) <= 80
+                    GROUP BY lower(texto) ORDER BY COUNT(*) DESC, MAX(quando) DESC LIMIT %s""", (n,))
+    return [r[0] for r in cur.fetchall()]
+
+
+def gravar_nota(cur, b, quem):
+    """Anota ({conta, tipo, alvo, texto}) ou apaga ({conta, apagar: id}; fica no banco com quem apagou). → erro ou None."""
+    conta = str(b.get('conta') or '').strip()
+    if not conta:
+        return 'informe a conta'
+    if b.get('apagar') is not None:
+        if not isinstance(b['apagar'], int):
+            return 'anotação inválida'
+        cur.execute("""UPDATE conc_nota SET apagado_por = %s, apagado_em = now()
+                        WHERE id = %s AND conta = %s AND apagado_em IS NULL""", (quem, b['apagar'], conta))
+        return None if cur.rowcount else 'anotação não encontrada (já apagada?)'
+    tipo, alvo = b.get('tipo'), str(b.get('alvo') or '').strip()
+    texto = ' '.join(str(b.get('texto') or '').split())
+    if tipo not in ('banco', 'ssw') or not alvo or len(alvo) > 200:
+        return 'informe a linha'
+    if not texto:
+        return 'escreva a anotação'
+    if len(texto) > NOTA_MAX:
+        return f'anotação com mais de {NOTA_MAX} letras'
+    if tipo == 'banco':
+        cur.execute('SELECT 1 FROM conc_banco WHERE conta = %s AND fitid = %s', (conta, alvo))
+        if not cur.fetchone():
+            return 'linha do banco não encontrada'
+    cur.execute('INSERT INTO conc_nota (conta, tipo, alvo, texto, quem) VALUES (%s,%s,%s,%s,%s)',
+                (conta, tipo, alvo, texto, quem))
+    return None
 
 
 # ── robô do SLTBL-10 (14/12/2026) ────────────────────────────────────────────
@@ -1455,9 +1516,12 @@ def montar(get_db, dax456, dax477, conta, de, ate, recarregar=False):
                   + list(res['pendentes'].values()) if not s.get('usado_por') and not _eh_lote(s)]
     todos = {**res['ssw'], **res['componentes'], **res['pendentes'], **res['outras']}
     usados = {i for l in res['banco'] for i in (l.get('ssw') or [])}
-    robo_itens = _com_cursor(get_db, lambda cur: robo_itens_das_linhas(cur, conta, [l['id'] for l in res['banco']]))
+    ids_b = [l['id'] for l in res['banco']]
+    ids_s = list(usados | {x['id'] for x in res['sobras']})
+    robo_itens, notas, sugestoes = _com_cursor(get_db, lambda cur: (
+        robo_itens_das_linhas(cur, conta, ids_b), notas_das_linhas(cur, conta, ids_b, ids_s), notas_sugestoes(cur)))
     return _json({
-        'robo_itens': robo_itens,
+        'robo_itens': robo_itens, 'notas': notas, 'notas_sugestoes': sugestoes,
         'ok': True, 'conta': conta, 'apelido': apelido, 'de': de, 'ate': ate,
         'cobertura_456': bi['cobertura'], 'foto_477': bi.get('foto_477'),
         'modelo_conta': (bi.get('modelos') or {}).get(conta),
@@ -1562,6 +1626,23 @@ def registrar(app, page_required, dax456, dax477, get_db, pbi=None):
         if erro:
             return jsonify({'ok': False, 'error': erro}), 400
         return jsonify({'ok': True, 'id': novo})
+
+    @app.route('/api/conciliacao/nota', methods=['POST'])
+    @page_required('conciliacao')
+    def api_conciliacao_nota():
+        b = request.get_json(silent=True) or {}
+        ids = lambda k: [str(x) for x in (b.get(k) or [])][:200]
+
+        def fn(cur):
+            erro = gravar_nota(cur, b, _quem())
+            if erro:
+                return erro, None, None
+            # devolve as anotações da linha, e a tela troca só elas (sem reler o BI nem sair do lugar)
+            return None, notas_das_linhas(cur, str(b['conta']).strip(), ids('banco_ids'), ids('ssw_ids')), notas_sugestoes(cur)
+        erro, notas, sug = _com_cursor(get_db, fn)
+        if erro:
+            return jsonify({'ok': False, 'error': erro}), 400
+        return jsonify(_json({'ok': True, 'notas': notas, 'notas_sugestoes': sug}))
 
     # ── robô do SLTBL-10: a tela marca e pede ──
     @app.route('/api/conciliacao/robo')

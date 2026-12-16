@@ -84,10 +84,24 @@
   .chip.baixada { background: rgba(var(--green-rgb),0.10); color: var(--green-txt); font-weight: 600; }
   .prova { font-size: 0.7rem; color: var(--text-dim); }
   .aviso { color: var(--yellow-txt); font-size: 0.72rem; }
-  .filtros { display: flex; gap: 6px; flex-wrap: wrap; }
-  .filtros button { background: var(--surface2); border: 1px solid var(--border); color: var(--text-dim); border-radius: 999px; font: 600 0.72rem 'DM Sans'; padding: 4px 10px; cursor: pointer; }
-  .filtros button.on { border-color: var(--accent); color: var(--accent-txt); background: rgba(var(--accent-rgb),0.10); }
-  .filtros button b { font-family: 'JetBrains Mono', monospace; margin-left: 3px; }
+  .filtros { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; position: relative; font-size: 0.76rem; color: var(--text-dim); }
+  .filtros .abre { background: var(--surface2); border: 1px solid var(--border); color: var(--text); border-radius: 9px; font: 600 0.78rem 'DM Sans'; padding: 7px 12px; cursor: pointer; max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .filtros .abre.on { border-color: var(--accent); color: var(--accent-txt); background: rgba(var(--accent-rgb),0.10); }
+  .filtros .limpa { background: none; border: none; color: var(--accent-txt); font: 600 0.74rem 'DM Sans'; cursor: pointer; padding: 4px; }
+  .filtros .menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; width: 290px; max-width: 88vw; max-height: 60vh; overflow: auto; background: var(--toast, var(--surface2)); border: 1px solid var(--border); border-radius: 10px; padding: 8px; box-shadow: 0 12px 32px rgba(0,0,0,0.28); }
+  .filtros .menu .g { font-size: 0.62rem; text-transform: uppercase; letter-spacing: 0.06em; font-weight: 700; color: var(--text-dim); padding: 8px 8px 4px; }
+  .filtros .menu label { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 7px; cursor: pointer; color: var(--text); }
+  .filtros .menu label:hover { background: rgba(var(--accent-rgb),0.08); }
+  .filtros .menu input { width: 16px; height: 16px; accent-color: var(--accent); }
+  .filtros .menu label b { margin-left: auto; font-family: 'JetBrains Mono', monospace; font-weight: 600; color: var(--text-dim); }
+  td.nota { white-space: normal; min-width: 150px; max-width: 240px; }
+  td.nota .txt { color: var(--text); line-height: 1.35; }
+  td.nota .mais { color: var(--text-faint); font-size: 0.72rem; }
+  tr.lin:hover td.nota .mais { color: var(--accent-txt); }
+  .nota-it { max-width: 640px; display: flex; gap: 10px; align-items: baseline; font-size: 0.78rem; padding: 5px 0; border-bottom: 1px solid var(--border); }
+  .nota-it .quem { margin: 0; white-space: nowrap; }
+  .nota-it button { margin-left: auto; background: none; border: none; color: var(--text-dim); font: 600 0.72rem 'DM Sans'; cursor: pointer; }
+  .nota-it button:hover { color: var(--red-txt); }
 
   .det h4 { font-size: 0.78rem; font-weight: 700; margin: 0 0 6px; }
   .det .bloco + .bloco { margin-top: 14px; }
@@ -139,6 +153,7 @@
   @media (max-width: 760px) {
     .dashboard { padding: 14px; }
     .controles { width: 100%; }
+    .filtros .menu { right: auto; left: 0; }
     #conta, .busca, .anexar { width: 100%; min-width: 0; }
     input[type=date] { flex: 1; min-width: 0; }
   }
@@ -195,16 +210,21 @@
       <b>A confirmar</b> — a tela desconfia mas não garante: a soma de várias linhas de um lado dá uma do outro (ex.: dois débitos de TD contra o retorno + a tarifa), ou o mesmo valor em até 3 dias de diferença. <b>Confirmar</b> grava; <b>Não é este</b> grava a recusa e a tela nunca mais propõe aquele par.<br>
       <b>Falta no SSW</b> — nada no SSW bate. Concilie à mão escolhendo os lançamentos (a soma tem de bater) ou marque o motivo (ex.: falta lançar no SSW).<br>
       <b>Aguarda o 456</b> — o movimento é de um dia que o 456 ainda não trouxe (o robô carrega até ontem, de madrugada).<br>
+      <b>Anotação</b> — um recado na linha (ex.: aguardando envio do recibo). Não muda a conciliação nem segura o robô: para uma despesa não ser baixada, é só não marcar a caixinha.<br>
       Tudo o que você grava fica com o seu nome e a hora, e pode ser desfeito. A tela só escreve no SSW pelo robô, e só o que você marcou e mandou rodar.
     </div></details>
   </div>
 </div>
+<datalist id="notasSug"></datalist>
 <div class="toast" id="toast"></div>
 
 <script src="/nav-perms.js"></script>
 <script>
 const $ = id => document.getElementById(id);
-let CONTAS = [], D = null, FILTRO = '', BUSCA = '', ABERTA = null, ABERTA_SOBRA = null, PEND_ARQ = {};
+// filtro da lista: dentro do grupo soma (OU), entre os grupos cruza (E)
+const FILTRO = {sit: new Set(), robo: new Set(), nota: new Set()};
+let MENU_FILTRO = false, RASCUNHO = {};
+let CONTAS = [], D = null, BUSCA = '', ABERTA = null, ABERTA_SOBRA = null, PEND_ARQ = {};
 // Abrir uma linha redesenha a tabela e a caixa com rolagem nasce de novo no topo: a posição fica guardada aqui
 // (pelo evento scroll — com a tela escondida durante o recarregar, o scrollTop lido seria 0) e volta depois.
 const ROLAGEM = {tabBanco: 0, tabSobras: 0};
@@ -337,12 +357,12 @@ function desenhar() {
   $('recarregar').onclick = e => { e.preventDefault(); carregar(true); };
 
   const tot = k.banco.n || 1, pct = n => Math.round(n * 100 / tot);
-  const kp = (id, luz, rot, n, v, s) => `<div class="kpi clica ${FILTRO === id ? 'on' : ''}" data-f="${id}">
+  const kp = (id, luz, rot, n, v, s) => `<div class="kpi clica ${soSit(id) ? 'on' : ''}" data-f="${id}">
       <div class="l"><span class="luz ${luz}"></span>${rot}</div><div class="v">${n}</div><div class="s">${s ?? 'R$ ' + brl(v)}</div></div>`;
   const sal = D.saldo || {};
   const dif = sal.banco != null && sal.ssw != null ? r2(sal.banco - sal.ssw) : null;
   $('kpis').innerHTML =
-    `<div class="kpi clica ${FILTRO === '' ? 'on' : ''}" data-f=""><div class="l">No banco</div><div class="v">${k.banco.n}</div>
+    `<div class="kpi clica ${!filtrando() ? 'on' : ''}" data-f=""><div class="l">No banco</div><div class="v">${k.banco.n}</div>
        <div class="s"><span class="cr">+${brl(k.entradas.v)}</span> · <span class="db">${brl(k.saidas.v)}</span></div>
        <div class="barra"><span style="width:${pct(k.ok.n)}%;background:var(--green)"></span><span style="width:${pct(k.baixar.n)}%;background:var(--accent)"></span><span style="width:${pct(k.sug.n)}%;background:var(--violet)"></span><span style="width:${pct(k.marcado.n)}%;background:var(--gray)"></span><span style="width:${pct(k.falta.n)}%;background:var(--red)"></span></div></div>` +
     kp('ok', 'ok', 'Conciliado', k.ok.n, k.ok.v, `${pct(k.ok.n)}% · R$ ${brl(k.ok.v)}`) +
@@ -359,15 +379,115 @@ function desenhar() {
        ${dif != null && Math.abs(dif) >= 0.01 ? '<div class="s" style="font-family:inherit">Diferença acumulada: inclui o que ficou sem conciliar nos dias anteriores, não só neste extrato.</div>' : ''}</div>`;
   document.querySelectorAll('#kpis .kpi.clica').forEach(el => el.onclick = () => {
     if (el.dataset.f === 'sobras') { document.getElementById('tabSobras').scrollIntoView({behavior: 'smooth'}); return; }
-    FILTRO = el.dataset.f; ROLAGEM.tabBanco = 0; desenhar();
+    limparFiltro(); if (el.dataset.f) FILTRO.sit.add(el.dataset.f);
+    ROLAGEM.tabBanco = 0; desenhar();
   });
 
-  const cont = s => D.banco.filter(x => x.status === s).length;
-  $('filtros').innerHTML = ['', 'ok', 'baixar', 'outra', 'sug', 'falta', 'marcado', 'aguarda'].filter(s => s === '' || cont(s))
-    .map(s => `<button class="${FILTRO === s ? 'on' : ''}" data-f="${s}">${s ? ROT[s] : 'Todos'}<b>${s ? cont(s) : D.banco.length}</b></button>`).join('');
-  document.querySelectorAll('#filtros button').forEach(b => b.onclick = () => { FILTRO = b.dataset.f; ROLAGEM.tabBanco = 0; desenhar(); });
-
   desenharBanco(); desenharSobras(); desenharRobo();
+}
+
+// ── seletor de situação ─────────────────────────────────────────────────────
+const SITS = ['sug', 'baixar', 'outra', 'falta', 'aguarda', 'marcado', 'ok'];
+const ROBOS = {livre: 'Ainda não marcada p/ o robô', fila: 'Na fila do robô', ok: 'Feita pelo robô', parou: 'Robô parou'};
+const NOTAS_F = {com: '📝 Com anotação', sem: 'Sem anotação'};
+const filtrando = () => FILTRO.sit.size + FILTRO.robo.size + FILTRO.nota.size > 0;
+const soSit = id => FILTRO.sit.size === 1 && FILTRO.sit.has(id) && !FILTRO.robo.size && !FILTRO.nota.size;
+function limparFiltro() { FILTRO.sit.clear(); FILTRO.robo.clear(); FILTRO.nota.clear(); }
+function estadosRobo(l) {
+  const its = itensDaLinha(l), r = [];
+  if (its.some(i => i.estado === 'marcado' || i.estado === 'pedido')) r.push('fila');
+  if (its.some(i => i.estado === 'feito' || i.estado === 'ja_estava')) r.push('ok');
+  if (its.some(i => i.estado === 'parou')) r.push('parou');
+  if (!r.includes('fila') && caixinha(l)) r.push('livre');
+  return r;
+}
+function passaFiltro(l) {
+  return (!FILTRO.sit.size || FILTRO.sit.has(l.status))
+    && (!FILTRO.robo.size || estadosRobo(l).some(e => FILTRO.robo.has(e)))
+    && (!FILTRO.nota.size || FILTRO.nota.has(notasDe('banco', l).length ? 'com' : 'sem'));
+}
+function desenharFiltros(L) {
+  const op = (g, k, rot, n, luz) => !n && !FILTRO[g].has(k) ? '' :
+    `<label><input type="checkbox" data-g="${g}" value="${k}" ${FILTRO[g].has(k) ? 'checked' : ''}>${luz ? `<span class="luz ${luz}"></span>` : ''}${rot}<b>${n}</b></label>`;
+  const conta = f => D.banco.filter(f).length;
+  const sit = SITS.map(k => op('sit', k, ROT[k], conta(l => l.status === k), k)).join('');
+  const rob = Object.entries(ROBOS).map(([k, r]) => op('robo', k, r, conta(l => estadosRobo(l).includes(k)))).join('');
+  const not = Object.entries(NOTAS_F).map(([k, r]) => op('nota', k, r, conta(l => (notasDe('banco', l).length ? 'com' : 'sem') === k))).join('');
+  const nomes = [...SITS.filter(k => FILTRO.sit.has(k)).map(k => ROT[k]), ...Object.keys(ROBOS).filter(k => FILTRO.robo.has(k)).map(k => ROBOS[k]),
+                 ...Object.keys(NOTAS_F).filter(k => FILTRO.nota.has(k)).map(k => NOTAS_F[k])];
+  const velho = document.querySelector('#filtros .menu'), rola = velho ? velho.scrollTop : 0;
+  const foco = document.activeElement && document.activeElement.closest && document.activeElement.closest('#filtros .menu') ? [document.activeElement.dataset.g, document.activeElement.value] : null;
+  $('filtros').innerHTML = `<span>${filtrando() || BUSCA ? `${L.length} de ${D.banco.length}` : `${D.banco.length} linhas`}</span>
+    ${filtrando() ? '<button class="limpa" type="button">Limpar</button>' : ''}
+    <button class="abre ${filtrando() ? 'on' : ''}" type="button" aria-haspopup="true" aria-expanded="${MENU_FILTRO}" title="${esc(nomes.join(' · '))}">Situação: ${nomes.length ? esc(nomes.length > 2 ? nomes.length + ' escolhidas' : nomes.join(' · ')) : 'Todas'} ▾</button>
+    ${MENU_FILTRO ? `<div class="menu"><div class="g">Situação</div>${sit}${rob ? `<div class="g">Robô</div>${rob}` : ''}<div class="g">Anotação</div>${not}</div>` : ''}`;
+  const mudou = () => { ROLAGEM.tabBanco = 0; desenhar(); };
+  $('filtros').querySelector('.abre').onclick = () => { MENU_FILTRO = !MENU_FILTRO; desenharFiltros(L); };
+  const limpa = $('filtros').querySelector('.limpa'); if (limpa) limpa.onclick = () => { limparFiltro(); mudou(); };
+  const menu = $('filtros').querySelector('.menu');
+  if (!menu) return;
+  menu.scrollTop = rola;
+  menu.querySelectorAll('input').forEach(c => {
+    c.onchange = () => { FILTRO[c.dataset.g][c.checked ? 'add' : 'delete'](c.value); mudou(); };
+    if (foco && c.dataset.g === foco[0] && c.value === foco[1]) c.focus({preventScroll: true});
+  });
+}
+function fecharMenuFiltro() { if (MENU_FILTRO) { MENU_FILTRO = false; const m = document.querySelector('#filtros .menu'); if (m) m.remove(); const a = document.querySelector('#filtros .abre'); if (a) a.setAttribute('aria-expanded', 'false'); } }
+// fora do seletor fecha (composedPath: marcar uma opção redesenha o menu, e o alvo do clique já saiu da página)
+document.addEventListener('click', e => { if (!e.composedPath().includes($('filtros'))) fecharMenuFiltro(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') fecharMenuFiltro(); });
+
+// ── anotações ───────────────────────────────────────────────────────────────
+// A anotação fica na linha do extrato (ou no lançamento, na lista de baixo) e acompanha a linha quando ela muda de situação.
+function notasDe(tipo, x) {
+  return (D.notas || []).filter(n => (n.tipo === tipo && n.alvo === x.id) || (tipo === 'banco' && n.tipo === 'ssw' && (x.ssw || []).includes(n.alvo)));
+}
+const quandoBR = t => new Date(t).toLocaleString('pt-BR', {timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'}).replace(',', '');
+function celulaNota(tipo, x) {
+  const ns = notasDe(tipo, x);
+  return `<td class="nota" data-abre-nota title="${ns.length ? 'Ver ou acrescentar anotação' : 'Anotar nesta linha'}">` + (ns.length
+    ? `<span class="txt">📝 ${esc(ns[0].texto)}</span><span class="sub2">${esc(ns[0].quem || '—')} · ${quandoBR(ns[0].quando)}${ns.length > 1 ? ` · +${ns.length - 1}` : ''}</span>`
+    : '<span class="mais">＋ anotar</span>') + '</td>';
+}
+function blocoNotas(tipo, x) {
+  const ns = notasDe(tipo, x);
+  return `<div class="bloco" data-notas style="margin-bottom:14px"><h4>Anotações</h4>
+    ${ns.map(n => `<div class="nota-it"><span>${esc(n.texto)}</span><span class="quem">${esc(n.quem || '—')} · ${quandoBR(n.quando)}</span><button type="button" data-nota-apaga="${n.id}">Apagar</button></div>`).join('')}
+    <div class="acoes" style="margin-top:6px"><input type="text" data-nota maxlength="500" list="notasSug" placeholder="Ex.: aguardando envio do recibo" value="${esc(RASCUNHO[tipo + x.id] || '')}" style="flex:1;max-width:520px">
+      <button class="acao sim" type="button" data-nota-grava>Anotar</button></div></div>`;
+}
+function ligarNotas(tab, tipo, x, redesenhar) {
+  const cx = document.querySelector(`#${tab} tr.det [data-notas]`);
+  if (!cx || !x) return;
+  const inp = cx.querySelector('[data-nota]'), chave = tipo + x.id;
+  inp.oninput = () => { RASCUNHO[chave] = inp.value; };
+  const manda = async (corpo, bt) => {
+    bt.disabled = true;
+    const r = await fetch('/api/conciliacao/nota', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({conta: D.conta, ...corpo, banco_ids: tipo === 'banco' ? [x.id] : [], ssw_ids: tipo === 'ssw' ? [x.id] : (x.ssw || [])})}).catch(() => null);
+    const d = r ? await r.json().catch(() => ({ok: false, error: 'resposta inválida'})) : {ok: false, error: 'sem conexão'};
+    if (!d.ok) { toast('Não gravou: ' + (d.error || r.status), 4500); bt.disabled = false; return; }
+    const desta = new Set(notasDe(tipo, x).map(n => n.id));
+    D.notas = (D.notas || []).filter(n => !desta.has(n.id)).concat(d.notas);
+    D.notas_sugestoes = d.notas_sugestoes;
+    if (!corpo.apagar) delete RASCUNHO[chave];
+    toast(corpo.apagar ? 'Anotação apagada.' : 'Anotado.'); redesenhar();
+  };
+  const bt = cx.querySelector('[data-nota-grava]');
+  const grava = () => { if (bt.disabled) return; if (!inp.value.trim()) { inp.focus(); return; } manda({tipo, alvo: x.id, texto: inp.value}, bt); };
+  bt.onclick = grava;
+  inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); grava(); } };
+  cx.querySelectorAll('[data-nota-apaga]').forEach(b => b.onclick = () => manda({apagar: +b.dataset.notaApaga}, b));
+}
+// quem está digitando uma anotação não perde o cursor quando a tela relê
+function guardarFocoNota() {
+  const a = document.activeElement;
+  return a && a.matches && a.matches('[data-nota]') ? {tab: a.closest('#tabBanco') ? 'tabBanco' : 'tabSobras', i: a.selectionStart} : null;
+}
+function voltarFocoNota(f, tab) {
+  if (!f || f.tab !== tab) return;
+  const a = document.querySelector(`#${tab} [data-nota]`);
+  if (a) { a.focus({preventScroll: true}); a.setSelectionRange(f.i, f.i); }
 }
 
 function quemBanco(l) {
@@ -377,7 +497,7 @@ function quemBanco(l) {
 
 function textoBusca(l) {
   const s = (l.ssw_itens || []).map(x => `${x.nlanca || ''} ${x.cliente_fornecedor || x.nome || ''} ${x.historico || ''}`).join(' ');
-  return `${l.memo || ''} ${l.nome || ''} ${brl(l.valor)} ${l.valor} ${s}`.toLowerCase();
+  return `${l.memo || ''} ${l.nome || ''} ${brl(l.valor)} ${l.valor} ${s} ${notasDe('banco', l).map(n => n.texto).join(' ')}`.toLowerCase();
 }
 
 function no477(s) {
@@ -394,9 +514,11 @@ function descSSW(s) {
 }
 
 function desenharBanco() {
-  let L = D.banco;
-  if (FILTRO) L = L.filter(x => x.status === FILTRO);
+  let L = D.banco.filter(passaFiltro);
   if (BUSCA) L = L.filter(x => textoBusca(x).includes(BUSCA));
+  const focoNota = guardarFocoNota();
+  desenharFiltros(L);
+  $('notasSug').innerHTML = (D.notas_sugestoes || []).map(t => `<option value="${esc(t)}">`).join('');
   if (!L.length) {
     $('tabBanco').innerHTML = `<div class="vazio-msg">${D.banco.length ? 'Nada neste filtro.' : 'Nenhum movimento do banco neste período. Anexe o extrato (OFX) do dia.'}</div>`;
     return;
@@ -414,17 +536,24 @@ function desenharBanco() {
       <td class="n mono ${l.valor > 0 ? 'cr' : 'db'}">${brl(l.valor)}</td>
       <td class="corta">${esc(l.memo || '')}<span class="sub2">${esc(quemBanco(l))}</span></td>
       <td><span class="chip ${l.status}">${ROT[l.status]}</span>${man}${chipsRobo(l)}${l.aviso ? `<span class="sub2 aviso">⚠ ${esc(l.aviso)}</span>` : ''}</td>
+      ${celulaNota('banco', l)}
       <td class="corta">${sswTxt}${grupo}</td>
-      <td class="prova">${esc(l.prova || '')}</td></tr>` + (aberta ? `<tr class="det"><td colspan="7">${detalheBanco(l)}</td></tr>` : '');
+      <td class="prova">${esc(l.prova || '')}</td></tr>` + (aberta ? `<tr class="det"><td colspan="8">${detalheBanco(l)}</td></tr>` : '');
   }).join('');
   $('tabBanco').innerHTML = `<div class="caixa" data-congelar="0"><table>
-    <thead><tr><th title="Marcar para o robô (baixar na 476 ou estornar)">Robô</th><th>Data</th><th class="n">Valor</th><th>No banco</th><th>Situação</th><th>No SSW</th><th>Prova</th></tr></thead>
+    <thead><tr><th title="Marcar para o robô (baixar na 476 ou estornar)">Robô</th><th>Data</th><th class="n">Valor</th><th>No banco</th><th>Situação</th><th>Anotação</th><th>No SSW</th><th>Prova</th></tr></thead>
     <tbody>${linhas}</tbody></table></div>`;
   voltarRolagem('tabBanco'); guardarRolagem('tabBanco');
   document.querySelectorAll('#tabBanco tr.lin').forEach(tr => tr.onclick = () => { ABERTA = ABERTA === tr.dataset.id ? null : tr.dataset.id; desenharBanco(); });
+  document.querySelectorAll('#tabBanco [data-abre-nota]').forEach(td => td.onclick = ev => {
+    ev.stopPropagation(); ABERTA = td.parentElement.dataset.id; desenharBanco();
+    const i = document.querySelector('#tabBanco [data-nota]'); if (i) i.focus({preventScroll: true});
+  });
   document.querySelectorAll('#tabBanco td.ck').forEach(td => td.onclick = ev => ev.stopPropagation());
   document.querySelectorAll('#tabBanco input.ck-robo').forEach(c => c.onchange = () => marcarRobo(c));
   ligarDetalhe();
+  ligarNotas('tabBanco', 'banco', D.banco.find(x => x.id === ABERTA), desenharBanco);
+  voltarFocoNota(focoNota, 'tabBanco');
 }
 
 function tabelaSSW(itens, comCheck, marcados) {
@@ -449,7 +578,7 @@ function detalheBanco(l) {
     <div><span class="l">Histórico do banco</span>${esc(l.memo || '—')}</div>
     <div><span class="l">Quem</span>${esc(cp.nome || l.nome || '—')}${cp.cnpj8 ? ` <span class="mono dim">CNPJ ${esc(cp.cnpj8)}…</span>` : ''}${cp.cpf6 ? ` <span class="mono dim">CPF ***${esc(cp.cpf6)}**</span>` : ''}</div>
     <div><span class="l">Documento</span><span class="mono">${esc(l.documento || '—')}</span></div>
-    <div><span class="l">ID no banco</span><span class="mono dim">${esc(l.fitid)}</span></div></div>`;
+    <div><span class="l">ID no banco</span><span class="mono dim">${esc(l.fitid)}</span></div></div>${blocoNotas('banco', l)}`;
   const itens = l.ssw_itens || [];
   const outrosBanco = (l.banco_grupo || []).filter(x => x !== l.id);
 
@@ -577,10 +706,11 @@ async function enviar(corpo) {
 
 function desenharSobras() {
   let L = D.sobras;
-  if (BUSCA) L = L.filter(s => `${s.nlanca || ''} ${s.cliente_fornecedor || s.nome || ''} ${s.historico || ''} ${brl(s.valor)}`.toLowerCase().includes(BUSCA));
+  const focoNota = guardarFocoNota();
+  if (BUSCA) L = L.filter(s => `${s.nlanca || ''} ${s.cliente_fornecedor || s.nome || ''} ${s.historico || ''} ${brl(s.valor)} ${notasDe('ssw', s).map(n => n.texto).join(' ')}`.toLowerCase().includes(BUSCA));
   if (!L.length) { $('tabSobras').innerHTML = '<div class="vazio-msg">Nada. Tudo o que o SSW lançou nestes dias apareceu no banco.</div>'; return; }
   $('tabSobras').innerHTML = `<div class="caixa" data-congelar="0" style="max-height:420px"><table>
-    <thead><tr><th>Data</th><th class="n">Valor</th><th>Origem</th><th>Nº</th><th>Fornecedor / cliente</th><th>Histórico</th><th>Situação</th></tr></thead><tbody>` +
+    <thead><tr><th>Data</th><th class="n">Valor</th><th>Origem</th><th>Nº</th><th>Fornecedor / cliente</th><th>Histórico</th><th>Situação</th><th>Anotação</th></tr></thead><tbody>` +
     L.map(s => {
       const aberta = ABERTA_SOBRA === s.id;
       const lote = s.lote ? `<span class="sub2">lote: ${s.lote.casados} de ${s.lote.componentes} despesas do 477 casadas · 477 soma ${brl(s.lote.soma)}</span>` : '';
@@ -588,11 +718,17 @@ function desenharSobras() {
         <td class="mono"><span class="seta">▸</span> ${dm(s.data)}</td><td class="n mono ${s.valor > 0 ? 'cr' : 'db'}">${brl(s.valor)}</td>
         <td class="mono dim">${esc(s.orig || '')}</td><td class="mono">${esc(s.nlanca || '')}</td>
         <td class="corta">${esc(s.cliente_fornecedor || s.nome || '')}</td><td class="corta">${esc(s.historico || '')}${lote}</td>
-        <td><span class="chip ${s.status}">${s.status === 'marcado' ? esc(D.motivos_ssw[s.motivo] || 'Marcado') : 'Só no SSW'}</span></td></tr>` +
-        (aberta ? `<tr class="det"><td colspan="7">${detalheSobra(s)}</td></tr>` : '');
+        <td><span class="chip ${s.status}">${s.status === 'marcado' ? esc(D.motivos_ssw[s.motivo] || 'Marcado') : 'Só no SSW'}</span></td>${celulaNota('ssw', s)}</tr>` +
+        (aberta ? `<tr class="det"><td colspan="8">${detalheSobra(s)}</td></tr>` : '');
     }).join('') + '</tbody></table></div>';
   voltarRolagem('tabSobras'); guardarRolagem('tabSobras');
   document.querySelectorAll('#tabSobras tr.lin').forEach(tr => tr.onclick = () => { ABERTA_SOBRA = ABERTA_SOBRA === tr.dataset.id ? null : tr.dataset.id; desenharSobras(); });
+  document.querySelectorAll('#tabSobras [data-abre-nota]').forEach(td => td.onclick = ev => {
+    ev.stopPropagation(); ABERTA_SOBRA = td.parentElement.dataset.id; desenharSobras();
+    const i = document.querySelector('#tabSobras [data-nota]'); if (i) i.focus({preventScroll: true});
+  });
+  ligarNotas('tabSobras', 'ssw', D.sobras.find(x => x.id === ABERTA_SOBRA), desenharSobras);
+  voltarFocoNota(focoNota, 'tabSobras');
   const det = document.querySelector('#tabSobras tr.det .det');
   if (!det) return;
   det.onclick = ev => ev.stopPropagation();
@@ -608,7 +744,7 @@ function desenharSobras() {
 function detalheSobra(s) {
   const cab = `<div class="campos"><div><span class="l">Lançamento</span><span class="mono">${esc(s.orig || '')} ${esc(s.nlanca || '—')}</span></div>
     <div><span class="l">Data</span><span class="mono">${dma(s.data)}</span></div><div><span class="l">Valor</span><span class="mono">${brl(s.valor)}</span></div>
-    <div><span class="l">Histórico</span>${esc(s.historico || '—')}</div></div>`;
+    <div><span class="l">Histórico</span>${esc(s.historico || '—')}</div></div>${blocoNotas('ssw', s)}`;
   if (s.status === 'marcado') return `<div class="det">${cab}<div class="bloco"><h4>Marcado: ${esc(D.motivos_ssw[s.motivo] || s.motivo)}</h4>${quemQuando(s.decisao)}
     <div class="acoes"><button class="acao nao" data-acao="desfazer" data-dec="${s.decisao.id}">Desfazer</button></div></div></div>`;
   return `<div class="det">${cab}<div class="bloco"><h4>Marcar o motivo</h4>
