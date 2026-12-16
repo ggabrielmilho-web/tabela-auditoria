@@ -1101,7 +1101,7 @@
   // mostrava o cliente e o CT-e o destinatário, e pareciam se contradizer (Química Amparo → Martins, 26/11/2026)
   // Monitoramento e Prazo cliente (27/11/2026): do portal da Ypê; nos outros clientes ficam vazios por enquanto
   // Status embarque (27/11/2026): o status da carga no Embarques (o worker lê o GPS) — clicar abre o mapa
-  var COLS = ['Viagem / CT-e', 'Status', 'Cliente', 'Destinatário', 'Pedido', 'Rota', 'Cavalo · motorista', 'Status embarque', 'Monitoramento', 'Saída', 'Previsão', 'Prazo cliente', 'Chegada', 'Agenda', 'Entrega', 'Documentos (CRM)', 'Custo extra', 'Descarga', 'Desc. informada', 'Desc. paga (477)', 'Desc. no frete', 'Desc. cobrada', 'Frete', 'Ocorrência no cliente', 'Anotação'];
+  var COLS = ['Viagem / CT-e', 'Status', 'Cliente', 'Destinatário', 'Pedido', 'Anotação', 'Rota', 'Cavalo · motorista', 'Status embarque', 'Monitoramento', 'Saída', 'Previsão', 'Prazo cliente', 'Chegada', 'Agenda', 'Entrega', 'Documentos (CRM)', 'Custo extra', 'Descarga', 'Desc. informada', 'Desc. paga (477)', 'Desc. no frete', 'Desc. cobrada', 'Frete', 'Ocorrência no cliente'];
 
   // o "i" de cada coluna: de onde vem o dado (pedido de 27/11/2026)
   var DICAS = {
@@ -1225,6 +1225,7 @@
       + '<td class="txt" title="' + esc(r.cliNome) + '">' + esc(r.cliNome) + (r.nCli > 1 ? ' <span class="dim">+' + (r.nCli - 1) + '</span>' : '') + '</td>'
       + '<td class="txt">' + destV(r.cs) + '</td>'
       + '<td class="mono txt">' + pedidoV(r.cs) + '</td>'
+      + edCell('v', v.v, 'anotacao', comumOuVarios(r.cs, 'anotacao'), 'anotação' + todos, 'txt')
       + '<td>' + rotaV(r) + '</td>'
       + '<td class="txt"><span class="mono">' + esc(v.placa || '') + '</span> <span class="dim">' + esc(primeiroNome(v.mot)) + '</span></td>'
       + '<td>' + mapaPill(v) + '</td>'
@@ -1244,7 +1245,6 @@
       + '<td class="num">' + cobradaTxt(r.cs) + '</td>'
       + '<td class="num">' + moeda(r.frete) + '</td>'
       + edCell('v', v.v, 'ocorrencia', comumOuVarios(r.cs, 'ocorrencia'), 'nº da ocorrência aberta na plataforma do cliente' + todos, 'txt')
-      + edCell('v', v.v, 'anotacao', comumOuVarios(r.cs, 'anotacao'), 'anotação' + todos, 'txt')
       + '</tr>';
   }
 
@@ -1266,6 +1266,7 @@
       + '<td class="txt dim" title="' + esc(c.emb ? 'FOB: quem paga o frete é ' + c.cliente + '. A carga é de ' + c.emb.nome + ', por isso fica na viagem dela.' : c.cliente) + '">' + (c.emb ? '<span class="selo" style="margin:0 4px 0 0">FOB</span>' : '') + esc(c.cliente) + '</td>'
       + '<td class="txt" title="' + esc(c.dest) + '">' + esc(c.dest) + '</td>'
       + '<td class="mono txt">' + pedidoTxt(pedidoDe(c)) + '</td>'
+      + edCell('c', c.k, 'anotacao', c.m.anotacao ? esc(c.m.anotacao) : '<span class="vazio">—</span>', 'anotação', 'txt')
       + '<td class="dim">' + esc(c.cid || '') + '/' + esc(c.uf || '') + '</td>'
       + '<td></td><td></td>'
       // o monitoramento é da carga da Ypê: no CT-e só aparece quando a viagem leva mais de uma carga deles
@@ -1284,7 +1285,6 @@
       + '<td class="num">' + cobradaTxt([c]) + '</td>'
       + '<td class="num">' + moeda(c.frete) + '</td>'
       + edCell('c', c.k, 'ocorrencia', c.m.ocorrencia ? esc(c.m.ocorrencia) : '<span class="vazio">—</span>', 'nº da ocorrência aberta na plataforma do cliente', 'txt')
-      + edCell('c', c.k, 'anotacao', c.m.anotacao ? esc(c.m.anotacao) : '<span class="vazio">—</span>', 'anotação', 'txt')
       + '</tr>';
   }
 
