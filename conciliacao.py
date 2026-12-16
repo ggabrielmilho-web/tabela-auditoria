@@ -909,9 +909,14 @@ def gravar(get_db, b, quem):
         with conn.cursor() as cur:
             if acao == 'desfazer':
                 cur.execute("""UPDATE conc_decisao SET ativo = FALSE, desfeito_por = %s, desfeito_em = now()
-                               WHERE id = %s AND conta = %s AND ativo""", (quem, int(b.get('id') or 0), conta))
-                if not cur.rowcount:
+                               WHERE id = %s AND conta = %s AND ativo RETURNING banco""",
+                            (quem, int(b.get('id') or 0), conta))
+                r = cur.fetchone()
+                if not r:
                     return 'decisão não encontrada (já desfeita?)', None
+                erro = _robo_soltar(cur, conta, r[0], quem)
+                if erro:
+                    return erro, None
                 conn.commit()
                 return None, None
             if acao == 'vincular':
@@ -930,6 +935,9 @@ def gravar(get_db, b, quem):
                     return 'em "Outro", escreva o motivo na observação', None
             else:
                 return 'ação desconhecida', None
+            erro = _robo_soltar(cur, conta, bancos, quem, ssws if acao == 'recusar' else None)
+            if erro:
+                return erro, None
             if acao in ('vincular', 'marcar'):
                 # um movimento só tem uma decisão ativa: a nova substitui a anterior
                 cur.execute("""UPDATE conc_decisao SET ativo = FALSE, desfeito_por = %s, desfeito_em = now()
@@ -1115,6 +1123,39 @@ def robo_marcar(cur, conta, acao, itens, quem):
                     (acao, i['ref'], conta, i['banco'], i['uni'], i['numlancto'], i['parcela'], i['valor'],
                      i['data_banco'], json.dumps(_json(i['dados']), ensure_ascii=False), quem))
     return None
+
+
+def _robo_soltar(cur, conta, bancos, quem, refs=None):
+    """A decisão da linha mudou (desfeita, recusada ou trocada): o que estava marcado por ela sai da fila do robô.
+    Com o robô já rodando nela, devolve o erro — quem chama não grava."""
+    if not bancos:
+        return None
+    onde, args = 'conta = %s AND banco && %s::text[]', [conta, list(bancos)]
+    if refs:
+        onde, args = onde + ' AND ref = ANY(%s)', args + [list(refs)]
+    cur.execute(f"SELECT 1 FROM conc_robo_item WHERE {onde} AND estado = 'pedido' LIMIT 1", args)
+    if cur.fetchone():
+        return 'o robô está com esta despesa agora — espere ele terminar'
+    cur.execute(f"""UPDATE conc_robo_item SET estado = 'cancelado', motivo = %s, atualizado_em = now()
+                     WHERE {onde} AND estado = 'marcado'""", [f'a conciliação mudou ({quem})'] + args)
+    return None
+
+
+def robo_marcar_confirmada(get_db, tela, conta, banco_id, quem):
+    """Linha confirmada que virou "A baixar na 476" já entra marcada para o robô. → (marcou?, aviso ou None)."""
+    l = next((x for x in tela['banco'] if x['id'] == banco_id), None)
+    if not l or l['status'] != 'baixar':
+        return False, None                      # o par já estava baixado: não há o que mandar para o robô
+    erro, itens = itens_para_marcar(tela, conta, banco_id, 'baixar')
+    if erro:
+        return False, erro
+    prontas = {i['ref'] for i in tela.get('robo_itens') or []
+               if i['acao'] == 'baixar' and i['estado'] in ('feito', 'ja_estava')}
+    itens = [i for i in itens if i['ref'] not in prontas]
+    if not itens:
+        return False, None
+    erro = _com_cursor(get_db, lambda cur: robo_marcar(cur, conta, 'baixar', itens, quem))
+    return not erro, erro
 
 
 def robo_desmarcar(cur, conta, banco_id=None, acao=None, item_id=None, quem=None):
@@ -1718,7 +1759,17 @@ def registrar(app, page_required, dax456, dax477, get_db, pbi=None):
         erro, novo = gravar(get_db, b, _quem())
         if erro:
             return jsonify({'ok': False, 'error': erro}), 400
-        return jsonify({'ok': True, 'id': novo})
+        r = {'ok': True, 'id': novo}
+        de, ate = _dia(b.get('de')), _dia(b.get('ate'))
+        if b.get('acao') == 'vincular' and b.get('robo') is True and de and ate:
+            # a confirmação já está gravada: se a marcação falhar, a tela avisa e a pessoa marca à mão
+            conta = str(b.get('conta') or '').strip()
+            try:
+                r['robo'], r['robo_aviso'] = robo_marcar_confirmada(
+                    get_db, montar(get_db, dax456, dax477, conta, de, ate), conta, str(b['banco'][0]), _quem())
+            except Exception as e:
+                r['robo'], r['robo_aviso'] = False, str(e)
+        return jsonify(r)
 
     @app.route('/api/conciliacao/nota', methods=['POST'])
     @page_required('conciliacao')
