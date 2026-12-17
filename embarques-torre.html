@@ -199,9 +199,9 @@
   .fc-sit button:hover { color: var(--text); } .fc-sit button:disabled { opacity: .55; cursor: default; }
   .fc-sit button.on { background: var(--surface); color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
   .fc-sit button b { font-family: 'JetBrains Mono'; font-weight: 600; min-width: 3ch; text-align: right; }
-  .bt-acomp { display: inline-flex; align-items: center; height: 36px; padding: 0 14px; margin-right: 16px; background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; color: var(--text); font: 600 .8rem 'DM Sans'; text-decoration: none; }
+  .bt-acomp { display: inline-flex; align-items: center; height: 36px; padding: 0 14px; background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; color: var(--text); font: 600 .8rem 'DM Sans'; text-decoration: none; }
   .bt-acomp:hover { border-color: var(--accent); color: var(--accent); }
-  .fc-conta { font-size: .74rem; color: var(--text-faint); white-space: nowrap; } .fc-conta b { color: var(--text); margin-right: 8px; }
+  .fc-conta { font-size: .74rem; color: var(--text-faint); white-space: nowrap; }
   .fc-filtros { display: grid; grid-template-columns: minmax(200px, 1.6fr) repeat(4, minmax(120px, 1fr)) minmax(170px, 1.4fr) 92px; gap: 10px; align-items: end; margin-bottom: 12px; }
   .cp { display: block; min-width: 0; } .cp > span { display: block; margin: 0 0 3px 2px; font-size: .6rem; text-transform: uppercase; letter-spacing: .08em; font-weight: 600; color: var(--fc-claro); }
   .cp input::placeholder { color: var(--text-dim); opacity: 1; }
@@ -386,7 +386,7 @@
   <div id="fc" hidden>
     <div class="fc-topo">
       <div class="fc-sit" id="fc-balde" role="tablist"></div>
-      <div class="fc-conta"><a class="bt-acomp" data-page="acompanhamento" href="/acompanhamento?status=CARGA_RIZZA" target="_blank" title="abre o Acompanhamento já filtrado: cargas que desengataram ou foram descarregadas no armazém da Rizza e ainda não seguiram, de qualquer mês">📦 Carga na Rizza ↗</a><b id="fc-h"></b><span id="fc-nota"></span></div>
+      <div class="fc-conta"><a class="bt-acomp" data-page="acompanhamento" href="/acompanhamento?status=CARGA_RIZZA" target="_blank" title="abre o Acompanhamento já filtrado: cargas que desengataram ou foram descarregadas no armazém da Rizza e ainda não seguiram, de qualquer mês">📦 Carga na Rizza ↗</a><span id="fc-nota"></span></div>
     </div>
     <div class="fc-filtros">
       <label class="cp cp-q"><span>Buscar</span><input type="search" id="fc-q" placeholder="placa, motorista, cliente, cidade" autocomplete="off" spellcheck="false"></label>
@@ -1166,7 +1166,6 @@ function fcRender() {
   $('fc-nota').innerHTML = ''
     + (d.cadastro ? '' : '<span style="color:var(--yellow)">cadastro do SSW indisponível: só as que rodaram carga</span>');
   const lista = todas.filter(c => fcPassa(c));
-  $('fc-h').textContent = lista.length === todas.length ? `${todas.length} linhas` : `${lista.length} de ${todas.length} linhas`;
   const rol = $('fc-lista').scrollLeft, rolT = $('fc-lista').scrollTop;      // a atualização não joga a tabela de volta
   const foco = document.activeElement && ['st-sel', 'st-obs'].includes(document.activeElement.id) ? document.activeElement.id : null;
   $('fc-lista').innerHTML = fcTabela(lista);
