@@ -1373,6 +1373,21 @@ def api_acompanhamento():
         return jsonify({'ok': False, 'error': str(e)}), 500
 
 
+@app.route('/api/acompanhamento/meses')
+@page_required('acompanhamento')
+def api_acompanhamento_meses():
+    """?status=CARGA_RIZZA → os meses que têm CT-e com esse status marcado e ainda sem baixa (o link da Torre abre neles)."""
+    import acompanhamento as ac
+    cod = request.args.get('status') or ''
+    if cod not in ac.STATUS_COD:
+        return jsonify({'ok': False, 'error': 'status inválido'}), 400
+    try:
+        marc = _acomp_db(lambda cur: ac.marcados_com(cur, cod))
+        return jsonify({'ok': True, 'meses': ac.meses_do_status(_crm_dax_op, marc, cod)})
+    except Exception as e:
+        return jsonify({'ok': False, 'error': str(e)}), 500
+
+
 @app.route('/api/acompanhamento/marcar', methods=['POST'])
 @page_required('acompanhamento')
 def api_acompanhamento_marcar():
@@ -4802,7 +4817,7 @@ def api_embarques_torre_status():
     import torre
     from datetime import datetime
     if not _pode_editar_frota_completa():
-        return jsonify({'ok': False, 'error': 'Só quem tem a permissão "Torre: Carretas Rizza (editar)" no Admin'}), 403
+        return jsonify({'ok': False, 'error': 'Só quem tem a permissão "Torre: Veículos Rizza (editar)" no Admin'}), 403
     d = request.get_json(silent=True) or {}
     conn = get_db(); cur = conn.cursor()
     try:

@@ -422,6 +422,33 @@ def meses_do_pedido(arg, hoje=None):
     return ms[-MAX_MESES:] or [atual]
 
 
+def meses_do_status(dax, marc, cod, hoje=None):
+    """Os meses de emissão dos CT-e marcados com o status `cod` que AINDA valem (17/12/2026, botão "Carga na Rizza" da
+    Torre): a carga parada pode virar o mês, e o link abre onde ela estiver, sem ler o ano inteiro. `marc` = `marcacoes()`
+    desses CT-e. O entregue não conta: é a regra da tela (`baixaVence`) — a baixa do SSW que entrou depois da marcação
+    vence o status. Nenhum pendente = mês atual."""
+    atual = (hoje or hoje_brt()).strftime('%Y-%m')
+    quando = {k: (m.get('quando') or {}).get('status') for k, m in marc.items() if (m.get('campos') or {}).get('status') == cod}
+    chaves = sorted(k for k in quando if re.fullmatch(r'[A-Z0-9-]{6,20}', k))
+    meses = set()
+    for i in range(0, len(chaves), 200):
+        lista = '{' + ', '.join(f'"{k}"' for k in chaves[i:i + 200]) + '}'
+        ctes = dax(f"EVALUATE CALCULATETABLE(SELECTCOLUMNS({_T}, \"ctrc\", [serie_numero_ctrc], \"emissao\", [data_emissao]), "
+                   f"SUBSTITUTE({_T}[serie_numero_ctrc], \" \", \"\") IN {lista})")
+        t = "'public ocorrencias_031'"
+        baixas = {}
+        for o in dax(f"EVALUATE CALCULATETABLE(SELECTCOLUMNS({t}, \"ctrc\", [ctrc], \"inc\", [incluida_em], \"oc\", [ocorrida_em], "
+                     f"\"compl\", [ocor_complemento]), {t}[ocor_codigo] = 1, SUBSTITUTE({t}[ctrc], \" \", \"\") IN {lista})"):
+            baixas.setdefault(_ctrc(o.get('ctrc')), []).append(o)
+        for c in ctes:
+            k, em = _ctrc(c.get('ctrc')), _iso(c.get('emissao'))
+            e = entrega_do_ssw(baixas.get(k), em)
+            vence = bool(e and e.get('data')) and (not quando.get(k) or (e.get('inc') or e['data']) >= quando[k])
+            if em and not vence:
+                meses.add(em[:7])
+    return sorted(meses)[-MAX_MESES:] or [atual]
+
+
 def no_periodo(em, d):
     """A data cai num dos meses escolhidos (a seleção pode pular meses: set + nov)?"""
     em = em or ''
@@ -1003,6 +1030,12 @@ def marcacoes(cur, chaves=None):
         out[k]['fontes'][campo] = por
         out[k]['quando'][campo] = quando
     return out
+
+
+def marcados_com(cur, cod):
+    """As marcações dos CT-e que estão com o status `cod`."""
+    cur.execute("SELECT chave FROM acomp_marcacao WHERE campos->>'status' = %s", (cod,))
+    return marcacoes(cur, [r[0] for r in cur.fetchall()])
 
 
 def crm_dos_ctes(cur, chaves, carteiras):

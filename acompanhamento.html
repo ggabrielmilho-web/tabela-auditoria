@@ -866,6 +866,7 @@
         $('btnAtualizar').disabled = false;
         if (!j.ok) throw new Error(j.error || 'erro');
         S.dados = j; S.st = {}; j.status.forEach(function (s) { S.st[s.cod] = s; });
+        if (S.filtro && !S.st[S.filtro] && !FILTROS[S.filtro]) S.filtro = null;   // link com status que não existe: mostra tudo
         S.ctes = {}; S.porViagem = {}; S.viagens = j.viagens;
         j.ctes.forEach(function (c) { S.ctes[c.k] = c; (S.porViagem[c.v] = S.porViagem[c.v] || []).push(c); });
         S.sel.clear();
@@ -1135,6 +1136,16 @@
     var s = S.st[cod] || { rot: cod, cor: 'cinza' };
     return '<span class="pill' + (sug ? ' sug' : '') + '" style="--cor:' + cor(s.cor) + '" title="' + esc(tit || (sug ? 'sugerido pelo SSW — clique para classificar' : 'marcado')) + '">' + esc(s.rot) + (extra ? '<small>' + extra + '</small>' : '') + '</span>';
   }
+  // "Carga na Rizza" só sai quando alguém muda ou o SSW dá baixa (17/12/2026, medo de ficar esquecida): mostra há quanto tempo está
+  // marcada e avisa quando saiu manifesto DEPOIS da marcação — sinal de que a carga já seguiu. Não muda o status sozinho.
+  function paradaRizza(cs, v) {
+    var q = null;
+    cs.forEach(function (c) { var m = (c.quando || {}).status; if (statusDe(c).cod === 'CARGA_RIZZA' && m && (!q || m < q)) q = m; });
+    if (!q) return null;
+    var man = v && v.emissao_man && v.emissao_man.slice(0, 10) > q.slice(0, 10) ? v.emissao_man : null;
+    return { extra: 'há ' + txtHoras(Math.max(0, horas(q, agoraIso()))) + (man ? ' ⚠' : ''),
+             tit: 'na Rizza desde ' + dmh(q) + (man ? '\n⚠ saiu manifesto em ' + dm(man) + ', depois de marcada: a carga já seguiu? Se sim, mude o status' : '') + '\n' };
+  }
   function chk(attr, on, tit) { return '<input type="checkbox" ' + attr + (on ? ' checked' : '') + (tit ? ' title="' + esc(tit) + '"' : '') + '>'; }
   function selDe(cs) { var n = cs.filter(function (c) { return S.sel.has(c.k); }).length; return n && n === cs.length; }
   function edCell(nivel, chave, campo, conteudo, tit, cls) {
@@ -1207,6 +1218,8 @@
     if (r.cs.some(function (c) { return S.sel.has(c.k); })) cls.push('sel');
     var nome = v.manifesto || (r.cs.length === 1 ? r.cs[0].k : 'sem manifesto');
     var extraSt = r.unico ? '' : r.entregues + '/' + r.cs.length + ' entregues';
+    var pz = r.status === 'CARGA_RIZZA' ? paradaRizza(r.cs, v) : null;
+    if (pz) extraSt = pz.extra + (extraSt ? ' · ' + extraSt : '');
     var n = r.cs.length, todos = n > 1 ? ' — vale para os ' + n + ' CT-e da viagem' : '';
     // por que a data está vazia: sem manifesto não há 200; com manifesto, o 200 ainda não leu (BI desde 25/10/2026)
     var porqueVazio = !v.manifesto ? 'CT-e sem manifesto no SSW: sem saída, previsão e chegada'
@@ -1221,7 +1234,7 @@
                     + '<a class="mapa-lk" href="/viagem/' + v.carga_id + '" target="_blank" rel="noopener" title="Ficha da viagem">🛣️</a>'
          : v.manifesto ? '<span class="mapa-lk off" title="Sem mapa e sem ficha: o Embarques ainda não abriu a carga do manifesto ' + esc(v.manifesto) + ' (o robô abre todo dia a partir do manifesto)">🗺️🛣️</span>' : '')
       + (r.avisos ? '<span class="aviso-i" title="' + r.avisos + ' aviso(s) do SSW — abra a viagem">⚠</span>' : '') + '</td>'
-      + edCell('v', v.v, 'status', pillStatus(r.status, r.sug, extraSt, (r.sug ? 'sugerido pelo SSW: ' + (r.cs[0].ssw.status_por || '') + ' — clique para classificar' : 'clique para mudar') + todos))
+      + edCell('v', v.v, 'status', pillStatus(r.status, r.sug, extraSt, (pz ? pz.tit : '') + (r.sug ? 'sugerido pelo SSW: ' + (r.cs[0].ssw.status_por || '') + ' — clique para classificar' : 'clique para mudar') + todos))
       + '<td class="txt" title="' + esc(r.cliNome) + '">' + esc(r.cliNome) + (r.nCli > 1 ? ' <span class="dim">+' + (r.nCli - 1) + '</span>' : '') + '</td>'
       + '<td class="txt">' + destV(r.cs) + '</td>'
       + '<td class="mono txt">' + pedidoV(r.cs) + '</td>'
@@ -1788,9 +1801,20 @@
   $('loteConfirmar').addEventListener('click', function () { confirmar(Array.from(S.sel)); });
   $('loteLimpar').addEventListener('click', function () { S.sel.clear(); render(); });
 
+  // ABRIR JÁ FILTRADO (17/12/2026): /acompanhamento?status=CARGA_RIZZA — o botão "Carga na Rizza" da Torre. Abre nos meses em que
+  // há CT-e com esse status ainda sem baixa, qualquer que seja o mês: a carga parada pode virar o mês e sumiria da tela. Vindo pelo
+  // link, os clientes escolhidos não valem nesta visita (esconderiam carga), mas continuam salvos no navegador.
+  S.filtro = new URLSearchParams(location.search).get('status') || null;
+  if (S.filtro) S.clientes = {};
   S.meses = [mesAtual()]; S.mes = S.meses[0];
   rotuloClientes();
-  carregar();
+  if (!S.filtro) carregar();
+  else fetch('/api/acompanhamento/meses?status=' + encodeURIComponent(S.filtro)).then(function (r) { return r.json(); })
+    .catch(function () { return {}; })
+    .then(function (j) {     // não deu para saber os meses: o atual e o anterior
+      S.meses = j.ok && j.meses.length ? j.meses : [somaMes(mesAtual(), -1), mesAtual()]; S.mes = S.meses.join(',');
+      carregar();
+    });
 })();
 </script>
 </body>
