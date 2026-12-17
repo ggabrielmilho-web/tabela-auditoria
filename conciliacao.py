@@ -1066,10 +1066,10 @@ def _parse_ref(ref):
     return (m.group(1), m.group(2), m.group(3), m.group(4)) if m else None
 
 
-def itens_para_marcar(res_montar, conta, banco_id, acao, ja_tirou=False):
+def itens_para_marcar(res_montar, conta, banco_id, acao, ja_tirou=False, ja_aprovou=False):
     """Da tela montada, as despesas que a linha do banco manda para o robô. → (erro, [itens]).
     Despesa presa em remessa não vai, a menos que a pessoa diga que já tirou no 475 (`ja_tirou`): o B da tela é da
-    última carga do 477 e pode estar velho."""
+    última carga do 477 e pode estar velho. O mesmo vale para a que falta aprovar (`ja_aprovou`)."""
     l = next((x for x in res_montar['banco'] if x['id'] == banco_id), None)
     if not l:
         return 'linha do banco não encontrada neste período', []
@@ -1087,6 +1087,8 @@ def itens_para_marcar(res_montar, conta, banco_id, acao, ja_tirou=False):
         s = por_id.get(ref) or {}
         if acao == 'baixar' and s.get('remessa') and not ja_tirou:
             return f'a despesa {s.get("nlanca") or ref[1:]} está na remessa {s["remessa"]} — tire no 475 antes de baixar', []
+        if acao == 'baixar' and s.get('falta_aprovar') and not ja_aprovou:
+            return f'a despesa {s.get("nlanca") or ref[1:]} não está aprovada no SSW — aprove antes de baixar', []
         valor = abs(_r2(s.get('valor')))
         b, a, c = conta.split('/')
         dados = {'nlanca': s.get('nlanca'), 'fornecedor': s.get('cliente_fornecedor'),
@@ -1498,6 +1500,17 @@ def remessa_presa(r):
     return str(r.get('arq_remessa') or '').strip() or 'enviada ao banco'
 
 
+# Eventos que o SSW liquida sem aprovação. Dos demais, a 476 responde "Não Aprovado" (17/12/2026, 7 recusadas). O
+# cadastro de eventos (479) não diz quais são; saiu das baixas de set a dez/2026 que não foram em dinheiro:
+# 5101 e 5102 frete de agregado e de terceiro, 5228 diárias, 5312 juros, 5317 tarifa bancária, 5403 pedágio.
+EVENTOS_SEM_APROVACAO = {'5101', '5102', '5228', '5312', '5317', '5403'}
+
+
+def falta_aprovar(r):
+    """A despesa PENDENTE do 477 ainda precisa de aprovação para a 476 deixar baixar?"""
+    return not str(r.get('aprovacao') or '').strip() and str(r.get('evento') or '').strip() not in EVENTOS_SEM_APROVACAO
+
+
 def _dax_data(d):
     return f'DATE({d.year},{d.month},{d.day})'
 
@@ -1593,7 +1606,7 @@ def dados_bi(dax456, dax477, conta, de, ate):
             'cnpj_fornecedor': r.get('cnpj_fornecedor'), 'cnpj_favorecido': r.get('cnpj_favorecido'),
             'historico': f"{r.get('evento') or ''} {(r.get('historico_despesa') or '').strip()}".strip(),
             'vencimento': _data(r.get('vencimen')), 'aprovacao': (r.get('aprovacao') or '').strip(),
-            'remessa': remessa_presa(r),
+            'remessa': remessa_presa(r), 'falta_aprovar': falta_aprovar(r),
         })
     foto = dax477(f'EVALUATE ROW("foto", MAX({T477}[data_importacao]))')
     foto_477 = (foto[0].get('foto') if foto else None)
@@ -1856,7 +1869,7 @@ def registrar(app, page_required, dax456, dax477, get_db, pbi=None):
                 return jsonify({'ok': False, 'error': 'período inválido'}), 400
             # a linha é conferida no que a tela mostra agora (mesma conta, período e foto do BI)
             erro, itens = itens_para_marcar(montar(get_db, dax456, dax477, conta, de, ate), conta, banco_id, acao,
-                                            ja_tirou=b.get('ja_tirou') is True)
+                                            ja_tirou=b.get('ja_tirou') is True, ja_aprovou=b.get('ja_aprovou') is True)
             if not erro:
                 erro = _com_cursor(get_db, lambda cur: robo_marcar(cur, conta, acao, itens, _quem()))
         if erro:

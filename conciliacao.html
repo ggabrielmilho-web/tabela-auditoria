@@ -215,6 +215,7 @@
       <b>Conciliado (automático)</b> — mesmo dia e mesmo valor. Quando há mais de um com o mesmo valor no dia, quem decide o par é a prova: CNPJ, os 6 dígitos visíveis do CPF ou o nome. A baixa feita hoje aparece conciliada assim que o 477 é atualizado, sem esperar o 456 da madrugada; com valores iguais no dia, concilia se a quantidade for a mesma dos dois lados, e fica em "A confirmar" se faltar algum e nenhum nome desempatar.<br>
       <b>A baixar na 476</b> — o banco pagou e a despesa ainda está <b>pendente</b> no 477 (foto da madrugada). Marque a caixinha <b>Robô</b> da linha para o robô baixar (o que não marcar fica pendente) e aperte <b>Rodar no servidor</b>: ele roda só a conta e o período que estão na tela. Ele confere no SSW na hora: se já tiver sido baixada à mão, não mexe. Depois, com a baixa no 456, a linha vira Conciliado sozinha.<br>
       <b>Em remessa</b> — a despesa foi enviada ao banco num arquivo de remessa e o retorno não veio (o "B" da última coluna do 477). O SSW não deixa baixar enquanto ela estiver lá, então o robô nem tenta. Tire da remessa no 475 e marque a caixinha <b>Robô</b>: a tela pergunta se já tirou e segue, sem precisar atualizar o 477 antes.<br>
+      <b>Falta aprovar</b> — a despesa está sem aprovação no 477 e o SSW recusa a baixa, então o robô nem tenta. Aprove no SSW e marque a caixinha <b>Robô</b>: a tela pergunta se já aprovou e segue. Frete de agregado e de terceiro, diária, pedágio, tarifa bancária e juros não travam: o SSW baixa sem aprovação. Para ver todas, use <b>Situação › Falta aprovar no SSW</b>.<br>
       <b>Baixado em outra conta</b> — o dinheiro saiu deste banco, mas a baixa foi lançada no SSW em outra conta (ex.: adiantamento pago pelo Sicoob e baixado no Bradesco). Só aparece com prova de nome ou documento. Marque a caixinha <b>Robô</b> para ele <b>estornar</b> a baixa da outra conta; estornada, a despesa volta a ficar pendente e, depois de atualizar o 477, aparece como "A baixar na 476".<br>
       <b>Atualizar 477 + 456</b> — os dois vêm de madrugada. Se você lançou, baixou ou transferiu algo agora e quer enxergar na tela, o botão traz os dois do SSW (o 456 até ontem) e atualiza o Power BI; leva uns 20 a 30 minutos. Se um dos dois falhar, o outro entra mesmo assim e a tela diz qual foi.<br>
       <b>Par já conciliado</b> — quando você confirma que um PIX para uma pessoa é a despesa de outra (ex.: o PIX do saldo vai para a conta de um parente do motorista), a tela guarda o par e usa como prova das próximas vezes. Desfazer a conciliação desfaz o par.<br>
@@ -418,7 +419,7 @@ function desenhar() {
 
 // ── seletor de situação ─────────────────────────────────────────────────────
 const SITS = ['sug', 'baixar', 'outra', 'falta', 'transf', 'aguarda', 'marcado', 'ok'];
-const ROBOS = {remessa: 'Em remessa (tirar no 475)', livre: 'Ainda não marcada p/ o robô', fila: 'Na fila do robô', ok: 'Feita pelo robô', parou: 'Robô parou'};
+const ROBOS = {aprovar: 'Falta aprovar no SSW', remessa: 'Em remessa (tirar no 475)', livre: 'Ainda não marcada p/ o robô', fila: 'Na fila do robô', ok: 'Feita pelo robô', parou: 'Robô parou'};
 const NOTAS_F = {com: '📝 Com anotação', sem: 'Sem anotação'};
 const filtrando = () => FILTRO.sit.size + FILTRO.robo.size + FILTRO.nota.size > 0;
 const soSit = id => FILTRO.sit.size === 1 && FILTRO.sit.has(id) && !FILTRO.robo.size && !FILTRO.nota.size;
@@ -428,8 +429,9 @@ function estadosRobo(l) {
   if (its.some(i => i.estado === 'marcado' || i.estado === 'pedido')) r.push('fila');
   if (its.some(i => i.estado === 'feito' || i.estado === 'ja_estava')) r.push('ok');
   if (its.some(i => i.estado === 'parou')) r.push('parou');
+  if (faltaAprovar(l)) r.push('aprovar');
   if (remessaDa(l)) r.push('remessa');
-  else if (!r.includes('fila') && caixinha(l)) r.push('livre');
+  if (!travada(l) && !r.includes('fila') && caixinha(l)) r.push('livre');
   return r;
 }
 function passaFiltro(l) {
@@ -651,7 +653,7 @@ function detalheBanco(l) {
                : `<button class="acao nao" data-acao="recusar">Não é este</button>`;
     const titulo = l.status === 'sug' ? 'A tela sugere' : l.status === 'baixar' ? 'Pago no banco e ainda PENDENTE no SSW' : 'Conciliado com';
     return `<div class="det">${campos}<div class="bloco"><h4>${titulo} — ${esc(l.prova || '')}</h4>
-      ${temPend ? `<div class="soma" style="margin:0 0 6px">${remessaDa(l) ? `<b>Está na remessa ${esc(remessaDa(l))}</b>, enviada ao banco sem retorno: o SSW não deixa baixar até alguém tirar no 475. ${l.status === 'sug' ? 'Pode confirmar o par; ela' : 'Ela'} só vai para o robô depois que você marcar a caixinha dizendo que já tirou. ` : l.status === 'sug' ? 'Confirmando, a linha passa para "A baixar na 476" já com a caixinha <b>Robô</b> marcada. ' : 'Marque a caixinha <b>Robô</b> da linha para o robô baixar no SSW; o que você não marcar fica pendente. '}O robô confere no SSW na hora: se alguém já tiver baixado, ele não mexe. A foto do 477 é de ${D.foto_477 ? dma(D.foto_477.slice(0, 10)) + ' ' + D.foto_477.slice(11, 16) : '—'}.</div>` : ''}
+      ${temPend ? `<div class="soma" style="margin:0 0 6px">${remessaDa(l) ? `<b>Está na remessa ${esc(remessaDa(l))}</b>, enviada ao banco sem retorno: o SSW não deixa baixar até alguém tirar no 475. ${l.status === 'sug' ? 'Pode confirmar o par; ela' : 'Ela'} só vai para o robô depois que você marcar a caixinha dizendo que já tirou. ` : faltaAprovar(l) ? `<b>Falta aprovar no SSW</b>: sem a aprovação ele não deixa baixar. ${l.status === 'sug' ? 'Pode confirmar o par; ela' : 'Ela'} só vai para o robô depois que você marcar a caixinha dizendo que já foi aprovada. ` : l.status === 'sug' ? 'Confirmando, a linha passa para "A baixar na 476" já com a caixinha <b>Robô</b> marcada. ' : 'Marque a caixinha <b>Robô</b> da linha para o robô baixar no SSW; o que você não marcar fica pendente. '}O robô confere no SSW na hora: se alguém já tiver baixado, ele não mexe. A foto do 477 é de ${D.foto_477 ? dma(D.foto_477.slice(0, 10)) + ' ' + D.foto_477.slice(11, 16) : '—'}.</div>` : ''}
       ${outrosBanco.length ? `<div class="soma">Junto com mais ${outrosBanco.length} linha(s) do banco: ${outrosBanco.map(id => { const o = D.banco.find(x => x.id === id); return o ? `<b>${brl(o.valor)}</b> ${esc(o.memo || '')}` : ''; }).join(' · ')}</div>` : ''}
       ${tabelaSSW(itens)}
       <div class="acoes">${botoes}</div>${manual ? quemQuando(l.decisao) : ''}</div></div>`;
@@ -836,12 +838,16 @@ function itensDaLinha(l, acao) {
 }
 // despesa presa na remessa do banco (o "B" do 477): a 476 não deixa baixar até alguém tirar no 475.
 // Some da linha quando já está na fila (a pessoa disse que tirou) ou quando o robô já baixou.
-function remessaDa(l) {
+const jaFoi = (l, s) => itensDaLinha(l, 'baixar').some(i => i.ref === s.id && i.estado !== 'parou' && !desmentida(i));
+function presaEm(l, campo) {
   if (l.status !== 'baixar' && l.status !== 'sug') return null;
-  const s = (l.ssw_itens || []).find(x => x.pendente && x.remessa);
-  if (!s || itensDaLinha(l, 'baixar').some(i => i.ref === s.id && i.estado !== 'parou' && !desmentida(i))) return null;
-  return s.remessa;
+  const s = (l.ssw_itens || []).find(x => x.pendente && x[campo] && !jaFoi(l, x));
+  return s ? s[campo] : null;
 }
+const remessaDa = l => presaEm(l, 'remessa');
+// sem aprovação no 477, num tipo de despesa que o SSW só baixa aprovada (quem decide é o servidor)
+const faltaAprovar = l => !!presaEm(l, 'falta_aprovar');
+const travada = l => faltaAprovar(l) || !!remessaDa(l);
 // O robô diz "baixada" e o 477 da tela diz "pendente". Quem é mais novo vence: 477 de antes da baixa = só falta
 // atualizar; 477 de 30 min ou mais depois (a leitura leva alguns minutos) = a baixa não ficou, a caixinha volta.
 const prontoRobo = i => i.estado === 'feito' || i.estado === 'ja_estava';
@@ -860,12 +866,13 @@ function caixinha(l) {
   if (esperaFoto(l)) return '';
   const ativo = its.some(i => i.estado === 'marcado' || i.estado === 'pedido');
   const comRobo = its.some(i => i.estado === 'pedido');
-  const tit = comRobo ? 'O robô já está com esta despesa' : remessaDa(l) ? 'Presa na remessa: tire no 475 antes de marcar' : acao === 'baixar' ? 'Marcar para o robô BAIXAR na 476' : 'Marcar para o robô ESTORNAR a baixa da outra conta';
+  const tit = comRobo ? 'O robô já está com esta despesa' : remessaDa(l) ? 'Presa na remessa: tire no 475 antes de marcar' : faltaAprovar(l) ? 'Falta aprovar no SSW antes de marcar' : acao === 'baixar' ? 'Marcar para o robô BAIXAR na 476' : 'Marcar para o robô ESTORNAR a baixa da outra conta';
   return `<input type="checkbox" class="ck-robo" data-id="${esc(l.id)}" data-acao="${acao}" title="${tit}" ${ativo ? 'checked' : ''} ${comRobo ? 'disabled' : ''}>`;
 }
 function chipRemessa(l) {
   const r = remessaDa(l);
-  return r ? ` <span class="chip remessa">Em remessa</span><span class="sub2 aviso">Tire no 475 para baixar · ${esc(r)}</span>` : '';
+  return (r ? ` <span class="chip remessa">Em remessa</span><span class="sub2 aviso">Tire no 475 para baixar · ${esc(r)}</span>` : '') +
+    (faltaAprovar(l) ? ' <span class="chip remessa">Falta aprovar</span><span class="sub2 aviso">Aprove no SSW para baixar</span>' : '');
 }
 function chipsRobo(l) {
   // só a última ação da linha: o estorno de ontem não fica ao lado da baixa de hoje
@@ -894,11 +901,12 @@ function aplicarRobo(d) {
 async function marcarRobo(c) {
   const l = D.banco.find(x => x.id === c.dataset.id);
   // o B é da última carga do 477: quem tirou da remessa agora pode seguir sem esperar a próxima
-  const rem = c.checked && c.dataset.acao === 'baixar' ? remessaDa(l) : null;
+  const baixar = c.checked && c.dataset.acao === 'baixar', rem = baixar ? remessaDa(l) : null, apr = baixar && faltaAprovar(l);
   if (rem && !confirm(`Esta despesa estava na remessa ${rem} quando o 477 foi lido (${D.foto_477 ? dm(D.foto_477.slice(0, 10)) + ' às ' + D.foto_477.slice(11, 16) : '—'}).\n\nEnquanto ela não sair da remessa no 475, o SSW não deixa baixar.\n\nVocê já tirou no 475?\n\nOK = já tirei, pode marcar\nCancelar = ainda não`)) { c.checked = false; return; }
+  if (apr && !confirm(`Esta despesa estava SEM APROVAÇÃO quando o 477 foi lido (${hm(D.foto_477) || '—'}).\n\nEnquanto ela não for aprovada, o SSW não deixa baixar.\n\nJá foi aprovada no SSW?\n\nOK = já foi, pode marcar\nCancelar = ainda não`)) { c.checked = false; return; }
   c.disabled = true;
   const r = await fetch('/api/conciliacao/robo/marcar', {method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({conta: D.conta, de: D.de, ate: D.ate, banco: l.id, acao: c.dataset.acao, marcar: c.checked, ja_tirou: !!rem})});
+    body: JSON.stringify({conta: D.conta, de: D.de, ate: D.ate, banco: l.id, acao: c.dataset.acao, marcar: c.checked, ja_tirou: !!rem, ja_aprovou: !!apr})});
   const d = await r.json().catch(() => ({ok: false, error: 'resposta inválida'}));
   if (!d.ok) { toast('Não gravou: ' + (d.error || r.status), 4500); c.checked = !c.checked; c.disabled = false; return; }
   if (!c.checked) D.robo_itens = (D.robo_itens || []).filter(i => !((i.banco || []).includes(l.id) && i.acao === c.dataset.acao && i.estado === 'marcado'));
