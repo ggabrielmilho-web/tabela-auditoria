@@ -346,7 +346,7 @@ def _somas(itens, k):
 
 
 def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=None, pendentes=None,
-              outras=None, aprendidos=None):
+              outras=None, aprendidos=None, baixadas_valem=False):
     """
     banco       [{'id','data','valor','memo','nome','documento','ordem'}] — o extrato importado
     ssw         [{'id','data','valor','orig','nlanca','cliente_fornecedor','historico','cnpj',
@@ -363,6 +363,8 @@ def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=
                 extrato, 'conta_label', …}). Débito daqui que só casa com uma delas = "outra": o dinheiro saiu
                 desta conta e a baixa foi lançada na outra (medido 10/12/2026: 4 adiantamentos do Sicoob baixados
                 no Bradesco/BB).
+    baixadas_valem  o 456 foi lido DEPOIS do 477: a pendente que já tem linha CPG aqui foi baixada nesse meio tempo e sai
+                dos pendentes (senão a mesma despesa aparece duas vezes: presa na linha do banco e solta no SSW).
     aprendidos  {chave do nome no banco: {chave do fornecedor no SSW}} das conciliações gravadas (vale como prova).
 
     Devolve {'banco': [...linhas com 'status'], 'ssw': {id: linha com 'usado_por'}, 'sobras': [...]}.
@@ -385,6 +387,9 @@ def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=
             k = f"P{str(s.get('ref_477_uni') or '').strip().upper()}-{_sem_zero(s['ref_477_numlancto'])}-" \
                 f"{_sem_zero(s.get('ref_477_parcela'))}"
             cpg_por_chave[k] = s['id']
+    if baixadas_valem:
+        P = {k: p for k, p in P.items() if k not in cpg_por_chave}
+
     def atual(x):
         """A mesma despesa troca de id no caminho: pendente (P) → baixada no 477 (L) → linha CPG do 456. O vínculo
         gravado acompanha; senão, entre a baixa e o 456 da madrugada, o que a pessoa confirmou ficava solto."""
@@ -551,31 +556,46 @@ def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=
                     return combo
         return None
 
-    for dia in dias:
-        if len(livres_b(dia)) > MAX_RESTO_GRUPO or len(ssw_do_dia(dia)) > MAX_RESTO_GRUPO:
-            continue
-        # várias linhas do banco = 1 lançamento do SSW
-        for alvo in ssw_do_dia(dia):
-            combo = achar_soma(alvo, livres_b(dia))
-            if combo:
-                casar([b['id'] for b in combo], [alvo['id']], 'sug', f'soma de {len(combo)} no banco')
-        # 1 linha do banco = vários lançamentos do SSW
-        for alvo in livres_b(dia):
-            combo = achar_soma(alvo, ssw_do_dia(dia))
-            if combo:
-                casar([alvo['id']], [s['id'] for s in combo], 'sug', f'soma de {len(combo)} no SSW')
-        # 2 × 2 (ex.: dois débitos de TD no banco = linha do retorno + tarifa no SSW)
-        bs = livres_b(dia)
-        ss = [s for s in livres_s(dia) if not _eh_lote(s)]
-        if 2 <= len(bs) <= 12 and 2 <= len(ss) <= 12:
-            somas_s = {}
-            for soma, combo in _somas(ss, 2):
-                somas_s.setdefault(soma, combo)
-            for soma, combo_b in _somas(bs, 2):
-                cs_ = somas_s.get(soma)
-                if cs_ and all(not res[b['id']]['status'] for b in combo_b) \
-                        and all(s['id'] not in usado_s for s in cs_):
-                    casar([b['id'] for b in combo_b], [s['id'] for s in cs_], 'sug', '2 × 2 pela soma')
+    def por_perto(b, p):
+        return abs((_data(p['data']) - b['data']).days) <= JANELA_CANDIDATOS
+
+    def pendentes_iguais(b):
+        return [p for p in P.values() if p['id'] not in usado_s and _r2(p['valor']) == b['valor']
+                and por_perto(b, p) and (b['id'], p['id']) not in recusas]
+
+    def somar(deixar_pendentes):
+        """deixar_pendentes: a linha que tem despesa pendente do mesmo valor fica para a regra 6. Uma despesa igual vale
+        mais que uma soma (17/12/2026: 420 + 480 + 600, cada um com a sua despesa, viraram os 1.500 de outra)."""
+        def linhas_b(dia):
+            return [b for b in livres_b(dia) if not (deixar_pendentes and pendentes_iguais(b))]
+
+        for dia in dias:
+            if len(linhas_b(dia)) > MAX_RESTO_GRUPO or len(ssw_do_dia(dia)) > MAX_RESTO_GRUPO:
+                continue
+            # várias linhas do banco = 1 lançamento do SSW
+            for alvo in ssw_do_dia(dia):
+                combo = achar_soma(alvo, linhas_b(dia))
+                if combo:
+                    casar([b['id'] for b in combo], [alvo['id']], 'sug', f'soma de {len(combo)} no banco')
+            # 1 linha do banco = vários lançamentos do SSW
+            for alvo in linhas_b(dia):
+                combo = achar_soma(alvo, ssw_do_dia(dia))
+                if combo:
+                    casar([alvo['id']], [s['id'] for s in combo], 'sug', f'soma de {len(combo)} no SSW')
+            # 2 × 2 (ex.: dois débitos de TD no banco = linha do retorno + tarifa no SSW)
+            bs = linhas_b(dia)
+            ss = [s for s in livres_s(dia) if not _eh_lote(s)]
+            if 2 <= len(bs) <= 12 and 2 <= len(ss) <= 12:
+                somas_s = {}
+                for soma, combo in _somas(ss, 2):
+                    somas_s.setdefault(soma, combo)
+                for soma, combo_b in _somas(bs, 2):
+                    cs_ = somas_s.get(soma)
+                    if cs_ and all(not res[b['id']]['status'] for b in combo_b) \
+                            and all(s['id'] not in usado_s for s in cs_):
+                        casar([b['id'] for b in combo_b], [s['id'] for s in cs_], 'sug', '2 × 2 pela soma')
+
+    somar(True)
 
     # 5. mesmo valor em data próxima — sugestão
     for b in sorted(livres_b(), key=lambda x: x['ordem']):
@@ -599,26 +619,27 @@ def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=
                     usado_s[s['id']] = 'lote'
 
     # 6. pago no banco e PENDENTE no 477 — a fila da 476
-    def perto(b, p):
-        return abs((_data(p['data']) - b['data']).days) <= JANELA_CANDIDATOS
-
-    for b in sorted([x for x in livres_b() if x['valor'] < 0], key=lambda x: x['ordem']):
-        cands = [p for p in P.values() if p['id'] not in usado_s and _r2(p['valor']) == b['valor']
-                 and perto(b, p) and (b['id'], p['id']) not in recusas]
-        if not cands:
-            continue
-        prov = sorted(((p, _prova(b, p)) for p in cands),
-                      key=lambda x: (-x[1][0], abs((_data(x[0]['data']) - b['data']).days)))
-        p, (peso, rot) = prov[0]
-        if peso:
-            casar([b['id']], [p['id']], 'baixar', f'pendente no 477 · {rot}')
-        elif len(cands) == 1:
-            casar([b['id']], [p['id']], 'sug', 'pendente no 477 · só o valor')
+    # primeiro quem tem prova; o que for só pelo valor escolhe entre o que sobrou
+    for so_valor in (False, True):
+        for b in sorted([x for x in livres_b() if x['valor'] < 0], key=lambda x: x['ordem']):
+            cands = pendentes_iguais(b)
+            if not cands:
+                continue
+            prov = sorted(((p, _prova(b, p)) for p in cands),
+                          key=lambda x: (-x[1][0], abs((_data(x[0]['data']) - b['data']).days)))
+            p, (peso, rot) = prov[0]
+            no_dia = [x for x in cands if _data(x['data']) == b['data']]
+            if peso:
+                casar([b['id']], [p['id']], 'baixar', f'pendente no 477 · {rot}')
+            elif so_valor and len(cands) == 1:
+                casar([b['id']], [p['id']], 'sug', 'pendente no 477 · só o valor')
+            elif so_valor and len(no_dia) == 1:
+                casar([b['id']], [no_dia[0]['id']], 'sug', 'pendente no 477 · só o valor, a única com pagamento no dia')
     # várias parcelas do MESMO fornecedor pagas numa saída só (ex.: duas contas da mesma empresa num boleto)
     for b in sorted([x for x in livres_b() if x['valor'] < 0], key=lambda x: x['ordem']):
         por_forn = {}
         for p in P.values():
-            if p['id'] not in usado_s and perto(b, p) and _r2(p['valor']) < 0:
+            if p['id'] not in usado_s and por_perto(b, p) and _r2(p['valor']) < 0:
                 k = _dig(p.get('cnpj_fornecedor')) or _norm_nome(p.get('cliente_fornecedor'))
                 por_forn.setdefault(k, []).append(p)
         for k, ps in por_forn.items():
@@ -628,6 +649,8 @@ def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=
             if combo:
                 casar([b['id']], [p['id'] for p in combo], 'sug', f'soma de {len(combo)} pendentes do mesmo fornecedor')
                 break
+
+    somar(False)                      # o que nem assim achou a sua despesa ainda pode ser soma
 
     # 7. baixado no SSW em OUTRA conta (o dinheiro saiu daqui) — só com prova de nome/documento
     for b in sorted([x for x in livres_b() if x['valor'] < 0], key=lambda x: x['ordem']):
@@ -1683,7 +1706,8 @@ def montar(get_db, dax456, dax477, conta, de, ate, recarregar=False):
     rotulo = {c['chave']: c['apelido'] for c in contas}
     outras = [dict(o, conta_label=rotulo.get(o['conta'], o['conta'])) for o in bi.get('outras') or []]
     res = conciliar(banco, ssw, comp, decisoes, bi['cobertura'], dias_banco,
-                    [dict(p) for p in bi.get('pendentes') or []], outras, pares_aprendidos(get_db))
+                    [dict(p) for p in bi.get('pendentes') or []], outras, pares_aprendidos(get_db),
+                    baixadas_valem=bool(bi.get('foto_456') and bi.get('foto_477') and bi['foto_456'] > bi['foto_477']))
     # saldo do banco: o do último arquivo que fecha no último dia do período com movimento
     ult = max(dias_banco) if dias_banco else None
     saldo_b = None

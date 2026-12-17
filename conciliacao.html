@@ -219,7 +219,7 @@
       <b>Baixado em outra conta</b> — o dinheiro saiu deste banco, mas a baixa foi lançada no SSW em outra conta (ex.: adiantamento pago pelo Sicoob e baixado no Bradesco). Só aparece com prova de nome ou documento. Marque a caixinha <b>Robô</b> para ele <b>estornar</b> a baixa da outra conta; estornada, a despesa volta a ficar pendente e, depois de atualizar o 477, aparece como "A baixar na 476".<br>
       <b>Atualizar 477 + 456</b> — os dois vêm de madrugada. Se você lançou, baixou ou transferiu algo agora e quer enxergar na tela, o botão traz os dois do SSW (o 456 até ontem) e atualiza o Power BI; leva uns 20 a 30 minutos. Se um dos dois falhar, o outro entra mesmo assim e a tela diz qual foi.<br>
       <b>Par já conciliado</b> — quando você confirma que um PIX para uma pessoa é a despesa de outra (ex.: o PIX do saldo vai para a conta de um parente do motorista), a tela guarda o par e usa como prova das próximas vezes. Desfazer a conciliação desfaz o par.<br>
-      <b>A confirmar</b> — a tela desconfia mas não garante: a soma de várias linhas de um lado dá uma do outro (ex.: dois débitos de TD contra o retorno + a tarifa), ou o mesmo valor em até 3 dias de diferença. <b>Confirmar</b> grava e, se a despesa ainda está pendente no SSW, já deixa a caixinha <b>Robô</b> marcada (desmarque se não quiser que ele baixe; nada vai para o SSW antes do <b>Rodar no servidor</b>); <b>Não é este</b> grava a recusa e a tela nunca mais propõe aquele par.<br>
+      <b>A confirmar</b> — a tela desconfia mas não garante: a soma de várias linhas de um lado dá uma do outro (ex.: dois débitos de TD contra o retorno + a tarifa), ou o mesmo valor em até 3 dias de diferença. <b>Confirmar</b> grava e, se a despesa ainda está pendente no SSW, já deixa a caixinha <b>Robô</b> marcada (desmarque se não quiser que ele baixe; nada vai para o SSW antes do <b>Rodar no servidor</b>); <b>Escolher outra despesa</b> abre a lista para você trocar; <b>Não é este</b> grava a recusa e a tela nunca mais propõe aquele par.<br>
       <b>Falta no SSW</b> — nada no SSW bate. Concilie à mão escolhendo os lançamentos (a soma tem de bater) ou marque o motivo (ex.: falta lançar no SSW).<br>
       <b>Transferência entre contas</b> — dinheiro que foi para (ou veio de) outra conta da empresa, ou a recarga do cartão de frete (Roadcard → Pambank). Não é despesa: concilia quando o lançamento "TRANSF CTA … P CTA …" aparecer no 456.<br>
       <b>Aguarda o 456</b> — o movimento é de um dia que o 456 ainda não trouxe (o robô carrega até ontem, de madrugada).<br>
@@ -648,7 +648,7 @@ function detalheBanco(l) {
     const manual = l.decisao && l.decisao.acao === 'vincular';
     const temPend = itens.some(s => s.pendente);
     const botoes = l.status === 'sug'
-      ? `<button class="acao sim" data-acao="confirmar">✓ Confirmar</button><button class="acao nao" data-acao="recusar">Não é este</button>`
+      ? `<button class="acao sim" data-acao="confirmar">✓ Confirmar</button><button class="acao nao" data-acao="recusar">Não é este</button><button class="acao" data-escolher>Escolher outra despesa</button>`
       : manual ? `<button class="acao nao" data-acao="desfazer" data-dec="${l.decisao.id}">Desfazer a conciliação</button>`
                : `<button class="acao nao" data-acao="recusar">Não é este</button>`;
     const titulo = l.status === 'sug' ? 'A tela sugere' : l.status === 'baixar' ? 'Pago no banco e ainda PENDENTE no SSW' : 'Conciliado com';
@@ -656,7 +656,8 @@ function detalheBanco(l) {
       ${temPend ? `<div class="soma" style="margin:0 0 6px">${remessaDa(l) ? `<b>Está na remessa ${esc(remessaDa(l))}</b>, enviada ao banco sem retorno: o SSW não deixa baixar até alguém tirar no 475. ${l.status === 'sug' ? 'Pode confirmar o par; ela' : 'Ela'} só vai para o robô depois que você marcar a caixinha dizendo que já tirou. ` : faltaAprovar(l) ? `<b>Falta aprovar no SSW</b>: sem a aprovação ele não deixa baixar. ${l.status === 'sug' ? 'Pode confirmar o par; ela' : 'Ela'} só vai para o robô depois que você marcar a caixinha dizendo que já foi aprovada. ` : l.status === 'sug' ? 'Confirmando, a linha passa para "A baixar na 476" já com a caixinha <b>Robô</b> marcada. ' : 'Marque a caixinha <b>Robô</b> da linha para o robô baixar no SSW; o que você não marcar fica pendente. '}O robô confere no SSW na hora: se alguém já tiver baixado, ele não mexe. A foto do 477 é de ${D.foto_477 ? dma(D.foto_477.slice(0, 10)) + ' ' + D.foto_477.slice(11, 16) : '—'}.</div>` : ''}
       ${outrosBanco.length ? `<div class="soma">Junto com mais ${outrosBanco.length} linha(s) do banco: ${outrosBanco.map(id => { const o = D.banco.find(x => x.id === id); return o ? `<b>${brl(o.valor)}</b> ${esc(o.memo || '')}` : ''; }).join(' · ')}</div>` : ''}
       ${tabelaSSW(itens)}
-      <div class="acoes">${botoes}</div>${manual ? quemQuando(l.decisao) : ''}</div></div>`;
+      <div class="acoes">${botoes}</div>${manual ? quemQuando(l.decisao) : ''}</div>
+      ${l.status === 'sug' ? `<div data-outra style="display:none;margin-top:14px">${blocoManual(l)}</div>` : ''}</div>`;
   }
   if (l.status === 'outra') {
     const o = itens[0] || {};
@@ -669,14 +670,24 @@ function detalheBanco(l) {
     return `<div class="det">${campos}<div class="bloco"><h4>Marcado: ${esc(D.motivos_banco[l.motivo] || l.motivo || '')}</h4>
       ${quemQuando(l.decisao)}<div class="acoes"><button class="acao nao" data-acao="desfazer" data-dec="${l.decisao.id}">Desfazer</button></div></div></div>`;
   }
-  // falta / aguarda: conciliar à mão
-  const perto = D.candidatos.filter(s => Math.abs((new Date(s.data) - new Date(l.data)) / 864e5) <= 5 && (s.valor > 0) === (l.valor > 0))
-    .sort((a, b) => Math.abs(a.valor - l.valor) - Math.abs(b.valor - l.valor) || a.data.localeCompare(b.data));
-  const mesmoDia = D.banco.filter(x => x.id !== l.id && x.data === l.data && ['falta', 'aguarda', 'transf'].includes(x.status));
   return `<div class="det">${campos}
     ${l.status === 'transf' ? `<div class="aviso" style="margin-bottom:10px">Transferência entre contas da empresa${l.destino ? ` → <b>${esc(l.destino)}</b>` : ''}: não é despesa. No SSW ela entra como "TRANSF CTA … P CTA …". Se já foi lançada, esta linha concilia sozinha na próxima carga do 456 (a tela tem o 456 até ${dma(D.cobertura_456)}). Se ainda não foi, falta lançar a transferência no SSW.</div>` : ''}
     ${l.status === 'aguarda' ? '<div class="aviso" style="margin-bottom:10px">O 456 ainda não trouxe este dia. Amanhã cedo o robô carrega e a tela concilia sozinha — dá para esperar.</div>' : ''}
-    <div class="bloco"><h4>Conciliar à mão</h4>
+    ${blocoManual(l)}
+    <div class="bloco"><h4>Ou marcar o motivo</h4>
+      <div class="acoes" style="margin-top:0">
+        <select data-motivo>${Object.entries(D.motivos_banco).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select>
+        <input type="text" data-obs placeholder="Observação (obrigatória em Outro)">
+        <button class="acao" data-acao="marcar">Marcar</button>
+      </div></div></div>`;
+}
+
+// escolher à mão o lançamento do SSW: na linha sem par e, pelo "Escolher outra", na que a tela só sugeriu
+function blocoManual(l) {
+  const perto = D.candidatos.filter(s => Math.abs((new Date(s.data) - new Date(l.data)) / 864e5) <= 5 && (s.valor > 0) === (l.valor > 0))
+    .sort((a, b) => Math.abs(a.valor - l.valor) - Math.abs(b.valor - l.valor) || a.data.localeCompare(b.data));
+  const mesmoDia = D.banco.filter(x => x.id !== l.id && x.data === l.data && (['falta', 'aguarda', 'transf'].includes(x.status) || (l.banco_grupo || []).includes(x.id)));
+  return `<div class="bloco"><h4>Conciliar à mão</h4>
       <div class="soma" style="margin:0 0 6px">Marque o(s) lançamento(s) do SSW — já baixados (456) ou ainda pendentes no 477 — até 5 dias em volta, do mesmo sinal, os de valor mais perto primeiro. A soma tem de bater com o banco.</div>
       <input type="text" class="filtro-cand" placeholder="Filtrar por nome, nº ou valor…" data-filtro-cand>
       <div class="caixa" style="max-height:300px" data-tabela-larga="0" data-cands>${tabelaSSW(perto.slice(0, 200), true)}</div>
@@ -685,13 +696,7 @@ function detalheBanco(l) {
           <td class="n mono ${x.valor > 0 ? 'cr' : 'db'}">${brl(x.valor)}</td><td>${esc(x.memo || '')}</td><td class="dim">${esc(quemBanco(x))}</td></tr>`).join('')}</tbody></table>` : ''}
       <div class="soma" data-soma></div>
       <div class="acoes"><button class="acao sim" data-acao="vincular" disabled>Conciliar com os marcados</button></div>
-    </div>
-    <div class="bloco"><h4>Ou marcar o motivo</h4>
-      <div class="acoes" style="margin-top:0">
-        <select data-motivo>${Object.entries(D.motivos_banco).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select>
-        <input type="text" data-obs placeholder="Observação (obrigatória em Outro)">
-        <button class="acao" data-acao="marcar">Marcar</button>
-      </div></div></div>`;
+    </div>`;
 }
 
 function ligarDetalhe() {
@@ -710,6 +715,12 @@ function ligarDetalhe() {
     btn.disabled = !(n && Math.abs(dif) < 0.005);
   };
   det.querySelectorAll('.ck-ssw, .ck-banco').forEach(c => c.onchange = atualizaSoma);
+  const bEsc = det.querySelector('[data-escolher]');
+  if (bEsc) bEsc.onclick = ev => {
+    ev.stopPropagation();
+    const cx = det.querySelector('[data-outra]'), abre = cx.style.display === 'none';
+    cx.style.display = abre ? '' : 'none'; bEsc.textContent = abre ? 'Fechar a lista' : 'Escolher outra despesa';
+  };
   const f = det.querySelector('[data-filtro-cand]');
   if (f) f.oninput = () => {
     const q = f.value.toLowerCase();
@@ -736,6 +747,8 @@ function ligarDetalhe() {
       banco: [l.id, ...[...det.querySelectorAll('.ck-banco:checked')].map(c => c.value)],
       ssw: [...det.querySelectorAll('.ck-ssw:checked')].map(c => c.value)};
     if (a === 'vincular') corpo.aprender = aprender(corpo.ssw);
+    // escolher outra numa sugestão também é confirmar: a pendente já cai marcada para o robô
+    if (a === 'vincular' && l.status === 'sug') corpo = {...corpo, robo: true, de: D.de, ate: D.ate};
     else if (a === 'marcar') corpo = {...corpo, acao: 'marcar', banco: [l.id],
       motivo: det.querySelector('[data-motivo]').value, obs: det.querySelector('[data-obs]').value};
     b.disabled = true;
