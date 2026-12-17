@@ -529,9 +529,34 @@ def cargas_ligado():
     return os.getenv('INSIGNIA_COLETA_CARGAS', 'false').strip().lower() == 'true'
 
 
+def frota_ligado():
+    """`INSIGNIA_COLETA_FROTA` (17/12/26, pedido do Gabriel): a frota da Rizza entra na coleta O TEMPO TODO, com ou sem
+    carga. Nasce LIGADA (dentro de `INSIGNIA_COLETA_CARGAS`); `false` volta ao que era."""
+    return os.getenv('INSIGNIA_COLETA_FROTA', 'true').strip().lower() == 'true'
+
+
+FROTA_DIAS = 180        # cavalo/truck da Rizza com carga nesse tempo
+
+
+def placas_da_frota(cur, agora):
+    """Cavalos e trucks da Rizza, carregados ou não. A Insignia não tem histórico de posição (só a última): livre, ninguém
+    perguntava pelo veículo, e o que ele fez nesse tempo se perdia. Caso: um truck da frota "sem GPS" na tela havia dias,
+    com a 3S muda, e a GR o tinha parado em Aparecida de Goiânia dois dias antes. "Da Rizza" = a carga mais recente dele
+    diz (a mesma régua de `torre._cavalos_rizza`); sem exigir GPS recente — é justamente o mudo que se quer achar."""
+    import placas as pl
+    chave = pl.sql_chave("regexp_replace(cavalo_placa, '[^A-Za-z0-9]', '', 'g')")
+    cur.execute(f"""SELECT cavalo_placa FROM (
+                        SELECT DISTINCT ON ({chave}) cavalo_placa, cavalo_eh_rizza FROM embarques_cargas
+                         WHERE COALESCE(cavalo_placa, '') <> '' AND status <> 'Cancelada'
+                           AND NOT COALESCE(viagem_vazia, FALSE) AND criado_em >= %s
+                         ORDER BY {chave}, criado_em DESC) x
+                     WHERE cavalo_eh_rizza""", (agora - timedelta(days=FROTA_DIAS),))
+    return {x[0] for x in cur.fetchall()}
+
+
 def placas_de_cargas(cur, agora):
     """Cavalos de toda carga ativa + cavalos dos manifestos emitidos nos últimos
-    INSIGNIA_COLETA_MANIFESTO_DIAS (3) dias (da fita de documentos).
+    INSIGNIA_COLETA_MANIFESTO_DIAS (3) dias (da fita de documentos) + a frota da Rizza, sempre (`placas_da_frota`).
 
     Por que (08/10/26): a GR rastreia o CAVALO de boa parte dos carreteiros/terceiros SEM SM aberta
     para a nossa unidade — das 6 ordens de terceiro de 07/10, 5 cavalos tinham paradas e 3 posição
@@ -568,6 +593,9 @@ def placas_de_cargas(cur, agora):
                           AND COALESCE(limite_em, comandada_em, cadastrada_em) BETWEEN %s AND %s""",
                     (agora_brt - timedelta(days=1), agora_brt + timedelta(days=3)))
         pls |= {x[0] for x in cur.fetchall() if x[0]}
+    if frota_ligado():
+        ja = {_chave(p) for p in pls}                # a mesma placa nas duas grafias entraria duas vezes
+        pls |= {p for p in placas_da_frota(cur, agora) if _chave(p) not in ja}
     return sorted(p for p in pls if _chave(p))
 
 
