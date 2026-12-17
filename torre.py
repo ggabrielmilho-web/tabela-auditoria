@@ -1600,6 +1600,58 @@ def _cavalos_rizza(cur, t):
     return out
 
 
+# ── sem GPS: onde a GR viu o veículo parado pela última vez (17/12/26) ─────────────────────────────────────────────
+# A Insignia guarda 30 dias de PARADAS mesmo do veículo que não posiciona: um truck da frota ficava "sem GPS" havia dias, e a
+# parada dizia onde ele estava dois dias antes. Só INFORMA: balde, situação e motor não leem isto.
+PARADA_DIAS = 30
+PARADA_CIDADE_KM = 15.0        # "3.69 KM E DE <município>": até aqui conta como a cidade, inclusive no filtro
+_RE_REF_GR = re.compile(r'^\s*([\d.,]+)\s*KM\s+[A-Z ]+?\s+DE\s+(.+?)\s*,\s*([A-Z]{2})\b')
+
+
+def _ultimas_paradas(cur, t, chaves):
+    """{chave: {'em', 'local', 'cidade', 'uf'}} da última parada de cada placa. O texto da GR tem dois formatos
+    (`fontes_gps.cidade_da_parada`): endereço, que diz a cidade; e "N km de REFERÊNCIA, UF", em que a referência pode ser um
+    município ou um posto — aí só o estado é certo, e `cidade` fica None."""
+    chaves = sorted({k for k in chaves if k})
+    cur.execute("SELECT to_regclass('insignia_paradas') IS NOT NULL")
+    if not chaves or not cur.fetchone()[0]:
+        return {}
+    cur.execute("""SELECT DISTINCT ON (placa_chave) placa_chave, LEAST(COALESCE(fim, inicio), %s), COALESCE(local_fim, local_inicio)
+                     FROM insignia_paradas WHERE placa_chave = ANY(%s) AND inicio BETWEEN %s AND %s
+                    ORDER BY placa_chave, COALESCE(fim, inicio) DESC""", (t, chaves, t - timedelta(days=PARADA_DIAS), t))
+    lidas = {}
+    for k, em, txt in cur.fetchall():
+        m = _RE_REF_GR.match(geocoding.normalizar_cidade(txt or '').upper())
+        end = None if m else fontes_gps.cidade_da_parada(txt)
+        if m:
+            lidas[k] = (em, m[2].strip(), m[3], float(m[1].replace(',', '.')))
+        elif end:
+            lidas[k] = (em, end[0], end[1], 0.0)
+    if not lidas:
+        return {}
+    cur.execute("SELECT upper(cidade_normalizada), uf, cidade FROM municipios_ibge WHERE upper(cidade_normalizada) = ANY(%s)",
+                (sorted({n for v in lidas.values() for n in (v[1].upper(), v[1].upper().split(' - ')[-1])}),))
+    munic = {(a, b): c for a, b, c in cur.fetchall()}
+    out = {}
+    for k, (em, nome, uf, km) in lidas.items():
+        cid = munic.get((nome.upper(), uf)) or munic.get((nome.upper().split(' - ')[-1], uf))      # "MS TRAC - UBERLANDIA"
+        perto = cid and km <= PARADA_CIDADE_KM
+        out[k] = {'em': em, 'uf': uf, 'cidade': f'{cid}/{uf}' if perto else None,
+                  'local': f'{cid}/{uf}' if perto else f"{f'{km:.1f}'.replace('.', ',')} km de {(cid or nome.title())}/{uf}" if km else f'{nome.title()}/{uf}'}
+    return out
+
+
+def _sem_gps_pela_parada(cur, t, veiculos):
+    """Põe `parada` na linha sem posição atual cujo cavalo/truck tem parada da GR MAIS NOVA que a posição mostrada."""
+    alvo = [l for l in veiculos if l['cavalo'] and (l['posicao_idade_h'] is None or l['posicao_idade_h'] > GPS_ATUAL_H)]
+    paradas = _ultimas_paradas(cur, t, {pl.mercosul(l['cavalo']) for l in alvo})
+    for l in alvo:
+        p = paradas.get(pl.mercosul(l['cavalo']))
+        idade = _h(t, p['em']) if p else None
+        if p and (l['posicao_idade_h'] is None or idade < l['posicao_idade_h']):
+            l['parada'] = {'local': p['local'], 'cidade': p['cidade'], 'uf': p['uf'], 'idade_h': round(idade, 1)}
+
+
 # ── em que pé está a viagem (17/12/26, pedido do Gabriel: uma barrinha na rota) ────────────────────────────────────
 R_PROGRESSO_KM = 50.0          # mais longe que isso da rota planejada: foi por outro caminho, e o ponto mais perto engana
 _ROTAS = {}                    # carga_id → (md5 da polyline, pontos, km acumulado): a rota é pesada e quase nunca muda
@@ -1741,6 +1793,7 @@ def frota_completa(cur, dia=None, agora=None):
             p['outra_carreta'] = ssw.get(pl.mercosul(p['outra_carreta']), p['outra_carreta'])
         if l['estado'] == 'a caminho da coleta' and l['cavalo']:
             l['cavalo'] = ssw.get(pl.mercosul(l['cavalo']), l['cavalo'])
+    _sem_gps_pela_parada(cur, t, veiculos)
     ufs = _ufs(cur, {l['proxima_coleta']['origem'] for l in veiculos if l.get('proxima_coleta')})
     for l in veiculos:
         if l.get('proxima_coleta'):

@@ -185,6 +185,8 @@
   /* 14/12/26: aba Frota completa — a lista fixa (a "planilha") das carretas */
   .abas { display: flex; gap: 6px; margin: -6px 0 14px; }
   .aba { background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; padding: 7px 16px; color: var(--text-dim); font: 600 .8rem 'DM Sans'; cursor: pointer; }
+  .aba-pino { margin-left: -4px; width: 34px; background: none; border: 1px solid transparent; border-radius: 8px; font-size: .82rem; cursor: pointer; filter: grayscale(1) brightness(1.6); opacity: .85; }
+  .aba-pino:hover { border-color: var(--border); opacity: 1; } .aba-pino.on { filter: none; opacity: 1; background: rgba(var(--accent-rgb),.12); border-color: var(--accent); }
   .aba:hover, .aba.on { border-color: var(--accent); color: var(--accent); }
   /* 17/12/26: os filtros têm lugar e tamanho FIXOS — com a largura do texto, cada clique quebrava a linha e empurrava o resto */
   /* 17/12/26 (Gabriel): a aba abre a 90% (nasceu a 80%), como o zoom do navegador — só o conteúdo dela; o topo e as abas não mudam de lugar */
@@ -193,7 +195,7 @@
   #fc .cab th:not(.ord), #fc .fc-conta, #fc .fc-sit button:not(.on), #fc .fc-sec .nota { color: var(--fc-claro); }
   #fc .tag-prev, #fc .faint, #fc .seta-l, #fc .anot-bt:not(.mais), #fc .fc-rodape { color: var(--text-dim); }
   #fc .fc-t td.dim { color: var(--fc-claro); }
-  .fc-topo { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 10px; }
+  .fc-topo { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 10px; }
   .fc-sit { display: grid; grid-auto-flow: column; grid-auto-columns: 188px; background: var(--surface2); border: 1px solid var(--border); border-radius: 10px; padding: 3px; }
   .fc-sit button { display: flex; align-items: center; justify-content: center; height: 32px; background: none; border: 0; border-radius: 7px; color: var(--text-dim); font: 600 .8rem 'DM Sans'; cursor: pointer; white-space: nowrap; }
   .fc-sit button:hover { color: var(--text); } .fc-sit button:disabled { opacity: .55; cursor: default; }
@@ -201,7 +203,7 @@
   .fc-sit button b { font-family: 'JetBrains Mono'; font-weight: 600; min-width: 3ch; text-align: right; }
   .bt-acomp { display: inline-flex; align-items: center; height: 36px; padding: 0 14px; background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; color: var(--text); font: 600 .8rem 'DM Sans'; text-decoration: none; }
   .bt-acomp:hover { border-color: var(--accent); color: var(--accent); }
-  .fc-conta { font-size: .74rem; color: var(--text-faint); white-space: nowrap; }
+  .fc-conta { display: flex; align-items: center; gap: 8px; font-size: .74rem; color: var(--text-faint); white-space: nowrap; }
   .fc-filtros { display: grid; grid-template-columns: minmax(200px, 1.6fr) repeat(4, minmax(120px, 1fr)) minmax(170px, 1.4fr) 92px; gap: 10px; align-items: end; margin-bottom: 12px; }
   .cp { display: block; min-width: 0; } .cp > span { display: block; margin: 0 0 3px 2px; font-size: .6rem; text-transform: uppercase; letter-spacing: .08em; font-weight: 600; color: var(--fc-claro); }
   .cp input::placeholder { color: var(--text-dim); opacity: 1; }
@@ -230,7 +232,7 @@
   .fc-t .cel .cel-t, .fc-t .cel .anot { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .fc-t .cel > button, .fc-t .cel .bd, .fc-t .cel .st-man { flex: none; }
   .fc-t .cel > button { padding: 0 3px; }
-  .onde-lnk.velha { opacity: .8; font-style: italic; }
+  .onde-lnk.velha, .fc-t .velha { opacity: .8; font-style: italic; }
   .fc-t td.anot-td small { display: none; }                /* quem e quando: no título, para a linha não crescer */
   .fc-t td.anot-td.ed { overflow: visible; }              /* o campo abre para a esquerda, por cima das vizinhas: a linha não cresce */
   .fc-t td.anot-td.ed .cel { justify-content: flex-end; }
@@ -318,7 +320,7 @@
 
   <div class="abas" id="abas">
     <button class="aba on" data-aba="torre">🛰️ Torre</button>
-    <button class="aba" data-aba="frota" title="todas as carretas, cavalos e trucks da Rizza, sempre — como a planilha">🚛 Veículos Rizza</button>
+    <button class="aba" data-aba="frota" title="todas as carretas, cavalos e trucks da Rizza, sempre — como a planilha">🚛 Veículos Rizza</button><button class="aba-pino" id="pino" type="button">📌</button>
   </div>
 
   <div id="corpo"><!-- o que fica apagado com o mapa girando enquanto o dia escolhido chega -->
@@ -386,7 +388,7 @@
   <div id="fc" hidden>
     <div class="fc-topo">
       <div class="fc-sit" id="fc-balde" role="tablist"></div>
-      <div class="fc-conta"><a class="bt-acomp" data-page="acompanhamento" href="/acompanhamento?status=CARGA_RIZZA" target="_blank" title="abre o Acompanhamento já filtrado: cargas que desengataram ou foram descarregadas no armazém da Rizza e ainda não seguiram, de qualquer mês">📦 Carga na Rizza ↗</a><span id="fc-nota"></span></div>
+      <div class="fc-conta"><a class="bt-acomp" href="/embarques/relatorio" target="_blank" title="abre o Relatório de cargas do Embarques">📋 Relatório de cargas ↗</a><a class="bt-acomp" data-page="acompanhamento" href="/acompanhamento?status=CARGA_RIZZA" target="_blank" title="abre o Acompanhamento já filtrado: cargas que desengataram ou foram descarregadas no armazém da Rizza e ainda não seguiram, de qualquer mês">📦 Carga na Rizza ↗</a><span id="fc-nota"></span></div>
     </div>
     <div class="fc-filtros">
       <label class="cp cp-q"><span>Buscar</span><input type="search" id="fc-q" placeholder="placa, motorista, cliente, cidade" autocomplete="off" spellcheck="false"></label>
@@ -955,7 +957,11 @@ function produtividade(d) {
 
 // ── aba Veículos Rizza (no código, "Frota completa"; 14/12/26, pedido do Gabriel): a lista FIXA, como a planilha do
 // operacional — toda carreta, cavalo e truck da Rizza, sempre. A Torre mostra por exceção; aqui ninguém some.
-let ABA = location.hash === '#frota' ? 'frota' : 'torre', FC = null, FC_SEQ = 0, FC_TIMER = null;
+// PINO (17/12/26, pedido do Gabriel): quem trabalha em Veículos Rizza entra direto nela. Vale por navegador; o endereço manda
+// mais que o pino (#frota, #torre), para o F5 ficar na aba em que a pessoa estava.
+const PINO = 'torre.entraEmVeiculos';
+const pinado = () => { try { return localStorage.getItem(PINO) === '1'; } catch (e) { return false; } };
+let ABA = location.hash === '#frota' || (pinado() && location.hash !== '#torre') ? 'frota' : 'torre', FC = null, FC_SEQ = 0, FC_TIMER = null;
 const FC_F = { vinc: '', balde: '', veic: '', campo: 'onde', uf: '', cid: '', q: '' };
 const FC_ABERTA = new Set(), FC_DET = {};          // linhas abertas (sobrevivem à atualização) · detalhe por carreta
 let ST_EDIT = null;                                 // {chave, status, obs} enquanto alguém marca o status
@@ -963,6 +969,7 @@ const BALDE_N = { trabalhando: 0, olhar: 1, livres: 2, status: 3 };
 const nada = '<span class="faint">—</span>';
 // a cidade abre o MAPA SECO (14/12/26, Gabriel): o ponto, sem rota — para a carreta sem carga, que não tem ficha
 const ondeFC = c => {
+  if (c.parada) return `<span class="velha">${esc(c.parada.local)}</span>`;
   const t = c.no_patio || c.oficina ? ondeEsta(c) : nomeCid(ondeEsta(c) || c.cidade_ultima) || (c.lat != null ? 'última posição' : '');
   return !t ? nada : c.lat != null ? `<a class="onde-lnk${c.cidade_ultima ? ' velha' : ''}" data-seco="${esc(c.chave)}" title="${c.cidade_ultima ? 'última posição, há ' + fmtIdade(c.posicao_idade_h) + ' · ' : ''}ver no mapa">${esc(t)}</a>` : esc(t);
 };
@@ -992,7 +999,9 @@ const fcOrigem = c => nomeCid(c.origem || (daColeta(c) || {}).origem);
 const fcDestino = c => nomeCid(c.destino || (daColeta(c) || {}).destino);
 const fcCliente = c => c.cliente || (daColeta(c) || {}).remetente || '';
 const fcPrev = c => c.previsao || (daColeta(c) && daColeta(c).agendamento ? { dia: daColeta(c).agendamento, regua: 'agenda', atrasada: false } : null);
-const fcOnde = c => nomeCid(c.cidade || c.cidade_ultima);
+// sem GPS, a última PARADA que a Insignia viu (quando mais nova que a posição): posto não é cidade, então só o estado conta no filtro
+const fcOnde = c => c.parada ? (c.parada.cidade || '/' + c.parada.uf) : nomeCid(c.cidade || c.cidade_ultima);
+const idadeFC = c => c.parada ? c.parada.idade_h : c.posicao_idade_h;
 // cliente abreviado (17/12/26, Gabriel): "FULANO SILVA BRASIL IND E COM" → "FULANO SILVA"; o nome inteiro ao passar o mouse
 // e na busca. Conferido nos 177 nomes da base: só se juntam grafias e filiais do mesmo cliente; o CD (CD01, CD25) fica.
 const CLI_CORTA = /^(BRASIL|BRAZIL|BR|DO|LTDA|LT|S\/?A|S\.A|SA|ME|EPP|EIRELI|IND|INDS|INDUSTRIA|INDUSTRIAL|COM|COML|COMERCIO|COMERCIAL|DISTR\w*|URN|ATAC\w*|TRANSPORTES?|LOGISTICA|IMP|IMPORT\w*|EXPORT\w*|PRODUTOS|SERV\w*|E)$/;
@@ -1038,18 +1047,18 @@ const rotaHtml = c => {
   const km = p.faltam_km == null ? '' : p.faltam_km.toLocaleString('pt-BR') + ' km', velha = c.posicao_idade_h == null || c.posicao_idade_h > 12;
   const txt = p.base === 'origem' ? `ainda não saiu${km ? ' · ' + km + ' pela frente' : ''}` : p.base === 'destino' ? 'chegou ao destino'
     : `${p.pct}% da viagem${km ? ` · faltam ${p.base === 'reta' ? 'cerca de ' : ''}${km}` : ''}`;
-  const onde = p.base === 'origem' || p.base === 'destino' ? '' : `\n${velha ? 'pela última posição, ' : ''}${fcOnde(c) ? 'em ' + fcOnde(c) + ', ' : ''}há ${fmtIdade(c.posicao_idade_h)}${p.base === 'reta' ? '\nfora da rota planejada: valor aproximado' : ''}`;
+  const onde = p.base === 'origem' || p.base === 'destino' ? '' : `\n${velha ? 'pela última posição, ' : ''}${c.cidade || c.cidade_ultima ? 'em ' + nomeCid(c.cidade || c.cidade_ultima) + ', ' : ''}há ${fmtIdade(c.posicao_idade_h)}${p.base === 'reta' ? '\nfora da rota planejada: valor aproximado' : ''}`;
   const cls = `barra-v${p.pct === 100 ? ' fim' : ''}${velha && p.pct && p.pct < 100 ? ' velha' : ''}`;
   return `<td class="rota" title="${esc(r + '\n' + txt + onde + ver)}" data-pct="${p.pct}" data-barra="${cls}">${lnk(`<span class="cel-t">${esc(r)}</span><i class="${cls}"><i style="width:${p.pct}%"></i></i>`)}</td>`;
 };
 // [chave, título, largura, valor para ordenar, célula]
 const cSit = ['sit', 'Situação', 190, c => BALDE_N[c.balde] + sit1(c),
   c => `<td class="dim" title="${esc(BALDE[c.balde_auto || c.balde].k + ' · ' + sit1(c) + (c.status_manual ? ' · ' + c.status_manual.status + (c.status_manual.obs ? ' (' + c.status_manual.obs + ')' : '') + ', marcado por ' + (c.status_manual.por || '?') + ' há ' + haTempo(c.status_manual.em) : ''))}"><div class="cel"><span class="bd ${c.balde}"></span>${c.status_manual ? `<span class="st-man" style="margin:0 5px 0 0">${esc(c.status_manual.status)}</span>` : ''}<span class="cel-t">${esc(sit1(c))}</span>${c.carga_id ? `<a class="ic-ficha" href="/viagem/${encodeURIComponent(c.carga)}" target="_blank" title="abrir a ficha da viagem ${esc(c.carga)}">📄</a>` : ''}${fcEdita() ? `<button class="anot-bt" data-st-editar="${esc(c.chave)}" title="${c.status_manual ? 'trocar ou tirar o status' : 'marcar status: ' + esc(fcOpcoes(c).join(', '))}">✎</button>` : ''}</div></td>`];
-const cOnde = ['onde', 'Onde está', 154, c => ondeEsta(c) || c.cidade_ultima, c => `<td class="dim">${ondeFC(c)}</td>`];
+const cOnde = ['onde', 'Onde está', 154, c => c.parada ? c.parada.local : ondeEsta(c) || c.cidade_ultima, c => `<td class="dim"${c.parada ? ` title="${esc(`${c.parada.local}\núltima parada vista pela Insignia, há ${fmtIdade(c.parada.idade_h)}\nsem posição de GPS no momento`)}"` : ''}>${ondeFC(c)}</td>`];
 // sem sinal: a dica diz o que foi consultado — "será que nem a Insignia posiciona?" não pode ficar para a pessoa adivinhar
 const semSinal = c => c.posicao_idade_h == null || c.posicao_idade_h > 12
   ? `\n${c.carreta && c.cavalo ? `nem a carreta ${c.carreta} nem o cavalo ${c.cavalo} mandam posição` : 'sem posição nova'} há mais de ${c.posicao_idade_h == null ? '7 dias' : '12 h'} (3S e Insignia consultadas)` : '';
-const cPos = ['pos', 'Posição', 88, c => c.posicao_idade_h, c => c.posicao_idade_h == null ? `<td class="dim" title="${esc('sem posição' + semSinal(c))}">${nada}</td>`
+const cPos = ['pos', 'Posição', 88, idadeFC, c => c.parada ? `<td class="mono dim" title="${esc('última parada vista pela Insignia há ' + fmtIdade(c.parada.idade_h) + (c.posicao_idade_h == null ? '' : '\núltima posição de GPS há ' + fmtIdade(c.posicao_idade_h)) + semSinal(c))}">${fmtIdade(c.parada.idade_h)} <span class="tag-prev">par.</span></td>` : c.posicao_idade_h == null ? `<td class="dim" title="${esc('sem posição' + semSinal(c))}">${nada}</td>`
   : `<td class="mono dim" title="${esc('última posição ' + posTxt(c) + (c.via === 'cavalo' ? '\na carreta está sem sinal: é a posição do cavalo' : '') + semSinal(c))}">${fmtIdade(c.posicao_idade_h)}${c.via === 'cavalo' ? ' <span class="tag-prev">cav.</span>' : ''}</td>`];
 const seta = c => `<span class="seta-l">${FC_ABERTA.has(c.chave) ? '▾' : '▸'}</span>`;
 const DICA_LIN = 'clique para ver as últimas cargas, o status e as anotações';
@@ -1138,7 +1147,7 @@ function fcLugar(todas) {
   const campo = LUGAR[FC_F.campo][1], ufs = {}, cids = {};
   todas.filter(c => fcPassa(c, 'uf')).forEach(c => { const l = cidUf(campo(c)); if (l && l.uf) ufs[l.uf] = (ufs[l.uf] || 0) + 1; });
   todas.filter(c => fcPassa(c, 'cid')).forEach(c => { const l = cidUf(campo(c)); if (!l) return; const k = semAcento(l.cid + '/' + l.uf);
-    const x = cids[k] = cids[k] || { n: 0, t: '' }; x.n++; const t = l.cid + (l.uf ? '/' + l.uf : ''); if (!x.t || semAcento(t) !== t.toUpperCase()) x.t = t; });
+    if (!l.cid) return; const x = cids[k] = cids[k] || { n: 0, t: '' }; x.n++; const t = l.cid + (l.uf ? '/' + l.uf : ''); if (!x.t || semAcento(t) !== t.toUpperCase()) x.t = t; });
   if (FC_F.uf && !ufs[FC_F.uf]) ufs[FC_F.uf] = 0;                        // o escolhido não some da lista quando zera
   if (FC_F.cid && !cids[FC_F.cid]) cids[FC_F.cid] = { n: 0, t: FC_F.cidT || FC_F.cid };
   // opção que daria lista vazia fica apagada (Agregado + Cavalos: o cavalo do agregado não é nosso); a escolhida nunca some
@@ -1360,7 +1369,7 @@ function fcTopo() {
 }
 function trocarAba(a) {
   ABA = a;
-  history.replaceState(null, '', location.pathname + location.search + (a === 'frota' ? '#frota' : ''));
+  history.replaceState(null, '', location.pathname + location.search + (a === 'frota' ? '#frota' : pinado() ? '#torre' : ''));
   document.querySelectorAll('#abas .aba').forEach(b => b.classList.toggle('on', b.dataset.aba === a));
   $('corpo').hidden = a !== 'torre'; $('fc').hidden = a !== 'frota';
   ANOT_EDIT = null; ST_EDIT = null;
@@ -1372,6 +1381,19 @@ function trocarAba(a) {
     setTimeout(() => MAPA && MAPA.invalidateSize(), 60);     // o mapa nasceu escondido se a página abriu na aba Frota
   }
 }
+function desenharPino() {
+  const on = pinado(), b = $('pino');
+  b.classList.toggle('on', on); b.setAttribute('aria-pressed', on);
+  b.title = on ? 'Fixada: a Torre abre direto em Veículos Rizza neste navegador. Clique para soltar' : 'Fixar: abrir a Torre sempre em Veículos Rizza';
+  b.setAttribute('aria-label', b.title);
+}
+$('pino').onclick = () => {
+  const v = !pinado();
+  try { v ? localStorage.setItem(PINO, '1') : localStorage.removeItem(PINO); } catch (e) {}
+  desenharPino();
+  if (v && ABA !== 'frota') trocarAba('frota');
+};
+desenharPino();
 document.querySelectorAll('#abas .aba').forEach(b => b.onclick = () => { if (b.dataset.aba !== ABA) trocarAba(b.dataset.aba); });
 $('fc-q').oninput = () => { FC_F.q = $('fc-q').value; fcRender(); };
 ['veic', 'vinc'].forEach(k => { const el = $('fc-' + k); el.onchange = () => { FC_F[k] = el.value; el.blur(); fcRender(); }; });
