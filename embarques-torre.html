@@ -250,6 +250,7 @@
   .barra-v.fim > i { background: var(--green); } .barra-v.velha > i { opacity: .45; }
   .fc-t td.rota .cel-t { display: block; overflow: hidden; text-overflow: ellipsis; line-height: 1.25; }
   .fc-t td.rota .barra-v { margin-top: 3px; }
+  .rota-lnk { display: block; padding: 4px 0; color: inherit; text-decoration: none; } .rota-lnk:hover { color: var(--accent); }
   #dica .barra-v { height: 8px; min-width: 240px; margin: 7px 0 6px; border-radius: 4px; }
   .tag-prev { font: .64rem 'DM Sans'; color: var(--text-faint); }
   .prev { white-space: nowrap; color: var(--text-dim); } .prev.atras { color: var(--red); font-weight: 600; }
@@ -1027,21 +1028,23 @@ const coletaHtml = c => { const p = c.proxima_coleta; if (!p) return `<td>${nada
 const anotTd = c => { const a = c.anotacao, ed = ANOT_EDIT && ANOT_EDIT.chave === c.chave;
   return `<td class="anot-td${ed ? ' ed' : ''}"${a && !ed ? ` title="${esc(`${a.texto} — ${a.por || '?'}, há ${haTempo(a.em)}`)}"` : ''}><div class="cel">${anotacaoHtml(c)}</div></td>`; };
 // A ROTA COM A BARRINHA (17/12/26, pedido do Gabriel): quanto da viagem ficou para trás. Verde = chegou; vazia = não saiu;
-// apagada = a posição é antiga. Na dica, a barra maior com o que falta.
+// apagada = a posição é antiga. Na dica, a barra maior com o que falta. Clicar (no texto ou na barra) abre o mapa da viagem.
 const rotaHtml = c => {
   if (!fcOrigem(c) && !fcDestino(c)) return `<td>${nada}</td>`;
   const r = `${fcOrigem(c) || '?'} → ${fcDestino(c) || '?'}`, p = c.progresso;
-  if (!p) return tdTxt(r, '');
+  const lnk = h => c.carga_id ? `<a class="rota-lnk" href="/embarques/cargas/${c.carga_id}/mapa" target="_blank" aria-label="abrir o mapa da viagem ${esc(c.carga)}">${h}</a>` : h;
+  const ver = c.carga_id ? `\n${c.carga} · clique para ver no mapa` : '';
+  if (!p) return `<td title="${esc(r + ver)}">${lnk(`<span class="cel-t">${esc(r)}</span>`)}</td>`;
   const km = p.faltam_km == null ? '' : p.faltam_km.toLocaleString('pt-BR') + ' km', velha = c.posicao_idade_h == null || c.posicao_idade_h > 12;
   const txt = p.base === 'origem' ? `ainda não saiu${km ? ' · ' + km + ' pela frente' : ''}` : p.base === 'destino' ? 'chegou ao destino'
     : `${p.pct}% da viagem${km ? ` · faltam ${p.base === 'reta' ? 'cerca de ' : ''}${km}` : ''}`;
   const onde = p.base === 'origem' || p.base === 'destino' ? '' : `\n${velha ? 'pela última posição, ' : ''}${fcOnde(c) ? 'em ' + fcOnde(c) + ', ' : ''}há ${fmtIdade(c.posicao_idade_h)}${p.base === 'reta' ? '\nfora da rota planejada: valor aproximado' : ''}`;
   const cls = `barra-v${p.pct === 100 ? ' fim' : ''}${velha && p.pct && p.pct < 100 ? ' velha' : ''}`;
-  return `<td class="rota" title="${esc(r + '\n' + txt + onde)}" data-pct="${p.pct}" data-barra="${cls}"><span class="cel-t">${esc(r)}</span><i class="${cls}"><i style="width:${p.pct}%"></i></i></td>`;
+  return `<td class="rota" title="${esc(r + '\n' + txt + onde + ver)}" data-pct="${p.pct}" data-barra="${cls}">${lnk(`<span class="cel-t">${esc(r)}</span><i class="${cls}"><i style="width:${p.pct}%"></i></i>`)}</td>`;
 };
 // [chave, título, largura, valor para ordenar, célula]
 const cSit = ['sit', 'Situação', 190, c => BALDE_N[c.balde] + sit1(c),
-  c => `<td class="dim" title="${esc(BALDE[c.balde_auto || c.balde].k + ' · ' + sit1(c) + (c.status_manual ? ' · ' + c.status_manual.status + (c.status_manual.obs ? ' (' + c.status_manual.obs + ')' : '') + ', marcado por ' + (c.status_manual.por || '?') + ' há ' + haTempo(c.status_manual.em) : ''))}"><div class="cel"><span class="bd ${c.balde}"></span>${c.status_manual ? `<span class="st-man" style="margin:0 5px 0 0">${esc(c.status_manual.status)}</span>` : ''}${c.carga_id ? `<a class="cel-t onde-lnk" href="/embarques/cargas/${c.carga_id}/mapa" target="_blank" title="abrir o mapa da viagem ${esc(c.carga)}">${esc(sit1(c))}</a><a class="ic-ficha" href="/viagem/${encodeURIComponent(c.carga)}" target="_blank" title="abrir a ficha da viagem ${esc(c.carga)}">📄</a>` : `<span class="cel-t">${esc(sit1(c))}</span>`}${fcEdita() ? `<button class="anot-bt" data-st-editar="${esc(c.chave)}" title="${c.status_manual ? 'trocar ou tirar o status' : 'marcar status: ' + esc(fcOpcoes(c).join(', '))}">✎</button>` : ''}</div></td>`];
+  c => `<td class="dim" title="${esc(BALDE[c.balde_auto || c.balde].k + ' · ' + sit1(c) + (c.status_manual ? ' · ' + c.status_manual.status + (c.status_manual.obs ? ' (' + c.status_manual.obs + ')' : '') + ', marcado por ' + (c.status_manual.por || '?') + ' há ' + haTempo(c.status_manual.em) : ''))}"><div class="cel"><span class="bd ${c.balde}"></span>${c.status_manual ? `<span class="st-man" style="margin:0 5px 0 0">${esc(c.status_manual.status)}</span>` : ''}<span class="cel-t">${esc(sit1(c))}</span>${c.carga_id ? `<a class="ic-ficha" href="/viagem/${encodeURIComponent(c.carga)}" target="_blank" title="abrir a ficha da viagem ${esc(c.carga)}">📄</a>` : ''}${fcEdita() ? `<button class="anot-bt" data-st-editar="${esc(c.chave)}" title="${c.status_manual ? 'trocar ou tirar o status' : 'marcar status: ' + esc(fcOpcoes(c).join(', '))}">✎</button>` : ''}</div></td>`];
 const cOnde = ['onde', 'Onde está', 154, c => ondeEsta(c) || c.cidade_ultima, c => `<td class="dim">${ondeFC(c)}</td>`];
 const cPos = ['pos', 'Posição', 88, c => c.posicao_idade_h, c => c.posicao_idade_h == null ? `<td class="dim" title="sem posição nos últimos 7 dias">${nada}</td>`
   : `<td class="mono dim" title="${esc(posTxt(c) + (c.via === 'cavalo' ? ' (a carreta está sem sinal: é a posição do cavalo)' : ''))}">${fmtIdade(c.posicao_idade_h)}${c.via === 'cavalo' ? ' <span class="tag-prev">cav.</span>' : ''}</td>`];
