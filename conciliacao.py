@@ -1063,8 +1063,10 @@ def _parse_ref(ref):
     return (m.group(1), m.group(2), m.group(3), m.group(4)) if m else None
 
 
-def itens_para_marcar(res_montar, conta, banco_id, acao):
-    """Da tela montada, as despesas que a linha do banco manda para o robô. → (erro, [itens])."""
+def itens_para_marcar(res_montar, conta, banco_id, acao, ja_tirou=False):
+    """Da tela montada, as despesas que a linha do banco manda para o robô. → (erro, [itens]).
+    Despesa presa em remessa não vai, a menos que a pessoa diga que já tirou no 475 (`ja_tirou`): o B da tela é da
+    última carga do 477 e pode estar velho."""
     l = next((x for x in res_montar['banco'] if x['id'] == banco_id), None)
     if not l:
         return 'linha do banco não encontrada neste período', []
@@ -1080,6 +1082,8 @@ def itens_para_marcar(res_montar, conta, banco_id, acao):
         if not p or p[0] != prefixo:
             continue
         s = por_id.get(ref) or {}
+        if acao == 'baixar' and s.get('remessa') and not ja_tirou:
+            return f'a despesa {s.get("nlanca") or ref[1:]} está na remessa {s["remessa"]} — tire no 475 antes de baixar', []
         valor = abs(_r2(s.get('valor')))
         b, a, c = conta.split('/')
         dados = {'nlanca': s.get('nlanca'), 'fornecedor': s.get('cliente_fornecedor'),
@@ -1087,7 +1091,7 @@ def itens_para_marcar(res_montar, conta, banco_id, acao):
                  'banco_memo': l.get('memo'), 'banco_valor': l.get('valor'), 'banco_quem': (l.get('contraparte') or {}).get('nome')}
         if acao == 'baixar':
             dados.update({'conta_banco': b, 'conta_agencia': a, 'conta_numero': c, 'conta_label': res_montar.get('apelido'),
-                          'data_pgto_477': s.get('data'), 'aprovacao': s.get('aprovacao'),
+                          'data_pgto_477': s.get('data'), 'aprovacao': s.get('aprovacao'), 'remessa': s.get('remessa'),
                           # o 477 não traz o dígito da agência e da conta: o robô copia de uma despesa já
                           # liquidada nesta conta (só abre e lê; nunca aperta nada nela)
                           'modelo': res_montar.get('modelo_conta')})
@@ -1472,10 +1476,18 @@ _COLS_456 = ['nlanca', 'orig', 'data', 'documento', 'cnpj', 'cliente_fornecedor'
              'sit', 'saldo', 'ordem', 'transferencia_interna', 'ref_477_uni', 'ref_477_numlancto',
              'ref_477_parcela']
 _COLS_PEND = ['uni', 'numlancto', 'parcela', 'evento', 'nome_fornecedor', 'cnpj_fornecedor', 'nome_favorecido',
-              'cnpj_favorecido', 'historico_despesa', 'vlr_final', 'data_pgto', 'vencimen', 'aprovacao']
+              'cnpj_favorecido', 'historico_despesa', 'vlr_final', 'data_pgto', 'vencimen', 'aprovacao', 'arq', 'arq_remessa']
 _COLS_LIQ = ['uni', 'numlancto', 'parcela', 'evento', 'descr_evento', 'nome_fornecedor', 'cnpj_fornecedor',
              'nome_favorecido', 'cnpj_favorecido', 'historico_despesa', 'vlr_final', 'liq_valor',
              'liq_ban', 'liq_agen', 'liq_ctacorrent', 'liq_data_extrato', 'liq_formaliquid']
+
+
+def remessa_presa(r):
+    """Arquivo da remessa em que a despesa PENDENTE está presa, ou None. 477, "Situação no arquivo C Pagar": B =
+    enviada ao banco, L = o retorno voltou e liquidou. Com B a 476 nem mostra a parcela, até alguém tirar no 475."""
+    if str(r.get('arq') or '').strip().upper() != 'B':
+        return None
+    return str(r.get('arq_remessa') or '').strip() or 'enviada ao banco'
 
 
 def _dax_data(d):
@@ -1573,6 +1585,7 @@ def dados_bi(dax456, dax477, conta, de, ate):
             'cnpj_fornecedor': r.get('cnpj_fornecedor'), 'cnpj_favorecido': r.get('cnpj_favorecido'),
             'historico': f"{r.get('evento') or ''} {(r.get('historico_despesa') or '').strip()}".strip(),
             'vencimento': _data(r.get('vencimen')), 'aprovacao': (r.get('aprovacao') or '').strip(),
+            'remessa': remessa_presa(r),
         })
     foto = dax477(f'EVALUATE ROW("foto", MAX({T477}[data_importacao]))')
     foto_477 = (foto[0].get('foto') if foto else None)
@@ -1824,7 +1837,8 @@ def registrar(app, page_required, dax456, dax477, get_db, pbi=None):
             if not de or not ate:
                 return jsonify({'ok': False, 'error': 'período inválido'}), 400
             # a linha é conferida no que a tela mostra agora (mesma conta, período e foto do BI)
-            erro, itens = itens_para_marcar(montar(get_db, dax456, dax477, conta, de, ate), conta, banco_id, acao)
+            erro, itens = itens_para_marcar(montar(get_db, dax456, dax477, conta, de, ate), conta, banco_id, acao,
+                                            ja_tirou=b.get('ja_tirou') is True)
             if not erro:
                 erro = _com_cursor(get_db, lambda cur: robo_marcar(cur, conta, acao, itens, _quem()))
         if erro:

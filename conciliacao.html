@@ -153,6 +153,7 @@
   td.ck input { width: 16px; height: 16px; cursor: pointer; accent-color: var(--accent); }
   .chip.robo-ok { background: rgba(var(--green-rgb),0.12); color: var(--green-txt); font-weight: 600; }
   .chip.robo-fila { background: rgba(var(--accent-rgb),0.12); color: var(--accent-txt); font-weight: 600; }
+  .chip.remessa { background: rgba(var(--orange-rgb),0.15); color: var(--orange-txt); font-weight: 600; }
   .chip.robo-parou { background: rgba(var(--red-rgb),0.13); color: var(--red-txt); font-weight: 600; }
   @media (max-width: 760px) {
     .dashboard { padding: 14px; }
@@ -211,6 +212,7 @@
       O SSW é o relatório <b>456</b> (conta corrente do banco no SSW), que o robô traz todo dia até ontem. O <b>DEBITO VIA RET BCO-LIQUIDACAO</b> do 456 é um lote: a tela abre o lote pelas liquidações do <b>477</b> daquela conta e dia, e cada PIX/boleto do banco casa com a sua despesa.<br>
       <b>Conciliado (automático)</b> — mesmo dia e mesmo valor. Quando há mais de um com o mesmo valor no dia, quem decide o par é a prova: CNPJ, os 6 dígitos visíveis do CPF ou o nome. A baixa feita hoje aparece conciliada assim que o 477 é atualizado, sem esperar o 456 da madrugada; com valores iguais no dia, concilia se a quantidade for a mesma dos dois lados, e fica em "A confirmar" se faltar algum e nenhum nome desempatar.<br>
       <b>A baixar na 476</b> — o banco pagou e a despesa ainda está <b>pendente</b> no 477 (foto da madrugada). Marque a caixinha <b>Robô</b> da linha para o robô baixar (o que não marcar fica pendente) e aperte <b>Rodar no servidor</b>. Ele confere no SSW na hora: se já tiver sido baixada à mão, não mexe. Depois, com a baixa no 456, a linha vira Conciliado sozinha.<br>
+      <b>Em remessa</b> — a despesa foi enviada ao banco num arquivo de remessa e o retorno não veio (o "B" da última coluna do 477). O SSW não deixa baixar enquanto ela estiver lá, então o robô nem tenta. Tire da remessa no 475 e marque a caixinha <b>Robô</b>: a tela pergunta se já tirou e segue, sem precisar atualizar o 477 antes.<br>
       <b>Baixado em outra conta</b> — o dinheiro saiu deste banco, mas a baixa foi lançada no SSW em outra conta (ex.: adiantamento pago pelo Sicoob e baixado no Bradesco). Só aparece com prova de nome ou documento. Marque a caixinha <b>Robô</b> para ele <b>estornar</b> a baixa da outra conta; estornada, a despesa volta a ficar pendente e, depois de atualizar o 477, aparece como "A baixar na 476".<br>
       <b>Atualizar 477 + 456</b> — os dois vêm de madrugada. Se você lançou, baixou ou transferiu algo agora e quer enxergar na tela, o botão traz os dois do SSW (o 456 até ontem) e atualiza o Power BI; leva uns 20 a 30 minutos. Se um dos dois falhar, o outro entra mesmo assim e a tela diz qual foi.<br>
       <b>Par já conciliado</b> — quando você confirma que um PIX para uma pessoa é a despesa de outra (ex.: o PIX do saldo vai para a conta de um parente do motorista), a tela guarda o par e usa como prova das próximas vezes. Desfazer a conciliação desfaz o par.<br>
@@ -397,7 +399,7 @@ function desenhar() {
 
 // ── seletor de situação ─────────────────────────────────────────────────────
 const SITS = ['sug', 'baixar', 'outra', 'falta', 'transf', 'aguarda', 'marcado', 'ok'];
-const ROBOS = {livre: 'Ainda não marcada p/ o robô', fila: 'Na fila do robô', ok: 'Feita pelo robô', parou: 'Robô parou'};
+const ROBOS = {remessa: 'Em remessa (tirar no 475)', livre: 'Ainda não marcada p/ o robô', fila: 'Na fila do robô', ok: 'Feita pelo robô', parou: 'Robô parou'};
 const NOTAS_F = {com: '📝 Com anotação', sem: 'Sem anotação'};
 const filtrando = () => FILTRO.sit.size + FILTRO.robo.size + FILTRO.nota.size > 0;
 const soSit = id => FILTRO.sit.size === 1 && FILTRO.sit.has(id) && !FILTRO.robo.size && !FILTRO.nota.size;
@@ -407,7 +409,8 @@ function estadosRobo(l) {
   if (its.some(i => i.estado === 'marcado' || i.estado === 'pedido')) r.push('fila');
   if (its.some(i => i.estado === 'feito' || i.estado === 'ja_estava')) r.push('ok');
   if (its.some(i => i.estado === 'parou')) r.push('parou');
-  if (!r.includes('fila') && caixinha(l)) r.push('livre');
+  if (remessaDa(l)) r.push('remessa');
+  else if (!r.includes('fila') && caixinha(l)) r.push('livre');
   return r;
 }
 function passaFiltro(l) {
@@ -573,7 +576,7 @@ function desenharBanco() {
       <td class="mono"><span class="seta">▸</span> ${dm(l.data)}</td>
       <td class="n mono ${l.valor > 0 ? 'cr' : 'db'}">${brl(l.valor)}</td>
       <td class="corta">${esc(l.memo || '')}<span class="sub2">${esc(quemBanco(l))}</span></td>
-      <td><span class="chip ${l.status}">${ROT[l.status]}</span>${man}${chipsRobo(l)}${l.aviso ? `<span class="sub2 aviso">⚠ ${esc(l.aviso)}</span>` : ''}</td>
+      <td><span class="chip ${l.status}">${ROT[l.status]}</span>${man}${chipRemessa(l)}${chipsRobo(l)}${l.aviso ? `<span class="sub2 aviso">⚠ ${esc(l.aviso)}</span>` : ''}</td>
       ${celulaNota('banco', l)}
       <td class="corta">${sswTxt}${grupo}</td>
       <td class="prova">${esc(l.prova || '')}</td></tr>` + (aberta ? `<tr class="det"><td colspan="8">${detalheBanco(l)}</td></tr>` : '');
@@ -629,7 +632,7 @@ function detalheBanco(l) {
                : `<button class="acao nao" data-acao="recusar">Não é este</button>`;
     const titulo = l.status === 'sug' ? 'A tela sugere' : l.status === 'baixar' ? 'Pago no banco e ainda PENDENTE no SSW' : 'Conciliado com';
     return `<div class="det">${campos}<div class="bloco"><h4>${titulo} — ${esc(l.prova || '')}</h4>
-      ${temPend ? `<div class="soma" style="margin:0 0 6px">${l.status === 'sug' ? 'Confirmando, a linha passa para "A baixar na 476" já com a caixinha <b>Robô</b> marcada. ' : 'Marque a caixinha <b>Robô</b> da linha para o robô baixar no SSW; o que você não marcar fica pendente. '}O robô confere no SSW na hora: se alguém já tiver baixado, ele não mexe. A foto do 477 é de ${D.foto_477 ? dma(D.foto_477.slice(0, 10)) + ' ' + D.foto_477.slice(11, 16) : '—'}.</div>` : ''}
+      ${temPend ? `<div class="soma" style="margin:0 0 6px">${remessaDa(l) ? `<b>Está na remessa ${esc(remessaDa(l))}</b>, enviada ao banco sem retorno: o SSW não deixa baixar até alguém tirar no 475. ${l.status === 'sug' ? 'Pode confirmar o par; ela' : 'Ela'} só vai para o robô depois que você marcar a caixinha dizendo que já tirou. ` : l.status === 'sug' ? 'Confirmando, a linha passa para "A baixar na 476" já com a caixinha <b>Robô</b> marcada. ' : 'Marque a caixinha <b>Robô</b> da linha para o robô baixar no SSW; o que você não marcar fica pendente. '}O robô confere no SSW na hora: se alguém já tiver baixado, ele não mexe. A foto do 477 é de ${D.foto_477 ? dma(D.foto_477.slice(0, 10)) + ' ' + D.foto_477.slice(11, 16) : '—'}.</div>` : ''}
       ${outrosBanco.length ? `<div class="soma">Junto com mais ${outrosBanco.length} linha(s) do banco: ${outrosBanco.map(id => { const o = D.banco.find(x => x.id === id); return o ? `<b>${brl(o.valor)}</b> ${esc(o.memo || '')}` : ''; }).join(' · ')}</div>` : ''}
       ${tabelaSSW(itens)}
       <div class="acoes">${botoes}</div>${manual ? quemQuando(l.decisao) : ''}</div></div>`;
@@ -812,6 +815,14 @@ const hm = s => s ? `${dm(s.slice(0, 10))} ${s.slice(11, 16)}` : '';
 function itensDaLinha(l, acao) {
   return (D.robo_itens || []).filter(i => (i.banco || []).includes(l.id) && (!acao || i.acao === acao));
 }
+// despesa presa na remessa do banco (o "B" do 477): a 476 não deixa baixar até alguém tirar no 475.
+// Some da linha quando já está na fila (a pessoa disse que tirou) ou quando o robô já baixou.
+function remessaDa(l) {
+  if (l.status !== 'baixar' && l.status !== 'sug') return null;
+  const s = (l.ssw_itens || []).find(x => x.pendente && x.remessa);
+  if (!s || itensDaLinha(l, 'baixar').some(i => i.ref === s.id && i.estado !== 'parou')) return null;
+  return s.remessa;
+}
 function caixinha(l) {
   const acao = ACAO_DA[l.status];
   if (!acao) return '';
@@ -820,8 +831,12 @@ function caixinha(l) {
   if (its.length && its.every(i => i.estado === 'feito' || i.estado === 'ja_estava')) return '';
   const ativo = its.some(i => i.estado === 'marcado' || i.estado === 'pedido');
   const comRobo = its.some(i => i.estado === 'pedido');
-  const tit = comRobo ? 'O robô já está com esta despesa' : acao === 'baixar' ? 'Marcar para o robô BAIXAR na 476' : 'Marcar para o robô ESTORNAR a baixa da outra conta';
+  const tit = comRobo ? 'O robô já está com esta despesa' : remessaDa(l) ? 'Presa na remessa: tire no 475 antes de marcar' : acao === 'baixar' ? 'Marcar para o robô BAIXAR na 476' : 'Marcar para o robô ESTORNAR a baixa da outra conta';
   return `<input type="checkbox" class="ck-robo" data-id="${esc(l.id)}" data-acao="${acao}" title="${tit}" ${ativo ? 'checked' : ''} ${comRobo ? 'disabled' : ''}>`;
+}
+function chipRemessa(l) {
+  const r = remessaDa(l);
+  return r ? ` <span class="chip remessa">Em remessa</span><span class="sub2 aviso">Tire no 475 para baixar · ${esc(r)}</span>` : '';
 }
 function chipsRobo(l) {
   return itensDaLinha(l).map(i => {
@@ -842,9 +857,12 @@ function aplicarRobo(d) {
 }
 async function marcarRobo(c) {
   const l = D.banco.find(x => x.id === c.dataset.id);
+  // o B é da última carga do 477: quem tirou da remessa agora pode seguir sem esperar a próxima
+  const rem = c.checked && c.dataset.acao === 'baixar' ? remessaDa(l) : null;
+  if (rem && !confirm(`Esta despesa estava na remessa ${rem} quando o 477 foi lido (${D.foto_477 ? dm(D.foto_477.slice(0, 10)) + ' às ' + D.foto_477.slice(11, 16) : '—'}).\n\nEnquanto ela não sair da remessa no 475, o SSW não deixa baixar.\n\nVocê já tirou no 475?\n\nOK = já tirei, pode marcar\nCancelar = ainda não`)) { c.checked = false; return; }
   c.disabled = true;
   const r = await fetch('/api/conciliacao/robo/marcar', {method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({conta: D.conta, de: D.de, ate: D.ate, banco: l.id, acao: c.dataset.acao, marcar: c.checked})});
+    body: JSON.stringify({conta: D.conta, de: D.de, ate: D.ate, banco: l.id, acao: c.dataset.acao, marcar: c.checked, ja_tirou: !!rem})});
   const d = await r.json().catch(() => ({ok: false, error: 'resposta inválida'}));
   if (!d.ok) { toast('Não gravou: ' + (d.error || r.status), 4500); c.checked = !c.checked; c.disabled = false; return; }
   if (!c.checked) D.robo_itens = (D.robo_itens || []).filter(i => !((i.banco || []).includes(l.id) && i.acao === c.dataset.acao && i.estado === 'marcado'));
@@ -910,7 +928,9 @@ function desenharRobo() {
   const stBi = p => p.tipo !== '477' ? ''
     : p.bi_status === 'ok' ? ` · Power BI ✓ ${hm(p.bi_fim_em).slice(6)}`
     : p.bi_status === 'erro' ? ` · Power BI ✕ ${esc(p.bi_msg || '')}` : '';
-  const stFim = (p, verbo) => !p ? '' : `<span class="st ${p.status === 'ok' && p.bi_status !== 'erro' ? 'bom' : 'ruim'}">${verbo}${p.simular ? ' (simulação)' : ''}: ${p.status === 'ok' ? '✓' : '✕ ' + esc(p.status)} ${hm(p.fim_em)}${p.resultado ? ' · ' + esc(p.resultado) : ''}${stBi(p)} <a href="#" data-saida="${p.id}">relatório</a></span>`;
+  // "ok" quer dizer que o robô chegou ao fim da fila, não que baixou todas: com despesa de fora, não é ✓
+  const deFora = p => p.tipo === 'fila' && p.status === 'ok' ? ((p.resumo || {}).contagem || {}).parou || 0 : 0;
+  const stFim = (p, verbo) => !p ? '' : `<span class="st ${p.status === 'ok' && p.bi_status !== 'erro' && !deFora(p) ? 'bom' : 'ruim'}">${verbo}${p.simular ? ' (simulação)' : ''}: ${deFora(p) ? `⚠ ${deFora(p)} NÃO ${deFora(p) > 1 ? 'foram feitas' : 'foi feita'} (veja na fila)` : p.status === 'ok' ? '✓' : '✕ ' + esc(p.status)} ${hm(p.fim_em)}${p.resultado ? ' · ' + esc(p.resultado) : ''}${stBi(p)} <a href="#" data-saida="${p.id}">relatório</a></span>`;
   const biHoje = ROBO.bi && ROBO.bi.hoje != null ? `<span class="dim">DRE atualizado ${ROBO.bi.hoje}× hoje (limite ${ROBO.bi.limite}/dia)</span>` : '';
   const fila = (ROBO.itens || []);
   const linhasFila = fila.map(i => `<tr><td><span class="chip ${CLS_ITEM[i.estado] || ''}">${ROT_ITEM[i.acao][i.estado] || i.estado}</span></td>
