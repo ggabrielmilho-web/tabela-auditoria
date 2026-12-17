@@ -400,7 +400,7 @@
       <button class="btn-sm" id="fc-limpar" disabled>✕ limpar</button>
     </div>
     <div class="fc-caixa" id="fc-lista"></div>
-    <div class="fc-rodape" style="margin-top:-12px;font-size:.72rem;line-height:1.5">Carretas da Rizza com carga nos últimos 180 dias, ou do cadastro do SSW que posicionaram nos últimos 30. Cavalos e trucks da Rizza com carga ou posição nos últimos 30. Vínculo: a carreta é Frota até um agregado engatar. Carregado: uma linha com cavalo + carreta; livre: uma linha para cada um. Clique na linha para abrir e no título para ordenar.</div>
+    <div class="fc-rodape" style="margin-top:-12px;font-size:.72rem;line-height:1.5">Carretas da Rizza com carga nos últimos 180 dias, ou do cadastro do SSW que posicionaram nos últimos 30. Cavalos e trucks da Rizza com carga ou posição nos últimos 30. Vínculo: a carreta é Frota até um agregado engatar. Carregado: uma linha com cavalo + carreta; livre: uma linha para cada um, ou uma só quando a ordem de coleta já junta os dois (com o motorista da ordem). Clique na linha para abrir e no título para ordenar.</div>
   </div>
 </div>
 
@@ -1032,10 +1032,13 @@ const livreH = c => c.grupo === 'vazia' && c.ultima_viagem && c.ultima_viagem.en
 const coletaHtml = c => { const p = c.proxima_coleta; if (!p) return `<td>${nada}</td>`;
   const rota = `${nomeCid(p.origem) || '?'} → ${nomeCid(p.destino) || '?'}`;
   const dica = [rota, 'Coletar até ' + fmtDiaHora(p.limite), p.remetente && 'Cliente: ' + p.remetente, p.agendamento && 'Entrega agendada: ' + ddmm(p.agendamento),
+    p.motorista && 'Motorista: ' + p.motorista, p.cavalo && `Cavalo: ${p.cavalo}${c.veiculo === 'Truck' || p.cavalo === c.placa && !p.carreta ? '' : ' · carreta: ' + (p.carreta || 'a definir')}`,
     'Ordem de coleta: ' + p.coleta, p.outra_carreta && `É do cavalo ${c.cavalo}, com a carreta ${p.outra_carreta}`].filter(Boolean).join('\n');
   return `<td title="${esc(dica)}"><b>${fmtHora(p.limite).replace(',', '')}</b>${p.outra_carreta ? ` <span class="tag-prev">com ${esc(p.outra_carreta)}</span>` : ''} · ${esc(rota)}</td>`; };
-const anotTd = c => { const a = c.anotacao, ed = ANOT_EDIT && ANOT_EDIT.chave === c.chave;
-  return `<td class="anot-td${ed ? ' ed' : ''}"${a && !ed ? ` title="${esc(`${a.texto} — ${a.por || '?'}, há ${haTempo(a.em)}`)}"` : ''}><div class="cel">${anotacaoHtml(c)}</div></td>`; };
+// a anotação do cavalo que veio para a linha da carreta (`par`) aparece ao lado da dela, com "cav."
+const anotTd = c => { const a = c.anotacao, ed = ANOT_EDIT && ANOT_EDIT.chave === c.chave, b = c.par && c.par.anotacao;
+  const dica = [a && `${a.texto} — ${a.por || '?'}, há ${haTempo(a.em)}`, b && `cavalo ${c.par.placa}: ${b.texto} — ${b.por || '?'}, há ${haTempo(b.em)}`].filter(Boolean).join('\n');
+  return `<td class="anot-td${ed ? ' ed' : ''}"${dica && !ed ? ` title="${esc(dica)}"` : ''}><div class="cel">${b && !ed ? `<span class="anot"><span class="tag-prev">cav.</span> ${esc(b.texto)}</span>` : ''}${anotacaoHtml(c)}</div></td>`; };
 // A ROTA COM A BARRINHA (17/12/26, pedido do Gabriel): quanto da viagem ficou para trás. Verde = chegou; vazia = não saiu;
 // apagada = a posição é antiga. Na dica, a barra maior com o que falta. Clicar (no texto ou na barra) abre o mapa da viagem.
 const rotaHtml = c => {
@@ -1057,15 +1060,21 @@ const cSit = ['sit', 'Situação', 190, c => BALDE_N[c.balde] + sit1(c),
 const cOnde = ['onde', 'Onde está', 154, c => c.parada ? c.parada.local : ondeEsta(c) || c.cidade_ultima, c => `<td class="dim"${c.parada ? ` title="${esc(`${c.parada.local}\núltima parada vista pela Insignia, há ${fmtIdade(c.parada.idade_h)}\nsem posição de GPS no momento`)}"` : ''}>${ondeFC(c)}</td>`];
 // sem sinal: a dica diz o que foi consultado — "será que nem a Insignia posiciona?" não pode ficar para a pessoa adivinhar
 const semSinal = c => c.posicao_idade_h == null || c.posicao_idade_h > 12
-  ? `\n${c.carreta && c.cavalo ? `nem a carreta ${c.carreta} nem o cavalo ${c.cavalo} mandam posição` : 'sem posição nova'} há mais de ${c.posicao_idade_h == null ? '7 dias' : '12 h'} (3S e Insignia consultadas)` : '';
+  ? `\n${c.carreta && c.cavalo && !c.programado ? `nem a carreta ${c.carreta} nem o cavalo ${c.cavalo} mandam posição` : 'sem posição nova'} há mais de ${c.posicao_idade_h == null ? '7 dias' : '12 h'} (3S e Insignia consultadas)` : '';
 const cPos = ['pos', 'Posição', 88, idadeFC, c => c.parada ? `<td class="mono dim" title="${esc('última parada vista pela Insignia há ' + fmtIdade(c.parada.idade_h) + (c.posicao_idade_h == null ? '' : '\núltima posição de GPS há ' + fmtIdade(c.posicao_idade_h)) + semSinal(c))}">${fmtIdade(c.parada.idade_h)} <span class="tag-prev">par.</span></td>` : c.posicao_idade_h == null ? `<td class="dim" title="${esc('sem posição' + semSinal(c))}">${nada}</td>`
   : `<td class="mono dim" title="${esc('última posição ' + posTxt(c) + (c.via === 'cavalo' ? '\na carreta está sem sinal: é a posição do cavalo' : '') + semSinal(c))}">${fmtIdade(c.posicao_idade_h)}${c.via === 'cavalo' ? ' <span class="tag-prev">cav.</span>' : ''}</td>`];
 const seta = c => `<span class="seta-l">${FC_ABERTA.has(c.chave) ? '▾' : '▸'}</span>`;
 const DICA_LIN = 'clique para ver as últimas cargas, o status e as anotações';
+// `programado` (17/12/26, pedido do operacional): motorista e placas são os da ORDEM DE COLETA já marcada, o conjunto ainda não
+// está engatado. A dica diz isso e onde o cavalo está, já que a linha (e a posição) é a da carreta
+const daOrdem = c => `da ordem de coleta ${c.proxima_coleta.coleta}`;
+const dicaCavalo = c => [c.cavalo, c.programado && daOrdem(c), c.cavalo_em_viagem && `ainda na viagem ${c.cavalo_em_viagem}`,
+  c.par && `o cavalo está em: ${c.par.parada ? c.par.parada.local : ondeEsta(c.par) || c.par.cidade_ultima || '?'}${c.par.parada ? ', há ' + fmtIdade(c.par.parada.idade_h) : c.par.posicao_idade_h == null ? '' : ', há ' + fmtIdade(c.par.posicao_idade_h)}`].filter(Boolean).join('\n');
+const cCarreta = ['carreta', 'Carreta', 94, c => c.carreta, c => `<td class="mono" title="${DICA_LIN}">${seta(c)}${c.carreta ? esc(c.carreta) : c.veiculo === 'Truck' ? '<span class="faint">truck</span>' : nada}</td>`];
+const cCavalo = ['cavalo', 'Cavalo', 74, c => c.cavalo, c => tdTxt(c.cavalo, 'mono', dicaCavalo(c))];
+const cMot = ['mot', 'Motorista', 150, c => c.motorista, c => tdTxt(c.motorista, '', c.programado && c.motorista ? `${c.motorista}\n${daOrdem(c)}` : '')];
 const FC_VIAGEM = [
-  ['carreta', 'Carreta', 94, c => c.carreta, c => `<td class="mono" title="${DICA_LIN}">${seta(c)}${c.carreta ? esc(c.carreta) : c.veiculo === 'Truck' ? '<span class="faint">truck</span>' : nada}</td>`],
-  ['cavalo', 'Cavalo', 74, c => c.cavalo, c => tdTxt(c.cavalo, 'mono')],
-  ['mot', 'Motorista', 150, c => c.motorista, c => tdTxt(c.motorista, '')],
+  cCarreta, cCavalo, cMot,
   ['vinc', 'Vínculo', 70, c => c.tipo, c => tdTxt(c.tipo)],
   cSit, cOnde,
   ['cli', 'Cliente', 122, c => cliCurto(fcCliente(c)), c => tdCli(fcCliente(c), '')],
@@ -1076,28 +1085,26 @@ const FC_VIAGEM = [
   cPos,
 ];
 const FC_LIVRE = [
-  ['placa', 'Placa', 94, c => c.placa, c => `<td class="mono" title="${DICA_LIN}">${seta(c)}${esc(c.placa)}</td>`],
-  ['veic', 'Veículo', 74, c => c.veiculo, c => tdTxt(c.veiculo)],
+  cCarreta, cCavalo, cMot,
   cSit, cOnde,
-  ['ldest', 'Última entrega', 160, c => nomeCid((c.ultima_viagem || {}).destino), c => tdTxt(nomeCid((c.ultima_viagem || {}).destino), '')],
-  ['ha', 'Livre há', 70, livreH, c => tdTxt(livreH(c) != null ? fmtIdade(Math.max(0, livreH(c))) : '', 'mono', 'tempo desde a última entrega')],
-  ['lcli', 'Último cliente', 140, c => cliCurto((c.ultima_viagem || {}).cliente), c => tdCli((c.ultima_viagem || {}).cliente, 'dim')],
-  ['uv', 'Última viagem', 170, c => c.carga || (c.ultima_viagem || {}).carga, ultHtml],
-  ['prox', 'Próximo embarque', 284, c => (c.proxima_coleta || {}).limite, coletaHtml],
-  ['anot', 'Anotação', 186, c => (c.anotacao || {}).texto, anotTd],
+  ['ldest', 'Última entrega', 140, c => nomeCid((c.ultima_viagem || {}).destino), c => tdTxt(nomeCid((c.ultima_viagem || {}).destino), '')],
+  ['ha', 'Livre há', 64, livreH, c => tdTxt(livreH(c) != null ? fmtIdade(Math.max(0, livreH(c))) : '', 'mono', 'tempo desde a última entrega')],
+  ['lcli', 'Último cliente', 112, c => cliCurto((c.ultima_viagem || {}).cliente), c => tdCli((c.ultima_viagem || {}).cliente, 'dim')],
+  ['uv', 'Última viagem', 160, c => c.carga || (c.ultima_viagem || {}).carga, ultHtml],
+  ['prox', 'Próximo embarque', 262, c => (c.proxima_coleta || {}).limite, coletaHtml],
+  ['anot', 'Anotação', 146, c => (c.anotacao || {}).texto, anotTd],
   cPos,
 ];
 // as seções; o filtro de Situação é a mesma lista. Sem "Precisa olhar" por enquanto (17/12/26, Gabriel): o servidor já manda
 // esses veículos em Trabalhando, com a situação comum — o alerta fica na aba Torre
 const FC_SECOES = [['trabalhando', FC_VIAGEM], ['livres', FC_LIVRE], ['status', FC_LIVRE]];
 const ORD_VEIC = { Carreta: 0, Cavalo: 1, Truck: 2 };
-const FC_ORD = new Map([[FC_VIAGEM, { col: 'carreta', dir: 1 }], [FC_LIVRE, { col: 'veic', dir: 1 }]]);     // cada tipo de tabela ordena por si
+const FC_ORD = new Map([[FC_VIAGEM, { col: 'carreta', dir: 1 }], [FC_LIVRE, { col: 'carreta', dir: 1 }]]);     // cada tipo de tabela ordena por si
 const fcOpcoes = c => (FC.status_opcoes || {})[c.veiculo] || [];
 const fcPlaca = c => c.placa;
 function fcOrdena(l, cols) {
   const o = FC_ORD.get(cols), f = cols.find(x => x[0] === o.col)[3];
   const desempate = (x, y) => (ORD_VEIC[x.veiculo] - ORD_VEIC[y.veiculo]) || fcPlaca(x).localeCompare(fcPlaca(y));
-  if (o.col === 'veic') return l.slice().sort((x, y) => (ORD_VEIC[x.veiculo] - ORD_VEIC[y.veiculo]) * o.dir || fcPlaca(x).localeCompare(fcPlaca(y)));
   return l.slice().sort((x, y) => {
     const a = f(x), b = f(y), va = a == null || a === '', vb = b == null || b === '';
     if (va || vb) return (va - vb) || desempate(x, y);                              // vazio sempre por último
@@ -1111,7 +1118,7 @@ const cidUf = s => { const i = (s || '').lastIndexOf('/'); return !s ? null : i 
 const noLugar = (c, semCidade) => { if (!FC_F.uf && !FC_F.cid) return true;
   const l = cidUf(LUGAR[FC_F.campo][1](c)); return !!l && (!FC_F.uf || l.uf === FC_F.uf) && (semCidade || !FC_F.cid || semAcento(l.cid + '/' + l.uf) === FC_F.cid); };
 // "Cavalo" acha todo cavalo da Rizza, engatado ou não; o do agregado não é nosso
-const temVeic = (c, v) => !v || c.veiculo === v || (v === 'Cavalo' && c.veiculo === 'Carreta' && c.tipo === 'Frota' && !!c.cavalo);
+const temVeic = (c, v) => !v || c.veiculo === v || (v === 'Cavalo' && c.veiculo === 'Carreta' && c.tipo === 'Frota' && !!c.cavalo && !c.cavalo_em_viagem);
 const casaTexto = c => { const q = semAcento(FC_F.q).trim(), qp = limpaPl(FC_F.q);
   return !q || semAcento([c.carreta, c.cavalo, c.motorista, fcCliente(c), ondeEsta(c), fcOnde(c), fcOrigem(c), fcDestino(c), c.carga, (c.anotacao || {}).texto,
                           (c.status_manual || {}).status].join(' | ')).includes(q)
@@ -1323,7 +1330,7 @@ function abrirMapaSeco(c) {
   if (!c || c.lat == null) return;
   $('mapa-seco').hidden = false;
   $('ms-tit').textContent = `${c.placa} · ${ondeEsta(c) || 'última posição'}`;
-  $('ms-sub').textContent = `${sit1(c)} · posição ${posTxt(c)}${c.cavalo && c.veiculo === 'Carreta' ? ' · cavalo ' + c.cavalo : ''}${c.motorista ? ' · ' + c.motorista : ''}`;
+  $('ms-sub').textContent = `${sit1(c)} · posição ${posTxt(c)}${c.cavalo && c.veiculo === 'Carreta' ? (c.programado ? ' · cavalo programado ' : ' · cavalo ') + c.cavalo : ''}${c.motorista ? ' · ' + c.motorista : ''}`;
   $('ms-google').href = `https://www.google.com/maps?q=${c.lat},${c.lng}`;
   if (!MS_MAPA) {
     MS_MAPA = L.map('mapa-seco-mapa', { zoomControl: true, attributionControl: false });

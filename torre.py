@@ -762,7 +762,7 @@ def _proximas_coletas(cur, t, papel):
         SELECT p.coleta_origem, p.{papel}, {_utc('p.limite_em')}, {_utc('p.comandada_em')}, {_utc('p.coletada_em')},
                {_utc('p.cancelada_em')}, {_utc('p.cadastrada_em')}, p.ctrc_gerado, p.ultima_vez, c.criado_em,
                p.reme_nome, p.reme_cidade, p.dest_nome, p.dest_cidade, p.dest_uf, p.agendamento, p.cavalo,
-               p.carreta
+               p.carreta, p.motorista, COALESCE(p.tipo_frota, '')
           FROM embarques_programacao p
           LEFT JOIN embarques_cargas c ON c.id = p.carga_id
          WHERE p.primeira_vez <= %s AND {_programacao.sql_com_usuario('p')}
@@ -771,13 +771,14 @@ def _proximas_coletas(cur, t, papel):
                 (t, ini, t + timedelta(days=PROXIMA_COLETA_DIAS)))
     cols = ('coleta', 'placa', 'limite', 'comandada', 'coletada', 'cancelada', 'cadastrada', 'ctrc', 'ultima_vez',
             'carga_criada', 'remetente', 'origem', 'destinatario', 'destino', 'uf', 'agendamento', 'cavalo',
-            'carreta')
+            'carreta', 'motorista', 'tipo')
     for r in cur.fetchall():
         o = dict(zip(cols, r))
         if _estado_ordem_em(o, t) not in ('aguardando manifesto', 'sem veículo'):
             continue
         proxima.setdefault(pl.mercosul(o['placa']), []).append({
-            '_limite': o['limite'], '_cadastrada': o['cadastrada'], '_cavalo': o['cavalo'], '_carreta': o['carreta'],
+            '_limite': o['limite'], '_cadastrada': o['cadastrada'],
+            'motorista': o['motorista'], 'cavalo': o['cavalo'], 'carreta': o['carreta'], 'tipo': o['tipo'],
             'coleta': o['coleta'], 'limite': o['limite'].isoformat(), 'origem': o['origem'], 'remetente': o['remetente'],
             'destino': f"{o['destino']}/{o['uf']}" if o['destino'] and o['uf'] else o['destino'],
             'agendamento': o['agendamento'].isoformat() if o['agendamento'] else None})
@@ -812,9 +813,9 @@ def _proximo_embarque(l, c, por_carreta, por_cavalo):
             if (geocoding.normalizar_cidade(p['origem'] or '') == origem and p['_cadastrada']
                     and p['_cadastrada'] <= c['criado'] + timedelta(hours=12)):
                 continue
-            outra = p['_carreta'] and pl.mercosul(p['_carreta']) != pl.mercosul(l['carreta'] or '')
+            outra = p['carreta'] and pl.mercosul(p['carreta']) != pl.mercosul(l['carreta'] or '')
             return {**{x: v for x, v in p.items() if x[0] != '_'}, 'via': via,
-                    'outra_carreta': pl.limpar(p['_carreta']) if via == 'cavalo' and outra else None}
+                    'outra_carreta': pl.limpar(p['carreta']) if via == 'cavalo' and outra else None}
     return None
 
 
@@ -1749,6 +1750,37 @@ def _motores(cur, t, cargas, ordens, carretas):
     return linhas
 
 
+def _junta_programados(veiculos):
+    """O veículo vazio com ordem de coleta marcada mostra o motorista e as placas DA ORDEM (17/12/26, pedido do operacional:
+    parar de anotar à parte quem vai). Cavalo e carreta livres da mesma ordem viram UMA linha, a da carreta; em `par` vai
+    onde o cavalo está e a anotação dele, que sumiriam junto com a linha. `programado` = o conjunto é o da ordem, ainda não
+    engatado: a posição continua sendo a do veículo da linha. O que tem status manual fica com a linha dele."""
+    em_viagem = {pl.mercosul(l['cavalo']): l['carga'] for l in veiculos
+                 if l['grupo'] == 'carregada' and l['cavalo'] and l['estado'] != 'desengatada'}
+    marcados = [l for l in veiculos if l['grupo'] == 'vazia' and l.get('proxima_coleta')]
+    da_ordem = {}
+    for l in marcados:
+        p = l['proxima_coleta']
+        if l['veiculo'] == 'Carreta':
+            da_ordem[p['coleta']] = l
+            if not l['cavalo'] and p['cavalo']:
+                l['cavalo'], l['motorista'], l['programado'] = p['cavalo'], p['motorista'], True
+                l['tipo'] = _tipo_ordem(p)
+                l['cavalo_em_viagem'] = em_viagem.get(pl.mercosul(p['cavalo']))
+        elif not l['motorista']:
+            l['motorista'], l['carreta'], l['programado'] = p['motorista'], p['carreta'] or None, True
+    juntos = set()
+    for l in marcados:
+        par = da_ordem.get(l['proxima_coleta']['coleta'])
+        if (l['veiculo'] == 'Carreta' or not par or l['status_manual'] or par['status_manual']
+                or pl.mercosul(par['cavalo'] or '') != l['chave']):
+            continue
+        par['par'] = {x: l.get(x) for x in ('placa', 'cidade', 'cidade_ultima', 'no_patio', 'patio', 'oficina', 'parada',
+                                            'posicao_idade_h', 'anotacao')}
+        juntos.add(l['chave'])
+    return [l for l in veiculos if l['veiculo'] == 'Carreta' or l['chave'] not in juntos]
+
+
 def frota_completa(cur, dia=None, agora=None):
     """A aba Veículos Rizza: TODAS as carretas, cavalos e trucks da Rizza, com a mesma régua da Torre. Carreta: a que rodou
     carga nos últimos COMPLETA_CARGA_D dias, mais a do cadastro do SSW que posicionou nos últimos COMPLETA_GPS_D (a parada
@@ -1785,15 +1817,17 @@ def frota_completa(cur, dia=None, agora=None):
         if l['grupo'] == 'carregada' and l['carga_id'] in carga:
             l['proxima_coleta'] = _proximo_embarque(l, carga[l['carga_id']], por_carreta, por_cavalo)
             l['progresso'] = _progresso(l, carga[l['carga_id']], rotas.get(l['carga_id']))
-    outras = [l['proxima_coleta']['outra_carreta'] for l in veiculos if (l.get('proxima_coleta') or {}).get('outra_carreta')]
-    ssw = _placas_da_carga(cur, outras + [l['cavalo'] for l in veiculos if l['estado'] == 'a caminho da coleta'])
+    da_ordem = [l['proxima_coleta'][x] for l in veiculos if l.get('proxima_coleta') for x in ('cavalo', 'carreta')]
+    ssw = _placas_da_carga(cur, da_ordem + [l['cavalo'] for l in veiculos if l['estado'] == 'a caminho da coleta'])
     for l in veiculos:
         p = l.get('proxima_coleta') or {}
-        if p.get('outra_carreta'):
-            p['outra_carreta'] = ssw.get(pl.mercosul(p['outra_carreta']), p['outra_carreta'])
+        for x in ('cavalo', 'carreta', 'outra_carreta'):
+            if p.get(x):
+                p[x] = ssw.get(pl.mercosul(p[x]), p[x])
         if l['estado'] == 'a caminho da coleta' and l['cavalo']:
             l['cavalo'] = ssw.get(pl.mercosul(l['cavalo']), l['cavalo'])
     _sem_gps_pela_parada(cur, t, veiculos)
+    veiculos = _junta_programados(veiculos)         # depois da posição: o cavalo da ordem não empresta o GPS dele à carreta
     ufs = _ufs(cur, {l['proxima_coleta']['origem'] for l in veiculos if l.get('proxima_coleta')})
     for l in veiculos:
         if l.get('proxima_coleta'):
