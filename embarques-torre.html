@@ -993,8 +993,8 @@ const SIT_1 = { 'vazia:pátio': ['no pátio', 'no pátio'], 'vazia:parada fora':
 const sit1 = c => { const x = SIT_1[c.grupo + ':' + c.estado];
   return x ? x[c.veiculo === 'Carreta' ? 0 : 1] : situacaoBase(c); };
 const indoColetar = c => c.grupo === 'vazia' && c.estado === 'a caminho da coleta';
-// origem, destino, cliente e previsão: da carga em andamento ou, indo coletar, da ordem de coleta
-const daColeta = c => indoColetar(c) && c.proxima_coleta || null;
+// origem, destino, cliente e previsão: da carga em andamento ou, no vazio com embarque marcado, da ordem de coleta
+const daColeta = c => c.grupo === 'vazia' && c.proxima_coleta || null;
 const fcOrigem = c => nomeCid(c.origem || (daColeta(c) || {}).origem);
 const fcDestino = c => nomeCid(c.destino || (daColeta(c) || {}).destino);
 const fcCliente = c => c.cliente || (daColeta(c) || {}).remetente || '';
@@ -1029,12 +1029,13 @@ const ultHtml = c => { const u = c.ultima_viagem;
   if (c.carga_id) return viagemHtml(c);                    // status manual numa carregada: a viagem é a atual
   return !u ? `<td>${nada}</td>` : `<td class="nowrap" title="${esc([u.cliente, u.motorista, u.status].filter(Boolean).join(' · '))}"><a class="lnk" href="/embarques/cargas/${u.carga_id}/mapa" target="_blank">${esc(u.carga)}</a> ${botFicha(u.carga)}</td>`; };
 const livreH = c => c.grupo === 'vazia' && c.ultima_viagem && c.ultima_viagem.entregue_em ? (brt(FC.instante) - brt(c.ultima_viagem.entregue_em)) / 3600000 : null;
+// no vazio a rota da ordem já está em Origem → destino: aqui vai o número dela; no carregado, a rota é a da PRÓXIMA viagem
 const coletaHtml = c => { const p = c.proxima_coleta; if (!p) return `<td>${nada}</td>`;
   const rota = `${nomeCid(p.origem) || '?'} → ${nomeCid(p.destino) || '?'}`;
   const dica = [rota, 'Coletar até ' + fmtDiaHora(p.limite), p.remetente && 'Cliente: ' + p.remetente, p.agendamento && 'Entrega agendada: ' + ddmm(p.agendamento),
     p.motorista && 'Motorista: ' + p.motorista, p.cavalo && `Cavalo: ${p.cavalo}${c.veiculo === 'Truck' || p.cavalo === c.placa && !p.carreta ? '' : ' · carreta: ' + (p.carreta || 'a definir')}`,
     'Ordem de coleta: ' + p.coleta, p.outra_carreta && `É do cavalo ${c.cavalo}, com a carreta ${p.outra_carreta}`].filter(Boolean).join('\n');
-  return `<td title="${esc(dica)}"><b>${fmtHora(p.limite).replace(',', '')}</b>${p.outra_carreta ? ` <span class="tag-prev">com ${esc(p.outra_carreta)}</span>` : ''} · ${esc(rota)}</td>`; };
+  return `<td title="${esc(dica)}"><b>${fmtHora(p.limite).replace(',', '')}</b>${p.outra_carreta ? ` <span class="tag-prev">com ${esc(p.outra_carreta)}</span>` : ''} · ${daColeta(c) ? `<span class="mono">${esc(p.coleta)}</span>` : esc(rota)}</td>`; };
 // a anotação do cavalo que veio para a linha da carreta (`par`) aparece ao lado da dela, com "cav."
 const anotTd = c => { const a = c.anotacao, ed = ANOT_EDIT && ANOT_EDIT.chave === c.chave, b = c.par && c.par.anotacao;
   const dica = [a && `${a.texto} — ${a.por || '?'}, há ${haTempo(a.em)}`, b && `cavalo ${c.par.placa}: ${b.texto} — ${b.por || '?'}, há ${haTempo(b.em)}`].filter(Boolean).join('\n');
@@ -1084,22 +1085,30 @@ const FC_VIAGEM = [
   ['anot', 'Anotação', 120, c => (c.anotacao || {}).texto, anotTd],
   cPos,
 ];
+// Livres em DUAS seções (17/12/26, pedido do Gabriel: com motorista e cavalo numa lista só, quase toda linha era traço): a que
+// já tem embarque usa as colunas de Trabalhando, preenchidas pela ordem; a sem embarque não tem motorista, par nem próximo.
+// As larguras casam com as de Trabalhando (a Última entrega ocupa Motorista + Vínculo): as colunas ficam no mesmo prumo.
+const FC_PROG = FC_VIAGEM.slice();
+const cProx = FC_VIAGEM.find(x => x[0] === 'prox'), cAnot = FC_VIAGEM.find(x => x[0] === 'anot');
 const FC_LIVRE = [
-  cCarreta, cCavalo, cMot,
+  ['placa', 'Placa', 94, c => c.placa, c => `<td class="mono" title="${DICA_LIN}">${seta(c)}${esc(c.placa)}</td>`],
+  ['veic', 'Veículo', 74, c => ORD_VEIC[c.veiculo], c => tdTxt(c.veiculo)],
+  ['ldest', 'Última entrega', 220, c => nomeCid((c.ultima_viagem || {}).destino), c => tdTxt(nomeCid((c.ultima_viagem || {}).destino), '')],
   cSit, cOnde,
-  ['ldest', 'Última entrega', 140, c => nomeCid((c.ultima_viagem || {}).destino), c => tdTxt(nomeCid((c.ultima_viagem || {}).destino), '')],
-  ['ha', 'Livre há', 64, livreH, c => tdTxt(livreH(c) != null ? fmtIdade(Math.max(0, livreH(c))) : '', 'mono', 'tempo desde a última entrega')],
-  ['lcli', 'Último cliente', 112, c => cliCurto((c.ultima_viagem || {}).cliente), c => tdCli((c.ultima_viagem || {}).cliente, 'dim')],
-  ['uv', 'Última viagem', 160, c => c.carga || (c.ultima_viagem || {}).carga, ultHtml],
-  ['prox', 'Próximo embarque', 262, c => (c.proxima_coleta || {}).limite, coletaHtml],
-  ['anot', 'Anotação', 146, c => (c.anotacao || {}).texto, anotTd],
+  ['lcli', 'Último cliente', 122, c => cliCurto((c.ultima_viagem || {}).cliente), c => tdCli((c.ultima_viagem || {}).cliente, 'dim')],
+  ['uv', 'Última viagem', 212, c => c.carga || (c.ultima_viagem || {}).carga, ultHtml],
+  ['ha', 'Livre há', 98, livreH, c => tdTxt(livreH(c) != null ? fmtIdade(Math.max(0, livreH(c))) : '', 'mono', 'tempo desde a última entrega')],
+  ['anot', 'Anotação', 382, cAnot[3], anotTd],
   cPos,
 ];
-// as seções; o filtro de Situação é a mesma lista. Sem "Precisa olhar" por enquanto (17/12/26, Gabriel): o servidor já manda
-// esses veículos em Trabalhando, com a situação comum — o alerta fica na aba Torre
-const FC_SECOES = [['trabalhando', FC_VIAGEM], ['livres', FC_LIVRE], ['status', FC_LIVRE]];
+const FC_STATUS = [...FC_LIVRE.slice(0, -2), cProx, cAnot, cPos];
+// as seções: [situação, colunas, título, quem entra]. Sem "Precisa olhar" por enquanto (17/12/26, Gabriel): o servidor já
+// manda esses veículos em Trabalhando, com a situação comum — o alerta fica na aba Torre. O carregado que já tem próximo
+// embarque segue em Trabalhando: o motorista dele é o da viagem atual
+const FC_SECOES = [['trabalhando', FC_VIAGEM], ['livres', FC_PROG, 'Livres com embarque', c => !!c.proxima_coleta],
+                   ['livres', FC_LIVRE, 'Livres sem embarque', c => !c.proxima_coleta], ['status', FC_STATUS]];
 const ORD_VEIC = { Carreta: 0, Cavalo: 1, Truck: 2 };
-const FC_ORD = new Map([[FC_VIAGEM, { col: 'carreta', dir: 1 }], [FC_LIVRE, { col: 'carreta', dir: 1 }]]);     // cada tipo de tabela ordena por si
+const FC_ORD = new Map([[FC_VIAGEM, { col: 'carreta', dir: 1 }], [FC_PROG, { col: 'prox', dir: 1 }], [FC_LIVRE, { col: 'veic', dir: 1 }], [FC_STATUS, { col: 'veic', dir: 1 }]]);     // cada seção ordena por si
 const fcOpcoes = c => (FC.status_opcoes || {})[c.veiculo] || [];
 const fcPlaca = c => c.placa;
 function fcOrdena(l, cols) {
@@ -1128,7 +1137,7 @@ const ABA_AGENDA = 'agendados';
 const naAba = (c, b) => !b || (b === ABA_AGENDA ? !!c.proxima_coleta : c.balde === b);
 function trocarSituacao(b) {
   // nela, o embarque mais próximo primeiro; ao sair, volta a ordem de sempre (a que a pessoa escolheu não se mexe)
-  if (b === ABA_AGENDA && FC_F.balde !== b) FC_ORD.forEach(o => { o.antes = [o.col, o.dir]; o.col = 'prox'; o.dir = 1; });
+  if (b === ABA_AGENDA && FC_F.balde !== b) FC_ORD.forEach((o, cols) => { if (!cols.includes(cProx)) return; o.antes = [o.col, o.dir]; o.col = 'prox'; o.dir = 1; });
   else if (b !== ABA_AGENDA && FC_F.balde === ABA_AGENDA) FC_ORD.forEach(o => { if (o.antes && o.col === 'prox') [o.col, o.dir] = o.antes; o.antes = null; });
   FC_F.balde = b;
 }
@@ -1137,12 +1146,12 @@ const fcPassa = (c, sem) => (sem === 'vinc' || !FC_F.vinc || c.tipo === FC_F.vin
   && (sem === 'veic' || temVeic(c, FC_F.veic)) && (sem === 'uf' || noLugar(c, sem === 'cid')) && casaTexto(c);
 function fcTabela(lista) {
   if (!lista.length) return `<div class="fc-vazio">nada com esse filtro</div>`;
-  return FC_SECOES.map(([b, cols]) => {
-    const l = fcOrdena(lista.filter(c => c.balde === b), cols), o = FC_ORD.get(cols), i = cols === FC_VIAGEM ? 'v' : 'l';
+  return FC_SECOES.map(([b, cols, titulo, entra], i) => {
+    const l = fcOrdena(lista.filter(c => c.balde === b && (!entra || entra(c))), cols), o = FC_ORD.get(cols);
     if (!l.length) return '';
     const n = v => l.filter(c => c.veiculo === v).length, pl = (q, t) => q ? `${q} ${t}${q > 1 ? 's' : ''}` : '';
-    const tipos = cols === FC_LIVRE ? [pl(n('Carreta'), 'carreta'), pl(n('Cavalo'), 'cavalo'), pl(n('Truck'), 'truck')].filter(Boolean).join(' · ') : '';
-    return `<div class="fc-sec"><span class="bd ${b}"></span>${BALDE[b].k}<b>${l.length}</b><span class="nota">${tipos}</span></div>
+    const tipos = b !== 'trabalhando' && cols !== FC_PROG ? [pl(n('Carreta'), 'carreta'), pl(n('Cavalo'), 'cavalo'), pl(n('Truck'), 'truck')].filter(Boolean).join(' · ') : '';
+    return `<div class="fc-sec"><span class="bd ${b}"></span>${titulo || BALDE[b].k}<b>${l.length}</b><span class="nota">${tipos}</span></div>
       <table class="mini lista-frota fc-t"><colgroup>${cols.map(x => `<col style="width:${x[2]}px">`).join('')}</colgroup>
       <thead><tr class="cab">${cols.map(([k, t]) => `<th data-ord="${k}" data-t="${i}" class="${o.col === k ? 'ord' : ''}">${t}${o.col === k ? (o.dir > 0 ? ' ▴' : ' ▾') : ''}</th>`).join('')}</tr></thead>
       <tbody>${l.map(c => `<tr class="lin${FC_ABERTA.has(c.chave) ? ' aberta' : ''}" data-k="${esc(c.chave)}">${cols.map(x => x[4](c)).join('')}</tr>`
@@ -1174,7 +1183,7 @@ function fcRender() {
   const d = FC; if (!d) return;
   const todas = d.veiculos;
   const n = f => todas.filter(f).length;      // a contagem de cada botão respeita os OUTROS filtros
-  $('fc-balde').innerHTML = [['', 'Todos']].concat(FC_SECOES.map(([b]) => [b, BALDE[b].k]), [[ABA_AGENDA, 'Embarques agendados']]).map(([v, t]) => {
+  $('fc-balde').innerHTML = [['', 'Todos']].concat([...new Set(FC_SECOES.map(([b]) => b))].map(b => [b, BALDE[b].k]), [[ABA_AGENDA, 'Embarques agendados']]).map(([v, t]) => {
     const on = FC_F.balde === v, q = n(c => naAba(c, v) && fcPassa(c, 'balde'));
     return `<button role="tab" aria-selected="${on}" class="${on ? 'on' : ''}" data-balde="${v}"${v === ABA_AGENDA ? ' title="veículos que já têm próximo embarque marcado, trabalhando ou livres"' : ''}${v && !q && !on ? ' disabled' : ''}>${v ? `<span class="bd ${v}"></span>` : ''}${t}<b>${q}</b></button>`; }).join('');
   if (!['fc-veic', 'fc-vinc', 'fc-campo', 'fc-uf', 'fc-cid'].includes((document.activeElement || {}).id)) fcLugar(todas);      // não fecha a lista que a pessoa está abrindo
@@ -1198,7 +1207,7 @@ function fcRender() {
   ligarDetalhe();
   if (foco && $(foco)) $(foco).focus();
   document.querySelectorAll('#fc th[data-ord]').forEach(th => th.onclick = () => {
-    const k = th.dataset.ord, o = FC_ORD.get(th.dataset.t === 'v' ? FC_VIAGEM : FC_LIVRE);
+    const k = th.dataset.ord, o = FC_ORD.get(FC_SECOES[th.dataset.t][1]);
     if (o.col === k) o.dir = -o.dir; else { o.col = k; o.dir = 1; }
     fcRender();
   });
