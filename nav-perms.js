@@ -14,9 +14,11 @@
 // <link> esquecido deixaria uma tela com a barra crua. As cores são as da própria Rizza
 // (`--bg`, `--accent`… de cada tela), com o valor atual como reserva.
 //
-// Recolher: o botão « no topo vira a barra numa faixa de ícones. A escolha fica no
-// localStorage, então vale para todas as telas; sem storage (aba anônima), abre aberta.
-// Ao recolher/abrir dispara `resize`, para Leaflet e Chart.js recalcularem a largura.
+// FECHADA, ABRE AO PASSAR O MOUSE (17/12/2026): as pessoas esqueciam a barra aberta e ela espremia as tabelas. Agora é sempre
+// uma faixa de ícones; com o mouse em cima (0,2 s) ela abre POR CIMA da página, sem empurrar nada. "Fixar menu" a deixa aberta
+// e aí, sim, ela empurra — escolha de cada navegador (localStorage). Toque (celular, tablet): ☰ abre, tocar fora fecha; até
+// 17/12 a tela estreita escondia o botão e não havia como ler os nomes. Fixar/soltar dispara `resize` (Leaflet, Chart.js).
+// Aberta ou fechada, cada ícone fica no MESMO lugar: se andasse, a pessoa mirava num item e clicava noutro.
 (function () {
   // Ordem canônica das abas. `page` = chave de permissão (paginas_permitidas);
   // `id` = identificador da aba ativa; `label` = emoji + texto (o /inicio separa os dois).
@@ -125,22 +127,28 @@
     { nome: 'Sistema',    abas: ['reuniao', 'admin', 'uso', 'ssw_codigos'] }
   ];
 
-  var CHAVE_RECOLHIDA = 'rizza.nav.recolhida';
+  var CHAVE_FIXADA = 'rizza.nav.fixada';      // a antiga 'rizza.nav.recolhida' não vale mais: todos começam fechados
+  var CHAVE_CLIQUE = 'rizza.nav.clicou';      // sessionStorage: veio de um clique no menu, com o mouse ainda em cima dele
+  var ESPERA_ABRIR = 180, ESPERA_FECHAR = 280;
 
   var CSS = [
-    ':root { --nav-w: 232px; }',
-    'html.nav-recolhida { --nav-w: 60px; }',
+    // --nav-w = o espaço que a página reserva; a barra aberta por cima é mais larga que ele.
+    ':root { --nav-aberta: 232px; --nav-faixa: 60px; --nav-pad: 12px; --nav-w: var(--nav-faixa); }',
+    'html.nav-fixada { --nav-w: var(--nav-aberta); }',
     // O fundo do <html> cobre a faixa da margem enquanto a barra anima.
     'html.com-nav { background: var(--bg, #0a0e17); }',
     'body.tem-sidebar { margin-left: var(--nav-w); transition: margin-left .18s ease; }',
-    '.side-nav { position: fixed; top: 0; left: 0; bottom: 0; width: var(--nav-w);',
+    '.side-nav { position: fixed; top: 0; left: 0; bottom: 0; width: var(--nav-aberta);',
     '  box-sizing: border-box; background: var(--nav-bg); border-right: 1px solid var(--border, #1e293b);',
-    '  padding: 14px 12px 12px; display: flex; flex-direction: column; gap: 2px;',
+    '  padding: 14px var(--nav-pad) 12px; display: flex; flex-direction: column; gap: 2px;',
     '  overflow-y: auto; overflow-x: hidden; z-index: 900; transition: width .18s ease;',
     "  font-family: 'DM Sans', -apple-system, 'Segoe UI', Roboto, sans-serif; }",
-    '.side-nav::-webkit-scrollbar { width: 6px; }',
-    '.side-nav::-webkit-scrollbar-thumb { background: var(--border, #1e293b); border-radius: 3px; }',
-    '.side-nav .topo { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 2px 2px 14px; }',
+    // por cima dos botões do Leaflet (z-index 1000) e das barras das telas
+    'html.nav-aberta .side-nav { z-index: 1200; box-shadow: 8px 0 28px rgba(0,0,0,.45); }',
+    '.nav-veu { position: fixed; inset: 0; z-index: 1190; background: rgba(0,0,0,.5); }',
+    '.side-nav { scrollbar-width: none; }',
+    '.side-nav::-webkit-scrollbar { width: 0; }',
+    '.side-nav .topo { flex: none; height: 112px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between; padding: 0 0 12px; }',
     '.side-nav .marca { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--text, #e2e8f0); min-width: 0; }',
     // Aberta: o logo inteiro (mapa + RIZZA LOG). Recolhida: só o mapa, que funciona sozinho.
     '.side-nav .marca .logo-mapa { display: none; width: 38px; height: auto; }',
@@ -149,14 +157,13 @@
     // "Analytics" alinhado ao R de RIZZA (o R começa em 1/3 da largura do logo).
     '.side-nav .marca .sub { font-size: 9px; color: var(--text-dim, #94a3b8); letter-spacing: 2.2px; text-transform: uppercase;',
     '  white-space: nowrap; padding-left: 53px; }',
-    'html.nav-recolhida .side-nav .marca .logo-mapa { display: block; }',
-    '.side-nav .recolher { flex-shrink: 0; width: 26px; height: 26px; border-radius: 7px; cursor: pointer;',
+    '.side-nav .recolher { align-self: flex-start; flex: none; box-sizing: border-box; height: 28px; min-width: 36px; border-radius: 7px; cursor: pointer; white-space: nowrap;',
     '  background: transparent; border: 1px solid var(--border, #1e293b); color: var(--text-dim, #94a3b8);',
-    '  font-size: 13px; line-height: 1; display: grid; place-items: center; padding: 0; }',
+    "  font: 500 11.5px 'DM Sans', -apple-system, 'Segoe UI', Roboto, sans-serif; display: flex; align-items: center; gap: 7px; padding: 0 10px; }",
     '.side-nav .recolher:hover { border-color: var(--accent, #38bdf8); color: var(--accent, #38bdf8); }',
-    '.side-nav .grupo { font-size: 9.5px; text-transform: uppercase; letter-spacing: 1px; color: var(--text-faint);',
-    '  padding: 12px 9px 4px; white-space: nowrap; }',
-    '.side-nav a.item { display: flex; align-items: center; gap: 10px; padding: 7px 9px; border-radius: 8px;',
+    '.side-nav .grupo { flex: none; height: 28px; box-sizing: border-box; font-size: 9.5px; text-transform: uppercase; letter-spacing: 1px; color: var(--text-faint);',
+    '  padding: 13px 8px 0; white-space: nowrap; overflow: hidden; line-height: 1; }',
+    '.side-nav a.item { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 8px; flex: none;',
     '  color: var(--text-dim, #94a3b8); font-size: 13.5px; font-weight: 500; text-decoration: none;',
     '  white-space: nowrap; transition: background .15s, color .15s; }',
     '.side-nav a.item .ic { width: 20px; text-align: center; font-size: 14px; flex-shrink: 0; }',
@@ -175,39 +182,26 @@
     '  border: 1px solid var(--border, #1e293b); color: var(--text-dim, #94a3b8); border-radius: 7px;',
     "  padding: 3px 8px; font: 500 11.5px 'DM Sans', -apple-system, 'Segoe UI', Roboto, sans-serif; white-space: nowrap; }",
     '.side-nav .tema-btn:hover { border-color: var(--accent, #38bdf8); color: var(--accent, #38bdf8); }',
-    // Recolhida: some o texto, não a navegação — o title de cada item vira a dica.
-    'html.nav-recolhida .side-nav { padding: 14px 8px 12px; }',
-    'html.nav-recolhida .side-nav .topo { flex-direction: column; gap: 10px; }',
-    'html.nav-recolhida .side-nav .marca .texto, html.nav-recolhida .side-nav .grupo,',
+    // Recolhida: some o texto, não a navegação. Só largura e texto mudam — altura de nada (ver o topo do arquivo).
+    'html.nav-recolhida .side-nav { width: var(--nav-faixa); }',
+    'html.nav-recolhida .side-nav .marca .texto, html.nav-recolhida .side-nav .recolher .txt,',
     'html.nav-recolhida .side-nav a.item .rotulo, html.nav-recolhida .side-nav .rodape .quem,',
     'html.nav-recolhida .side-nav .rodape .papel { display: none; }',
-    'html.nav-recolhida .side-nav a.item { justify-content: center; padding: 8px 4px; }',
-    'html.nav-recolhida .side-nav .grupo-sep { display: block; }',
-    '.side-nav .grupo-sep { display: none; height: 1px; background: var(--border, #1e293b); margin: 8px 6px; }',
-    'html.nav-recolhida .side-nav .rodape { align-items: center; }',
-    'html.nav-recolhida .side-nav .rodape .linha { flex-direction: column; }',
+    'html.nav-recolhida .side-nav .marca .logo-mapa { display: block; margin: 0 -1px; }',
+    'html.nav-recolhida .side-nav .recolher { justify-content: center; padding: 0; width: 36px; font-size: 15px; }',
+    // o título do grupo vira uma linha, na mesma altura
+    'html.nav-recolhida .side-nav .grupo { color: transparent; background: linear-gradient(var(--border, #1e293b), var(--border, #1e293b)) center 16px / 70% 1px no-repeat; }',
+    // "Sair" fica embaixo nos dois estados: com o tema ali, abrir o menu punha o Sair debaixo do clique
+    'html.nav-recolhida .side-nav .rodape .linha { flex-direction: column-reverse; align-items: center; }',
     'html.nav-recolhida .side-nav .tema-btn .rotulo { display: none; }',
-    // Tela estreita: sempre faixa de ícones, e o botão sai (não há o que abrir).
-    '@media (max-width: 900px) {',
-    '  :root, html.nav-recolhida { --nav-w: 56px; }',
-    '  .side-nav { padding: 12px 6px; }',
-    '  .side-nav .topo { flex-direction: column; }',
-    '  .side-nav .recolher, .side-nav .marca .texto, .side-nav .grupo, .side-nav a.item .rotulo,',
-    '  .side-nav .rodape .quem, .side-nav .rodape .papel { display: none; }',
-    '  .side-nav .grupo-sep { display: block; }',
-    '  .side-nav .marca .logo-mapa { display: block; width: 34px; }',
-    '  .side-nav a.item { justify-content: center; padding: 8px 4px; }',
-    '  .side-nav .rodape { align-items: center; }',
-    '  .side-nav .rodape .linha { flex-direction: column; }',
-    '  .side-nav .tema-btn .rotulo { display: none; }',
-    '}'
+    '@media (max-width: 900px) { :root { --nav-faixa: 56px; --nav-pad: 10px; } }'
   ].join('\n');
 
-  function lerRecolhida() {
-    try { return window.localStorage.getItem(CHAVE_RECOLHIDA) === '1'; } catch (e) { return false; }
+  function lerFixada() {
+    try { return window.localStorage.getItem(CHAVE_FIXADA) === '1'; } catch (e) { return false; }
   }
-  function gravarRecolhida(v) {
-    try { window.localStorage.setItem(CHAVE_RECOLHIDA, v ? '1' : '0'); } catch (e) {}
+  function gravarFixada(v) {
+    try { window.localStorage.setItem(CHAVE_FIXADA, v ? '1' : '0'); } catch (e) {}
   }
 
   function podeVer(aba, me) {
@@ -254,18 +248,87 @@
     document.head.appendChild(st);
   }
 
-  function alternar() {
-    var rec = !document.documentElement.classList.contains('nav-recolhida');
-    document.documentElement.classList.toggle('nav-recolhida', rec);
-    gravarRecolhida(rec);
+  // Estado: FIXADA (empurra a página) ou faixa, que pode estar ABERTA por cima. Tela estreita nunca fixa: não sobra página.
+  var raiz = document.documentElement, estreita = window.matchMedia('(max-width: 900px)');
+  var E = { aberta: false, abriuEm: 0, espera: null, ignorar: false };
+
+  function fixada() { return lerFixada() && !estreita.matches; }
+
+  function aplicar() {
+    var fix = fixada();
+    if (fix) E.aberta = false;
+    raiz.classList.toggle('nav-fixada', fix);
+    raiz.classList.toggle('nav-aberta', E.aberta);
+    raiz.classList.toggle('nav-recolhida', !fix && !E.aberta);
     var b = document.querySelector('.side-nav .recolher');
     if (b) {
-      b.textContent = rec ? '»' : '«';
-      b.title = rec ? 'Mostrar menu' : 'Recolher menu';
+      var fecha = E.aberta && E.toque;
+      b.firstChild.textContent = fix ? '«' : fecha ? '✕' : E.aberta ? '📌' : '☰';
+      b.lastChild.textContent = fix ? 'Soltar menu' : fecha ? 'Fechar' : 'Fixar menu';
+      b.title = fix ? 'Deixar só os ícones; o menu abre ao passar o mouse' : fecha ? 'Fechar o menu' : E.aberta ? 'Deixar o menu sempre aberto' : 'Abrir o menu';
+      b.setAttribute('aria-label', b.title);
+      b.setAttribute('aria-expanded', fix || E.aberta ? 'true' : 'false');
     }
+    var veu = document.querySelector('.nav-veu');
+    if (E.aberta && E.toque && !veu) {
+      veu = document.createElement('div');
+      veu.className = 'nav-veu';
+      veu.addEventListener('click', function () { abrir(false); });
+      document.body.appendChild(veu);
+    } else if (veu && !(E.aberta && E.toque)) veu.parentNode.removeChild(veu);
+  }
+
+  function abrir(v, toque) {
+    clearTimeout(E.espera);
+    if (fixada() || E.aberta === v) return;
+    E.aberta = v; E.toque = !!toque; E.abriuEm = Date.now();
+    aplicar();
+  }
+
+  function fixar(v) {
+    gravarFixada(v);
+    E.aberta = false;
+    aplicar();
     // Mapa (Leaflet) e gráficos (Chart.js) só recalculam a largura no resize da janela.
     window.dispatchEvent(new Event('resize'));
     setTimeout(function () { window.dispatchEvent(new Event('resize')); }, 220);
+  }
+
+  function ligarMouse(nav, btn) {
+    var toque = false;                                    // o último contato foi com o dedo?
+    nav.addEventListener('pointerdown', function (ev) { toque = ev.pointerType !== 'mouse'; }, true);
+    nav.addEventListener('pointerenter', function (ev) {
+      if (ev.pointerType !== 'mouse' || E.ignorar) return;
+      clearTimeout(E.espera);
+      E.espera = setTimeout(function () { abrir(true); }, ESPERA_ABRIR);
+    });
+    nav.addEventListener('pointerleave', function (ev) {
+      if (ev.pointerType !== 'mouse') return;
+      E.ignorar = false;
+      clearTimeout(E.espera);
+      E.espera = setTimeout(function () { abrir(false); }, ESPERA_FECHAR);
+    });
+    btn.addEventListener('click', function () {
+      if (fixada()) return fixar(false);
+      if (!E.aberta) return abrir(true, toque || estreita.matches);
+      if (E.toque) return abrir(false);
+      // quem mirou no ☰ e clicou com o menu acabando de abrir queria abrir, não fixar
+      if (Date.now() - E.abriuEm > 600) fixar(true);
+    });
+    // teclado: o Tab entra no menu e ele abre; sai, fecha
+    nav.addEventListener('focusin', function (ev) { if (ev.target.matches(':focus-visible') && !toque) abrir(true); });
+    nav.addEventListener('focusout', function (ev) { if (!E.toque && ev.relatedTarget && !nav.contains(ev.relatedTarget)) abrir(false); });
+    document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape' && E.aberta) abrir(false); });
+    // clicou num item: a tela nova nasce com o mouse ainda em cima da faixa, e o menu abriria de novo por cima dela
+    nav.addEventListener('click', function (ev) {
+      if (ev.target.closest('a[href]')) try { sessionStorage.setItem(CHAVE_CLIQUE, String(Date.now())); } catch (e) {}
+    });
+    try {
+      var t = +sessionStorage.getItem(CHAVE_CLIQUE); sessionStorage.removeItem(CHAVE_CLIQUE);
+      if (t && Date.now() - t < 15000) { E.ignorar = true; setTimeout(function () { E.ignorar = false; }, 2500); }
+    } catch (e) {}
+    var mudou = function () { E.aberta = false; aplicar(); };
+    if (estreita.addEventListener) estreita.addEventListener('change', mudou); else estreita.addListener(mudou);
   }
 
   function montarMenu(me) {
@@ -274,8 +337,6 @@
     var ativo = ph.getAttribute('data-nav-active') || '';
 
     injetarCss();
-    var rec = lerRecolhida();
-    document.documentElement.classList.toggle('nav-recolhida', rec);
 
     var nav = document.createElement('aside');
     nav.className = 'side-nav';
@@ -293,9 +354,10 @@
     var btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'recolher';
-    btn.textContent = rec ? '»' : '«';
-    btn.title = rec ? 'Mostrar menu' : 'Recolher menu';
-    btn.addEventListener('click', alternar);
+    btn.appendChild(document.createElement('span'));
+    var txt = document.createElement('span');
+    txt.className = 'txt';
+    btn.appendChild(txt);
     topo.appendChild(marca);
     topo.appendChild(btn);
     nav.appendChild(topo);
@@ -310,9 +372,6 @@
       t.className = 'grupo';
       t.textContent = g.nome;
       nav.appendChild(t);
-      var sep = document.createElement('div');   // o título some recolhida; a linha fica
-      sep.className = 'grupo-sep';
-      nav.appendChild(sep);
       itens.forEach(function (a) { nav.appendChild(criarItem(a, a.id === ativo)); });
     });
 
@@ -344,6 +403,8 @@
     nav.appendChild(rod);
 
     document.body.insertBefore(nav, document.body.firstChild);
+    aplicar();
+    ligarMouse(nav, btn);
     document.documentElement.classList.add('com-nav');
     document.body.classList.add('tem-sidebar');
     // Todos os placeholders somem (algumas telas antigas declaravam mais de um).
