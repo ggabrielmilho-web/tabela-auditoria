@@ -1592,6 +1592,66 @@ def _cavalos_rizza(cur, t):
     return out
 
 
+# ── em que pé está a viagem (17/12/26, pedido do Gabriel: uma barrinha na rota) ────────────────────────────────────
+R_PROGRESSO_KM = 50.0          # mais longe que isso da rota planejada: foi por outro caminho, e o ponto mais perto engana
+_ROTAS = {}                    # carga_id → (md5 da polyline, pontos, km acumulado): a rota é pesada e quase nunca muda
+_ROTAS_MAX = 300
+
+
+def _rotas_medidas(cur, ids):
+    """{carga_id: (pontos, km acumulado até cada ponto)} das rotas planejadas; só lê e decodifica a que mudou."""
+    import math
+    import ors_client
+    cur.execute("SELECT id, md5(rota_planejada_polyline) FROM embarques_cargas WHERE id = ANY(%s) "
+                "AND rota_planejada_polyline IS NOT NULL", (list(ids),))
+    atuais = dict(cur.fetchall())
+    faltam = [i for i, h in atuais.items() if _ROTAS.get(i, (None,))[0] != h]
+    if faltam:
+        if len(_ROTAS) + len(faltam) > _ROTAS_MAX:
+            _ROTAS.clear()
+            faltam = list(atuais)
+        cur.execute("SELECT id, rota_planejada_polyline FROM embarques_cargas WHERE id = ANY(%s)", (faltam,))
+        for i, poly in cur.fetchall():
+            try:
+                pts = ors_client.decodificar_polyline(poly)
+            except Exception:
+                pts = []
+            acum = [0.0]
+            for a, b in zip(pts, pts[1:]):
+                acum.append(acum[-1] + math.hypot((b[0] - a[0]) * 110.57,
+                                                  (b[1] - a[1]) * 111.32 * math.cos(math.radians(b[0]))))
+            _ROTAS[i] = (atuais[i], pts, acum)
+    return {i: _ROTAS[i][1:] for i in atuais if i in _ROTAS and _ROTAS[i][2][-1] > 0}
+
+
+def _progresso(l, c, rota):
+    """{'pct', 'faltam_km', 'base'} da viagem atual. 'rota' = quanto da ESTRADA planejada ficou para trás (o ponto da rota
+    mais perto do veículo); longe dela, 'reta' = origem × destino em linha reta, aproximado. Quem manda nas pontas é a
+    etapa: não saiu = 0; chegou = 100, mesmo que já tenha ido buscar a próxima carga."""
+    import math
+    if c['etapa'] == 'Aberta':
+        return {'pct': 0, 'faltam_km': round(float(c['km_plan'])) if c['km_plan'] else None, 'base': 'origem'}
+    if c['etapa'] == 'No destino':
+        return {'pct': 100, 'faltam_km': 0, 'base': 'destino'}
+    if l['lat'] is None:
+        return None
+    frac, base = None, 'rota'
+    if rota:
+        pts, acum = rota
+        k = math.cos(math.radians(l['lat']))
+        perto, i = min((math.hypot((p[0] - l['lat']) * 110.57, (p[1] - l['lng']) * 111.32 * k), i) for i, p in enumerate(pts))
+        if perto <= R_PROGRESSO_KM:
+            frac = acum[i] / acum[-1]
+    if frac is None:
+        d_org = geocoding.km_entre(l['lat'], l['lng'], c['olat'], c['olng'])
+        d_dst = geocoding.km_entre(l['lat'], l['lng'], c['dlat'], c['dlng'])
+        if d_org is None or d_dst is None or d_org + d_dst <= 0:
+            return None
+        frac, base = d_org / (d_org + d_dst), 'reta'
+    pct = min(99, max(1, round(100 * frac)))            # 0 e 100 são da etapa: em rota nunca "ainda não saiu" nem "chegou"
+    return {'pct': pct, 'faltam_km': round(float(c['km_plan']) * (1 - frac)) if c['km_plan'] else None, 'base': base}
+
+
 def _motores(cur, t, cargas, ordens, carretas):
     """As linhas dos cavalos e trucks da Rizza (17/12/26, pedido do operacional). Uma linha por CONJUNTO: carregado, o
     cavalo aparece na linha da carreta; livre, carreta e cavalo têm cada um a sua. O truck não tem carreta e tem sempre a
@@ -1659,10 +1719,12 @@ def frota_completa(cur, dia=None, agora=None):
             if l[campo] == 'olhar':
                 l[campo] = 'trabalhando'
     carga = {c['id']: c for c in cargas}
+    rotas = _rotas_medidas(cur, {l['carga_id'] for l in veiculos if l['carga_id'] in carga and carga[l['carga_id']]['etapa'] not in ('Aberta', 'No destino')})
     por_carreta, por_cavalo = _proximas_coletas(cur, t, 'carreta'), _proximas_coletas(cur, t, 'cavalo')
     for l in veiculos:
         if l['grupo'] == 'carregada' and l['carga_id'] in carga:
             l['proxima_coleta'] = _proximo_embarque(l, carga[l['carga_id']], por_carreta, por_cavalo)
+            l['progresso'] = _progresso(l, carga[l['carga_id']], rotas.get(l['carga_id']))
     outras = [l['proxima_coleta']['outra_carreta'] for l in veiculos if (l.get('proxima_coleta') or {}).get('outra_carreta')]
     ssw = _placas_da_carga(cur, outras + [l['cavalo'] for l in veiculos if l['estado'] == 'a caminho da coleta'])
     for l in veiculos:

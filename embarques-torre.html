@@ -187,8 +187,8 @@
   .aba { background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; padding: 7px 16px; color: var(--text-dim); font: 600 .8rem 'DM Sans'; cursor: pointer; }
   .aba:hover, .aba.on { border-color: var(--accent); color: var(--accent); }
   /* 17/12/26: os filtros têm lugar e tamanho FIXOS — com a largura do texto, cada clique quebrava a linha e empurrava o resto */
-  /* 17/12/26 (Gabriel): a aba abre a 80%, como o zoom do navegador — só o conteúdo dela; o topo e as abas não mudam de lugar */
-  #fc { --z: .8; zoom: var(--z); }
+  /* 17/12/26 (Gabriel): a aba abre a 90% (nasceu a 80%), como o zoom do navegador — só o conteúdo dela; o topo e as abas não mudam de lugar */
+  #fc { --z: .9; zoom: var(--z); }
   #fc { --fc-claro: color-mix(in srgb, var(--text) 80%, var(--text-dim)); }      /* letra miúda legível nos dois temas */
   #fc .cab th:not(.ord), #fc .fc-conta, #fc .fc-sit button:not(.on), #fc .fc-sec .nota { color: var(--fc-claro); }
   #fc .tag-prev, #fc .faint, #fc .seta-l, #fc .anot-bt:not(.mais), #fc .fc-rodape { color: var(--text-dim); }
@@ -209,7 +209,7 @@
   .cp input:focus, .cp select:focus { outline: none; border-color: var(--accent); }
   .cp .on { border-color: var(--accent); color: var(--accent); font-weight: 600; } .cp option { color: var(--text); background: var(--surface2); font-weight: 400; } .cp option:disabled { color: var(--text-faint); }
   #fc-limpar { padding: 0; cursor: pointer; } #fc-limpar:disabled { opacity: .55; cursor: default; }
-  .fc-caixa { overflow: auto; max-height: calc((100vh - 280px) / var(--z, 1)); border: 1px solid var(--border); border-radius: 10px; margin: 0 0 20px; background: var(--surface); }
+  .fc-caixa { overflow: auto; max-height: calc((100vh - 296px) / var(--z, 1)); border: 1px solid var(--border); border-radius: 10px; margin: 0 0 20px; background: var(--surface); }
   .fc-caixa table { border-collapse: collapse; }
   .fc-caixa thead th { position: sticky; top: 0; z-index: 2; background: var(--surface); text-align: left; font-weight: 600; padding: 7px 6px;
                        font-size: .6rem; text-transform: uppercase; letter-spacing: .08em; color: var(--text-faint); border-bottom: 1px solid var(--border); cursor: pointer; user-select: none; white-space: nowrap; }
@@ -245,6 +245,12 @@
   .ic-ficha { flex: none; margin-left: 6px; text-decoration: none; font-size: .78rem; opacity: .85; } .ic-ficha:hover { opacity: 1; }
   #dica { position: fixed; z-index: 1500; max-width: 420px; padding: 8px 12px; background: var(--surface2); color: var(--text); border: 1px solid var(--accent); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.35); font: .8rem/1.5 'DM Sans'; white-space: pre-line; pointer-events: none; }
   #dica[hidden] { display: none; }
+  .barra-v { display: block; height: 3px; border-radius: 2px; background: var(--border); overflow: hidden; }
+  .barra-v > i { display: block; height: 100%; border-radius: 2px; background: var(--accent); }
+  .barra-v.fim > i { background: var(--green); } .barra-v.velha > i { opacity: .45; }
+  .fc-t td.rota .cel-t { display: block; overflow: hidden; text-overflow: ellipsis; line-height: 1.25; }
+  .fc-t td.rota .barra-v { margin-top: 3px; }
+  #dica .barra-v { height: 8px; min-width: 240px; margin: 7px 0 6px; border-radius: 4px; }
   .tag-prev { font: .64rem 'DM Sans'; color: var(--text-faint); }
   .prev { white-space: nowrap; color: var(--text-dim); } .prev.atras { color: var(--red); font-weight: 600; }
   .fc-vazio { padding: 14px; color: var(--text-faint); font-size: .78rem; }
@@ -1020,6 +1026,19 @@ const coletaHtml = c => { const p = c.proxima_coleta; if (!p) return `<td>${nada
   return `<td title="${esc(dica)}"><b>${fmtHora(p.limite).replace(',', '')}</b>${p.outra_carreta ? ` <span class="tag-prev">com ${esc(p.outra_carreta)}</span>` : ''} · ${esc(rota)}</td>`; };
 const anotTd = c => { const a = c.anotacao, ed = ANOT_EDIT && ANOT_EDIT.chave === c.chave;
   return `<td class="anot-td${ed ? ' ed' : ''}"${a && !ed ? ` title="${esc(`${a.texto} — ${a.por || '?'}, há ${haTempo(a.em)}`)}"` : ''}><div class="cel">${anotacaoHtml(c)}</div></td>`; };
+// A ROTA COM A BARRINHA (17/12/26, pedido do Gabriel): quanto da viagem ficou para trás. Verde = chegou; vazia = não saiu;
+// apagada = a posição é antiga. Na dica, a barra maior com o que falta.
+const rotaHtml = c => {
+  if (!fcOrigem(c) && !fcDestino(c)) return `<td>${nada}</td>`;
+  const r = `${fcOrigem(c) || '?'} → ${fcDestino(c) || '?'}`, p = c.progresso;
+  if (!p) return tdTxt(r, '');
+  const km = p.faltam_km == null ? '' : p.faltam_km.toLocaleString('pt-BR') + ' km', velha = c.posicao_idade_h == null || c.posicao_idade_h > 12;
+  const txt = p.base === 'origem' ? `ainda não saiu${km ? ' · ' + km + ' pela frente' : ''}` : p.base === 'destino' ? 'chegou ao destino'
+    : `${p.pct}% da viagem${km ? ` · faltam ${p.base === 'reta' ? 'cerca de ' : ''}${km}` : ''}`;
+  const onde = p.base === 'origem' || p.base === 'destino' ? '' : `\n${velha ? 'pela última posição, ' : ''}${fcOnde(c) ? 'em ' + fcOnde(c) + ', ' : ''}há ${fmtIdade(c.posicao_idade_h)}${p.base === 'reta' ? '\nfora da rota planejada: valor aproximado' : ''}`;
+  const cls = `barra-v${p.pct === 100 ? ' fim' : ''}${velha && p.pct && p.pct < 100 ? ' velha' : ''}`;
+  return `<td class="rota" title="${esc(r + '\n' + txt + onde)}" data-pct="${p.pct}" data-barra="${cls}"><span class="cel-t">${esc(r)}</span><i class="${cls}"><i style="width:${p.pct}%"></i></i></td>`;
+};
 // [chave, título, largura, valor para ordenar, célula]
 const cSit = ['sit', 'Situação', 190, c => BALDE_N[c.balde] + sit1(c),
   c => `<td class="dim" title="${esc(BALDE[c.balde_auto || c.balde].k + ' · ' + sit1(c) + (c.status_manual ? ' · ' + c.status_manual.status + (c.status_manual.obs ? ' (' + c.status_manual.obs + ')' : '') + ', marcado por ' + (c.status_manual.por || '?') + ' há ' + haTempo(c.status_manual.em) : ''))}"><div class="cel"><span class="bd ${c.balde}"></span>${c.status_manual ? `<span class="st-man" style="margin:0 5px 0 0">${esc(c.status_manual.status)}</span>` : ''}${c.carga_id ? `<a class="cel-t onde-lnk" href="/embarques/cargas/${c.carga_id}/mapa" target="_blank" title="abrir o mapa da viagem ${esc(c.carga)}">${esc(sit1(c))}</a><a class="ic-ficha" href="/viagem/${encodeURIComponent(c.carga)}" target="_blank" title="abrir a ficha da viagem ${esc(c.carga)}">📄</a>` : `<span class="cel-t">${esc(sit1(c))}</span>`}${fcEdita() ? `<button class="anot-bt" data-st-editar="${esc(c.chave)}" title="${c.status_manual ? 'trocar ou tirar o status' : 'marcar status: ' + esc(fcOpcoes(c).join(', '))}">✎</button>` : ''}</div></td>`];
@@ -1035,7 +1054,7 @@ const FC_VIAGEM = [
   ['vinc', 'Vínculo', 70, c => c.tipo, c => tdTxt(c.tipo)],
   cSit, cOnde,
   ['cli', 'Cliente', 122, c => cliCurto(fcCliente(c)), c => tdCli(fcCliente(c), '')],
-  ['rota', 'Origem → destino', 212, c => fcOrigem(c) + fcDestino(c), c => { const r = fcOrigem(c) || fcDestino(c) ? `${fcOrigem(c) || '?'} → ${fcDestino(c) || '?'}` : ''; return tdTxt(r, ''); }],
+  ['rota', 'Origem → destino', 212, c => fcOrigem(c) + fcDestino(c), rotaHtml],
   ['prev', 'Prev. entrega', 98, c => (fcPrev(c) || {}).dia, prevHtml],
   ['prox', 'Próximo embarque', 262, c => (c.proxima_coleta || {}).limite, coletaHtml],
   ['anot', 'Anotação', 120, c => (c.anotacao || {}).texto, anotTd],
@@ -1268,7 +1287,13 @@ function ligarDetalhe() {
     alvo = el;
     espera = setTimeout(() => {
       if (!el.isConnected) return some();
-      cx.textContent = el.dataset.dica; cx.hidden = false;
+      cx.textContent = el.dataset.dica;
+      if (el.dataset.pct) {                                // a rota: a barra entra entre a 1ª linha e o resto
+        const [um, ...resto] = el.dataset.dica.split('\n'), b = document.createElement('i');
+        b.className = el.dataset.barra; b.appendChild(document.createElement('i')).style.width = el.dataset.pct + '%';
+        cx.replaceChildren(um, b, resto.join('\n'));
+      }
+      cx.hidden = false;
       const r = el.getBoundingClientRect(), w = cx.offsetWidth, h = cx.offsetHeight;
       cx.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
       cx.style.top = (r.bottom + h + 10 > innerHeight ? r.top - h - 6 : r.bottom + 6) + 'px';      // sem espaço embaixo, abre em cima
