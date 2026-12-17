@@ -1179,11 +1179,15 @@ def robo_desmarcar(cur, conta, banco_id=None, acao=None, item_id=None, quem=None
     return None
 
 
-def robo_pedir(cur, tipo, quem, simular=False):
+def robo_pedir(cur, tipo, quem, simular=False, conta=None, de=None, ate=None):
     """Põe um pedido na fila → id. ValueError com a explicação quando não pode.
-    simular (só no 'fila'): o robô abre cada despesa, confere e preenche, mas não grava nada no SSW."""
+    simular (só no 'fila'): o robô abre cada despesa, confere e preenche, mas não grava nada no SSW.
+    conta/de/ate (obrigatórios no 'fila'): roda só o que foi marcado no extrato que está na tela; o resto continua
+    marcado (17/12/2026: quem rodou o dia 15 levou junto, sem saber, 11 baixas marcadas no dia 14)."""
     if tipo not in ROBO_TIPOS:
         raise ValueError('Pedido inválido.')
+    if tipo == 'fila' and not (conta and de and ate):
+        raise ValueError('A tela mudou: o robô agora roda só o dia selecionado. Aperte Ctrl+F5 e peça de novo.')
     cur.execute('LOCK TABLE conc_robo_pedido IN SHARE ROW EXCLUSIVE MODE')    # dois cliques juntos = um pedido só
     _robo_limpar(cur)
     cur.execute("SELECT pedido_por FROM conc_robo_pedido WHERE tipo = %s AND status IN ('fila', 'rodando') LIMIT 1", (tipo,))
@@ -1192,15 +1196,16 @@ def robo_pedir(cur, tipo, quem, simular=False):
         raise ValueError(('A atualização do 477 e do 456' if tipo == '477' else 'O robô') +
                          f' já foi pedido por {r[0] or "alguém"} e ainda não terminou — espere ele terminar.')
     if tipo == 'fila':
-        cur.execute("SELECT count(1) FROM conc_robo_item WHERE estado = 'marcado'")
+        onde, args = "estado = 'marcado' AND conta = %s AND data_banco BETWEEN %s AND %s", (conta, de, ate)
+        cur.execute(f'SELECT count(1) FROM conc_robo_item WHERE {onde}', args)
         if not cur.fetchone()[0]:
-            raise ValueError('Nenhuma despesa marcada para o robô.')
+            raise ValueError('Nenhuma despesa marcada para o robô no dia que está na tela.')
     cur.execute("INSERT INTO conc_robo_pedido (tipo, pedido_por, simular) VALUES (%s, %s, %s) RETURNING id",
                 (tipo, (quem or '')[:80] or None, bool(simular) and tipo == 'fila'))
     pid = cur.fetchone()[0]
     if tipo == 'fila':
-        cur.execute("""UPDATE conc_robo_item SET estado = 'pedido', pedido_id = %s, motivo = NULL, atualizado_em = now()
-                        WHERE estado = 'marcado'""", (pid,))
+        cur.execute(f"""UPDATE conc_robo_item SET estado = 'pedido', pedido_id = %s, motivo = NULL, atualizado_em = now()
+                        WHERE {onde}""", (pid, *args))
     return pid
 
 
@@ -1872,7 +1877,9 @@ def registrar(app, page_required, dax456, dax477, get_db, pbi=None):
     def api_conciliacao_robo_pedir():
         b = request.get_json(silent=True) or {}
         try:
-            pid = _com_cursor(get_db, lambda cur: robo_pedir(cur, b.get('tipo'), _quem(), b.get('simular') is True))
+            pid = _com_cursor(get_db, lambda cur: robo_pedir(
+                cur, b.get('tipo'), _quem(), b.get('simular') is True, str(b.get('conta') or ''),
+                _dia(b.get('de'), None), _dia(b.get('ate'), None)))
         except ValueError as e:
             return jsonify({'ok': False, 'error': str(e)}), 400
         return jsonify(_json({'ok': True, 'id': pid, **_estado()}))

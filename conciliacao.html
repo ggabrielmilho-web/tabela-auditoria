@@ -161,6 +161,7 @@
     .filtros .menu { right: auto; left: 0; }
     #conta, .busca, .anexar { width: 100%; min-width: 0; }
     input[type=date] { flex: 1; min-width: 0; }
+    #atalhos { width: 100%; } #atalhos button { flex: 1; }
   }
 </style>
 </head>
@@ -177,6 +178,7 @@
         <button data-p="dia">Último dia</button><button data-p="7">7 dias</button><button data-p="mes">Mês</button>
       </div>
       <input type="date" id="de" aria-label="De"> <input type="date" id="ate" aria-label="Até">
+      <button class="acao" id="btnVer" disabled title="Carrega o período escolhido (ou aperte Enter)">Ver</button>
       <button class="anexar" id="btnAnexar">📎 Anexar extrato (OFX)</button>
       <input type="file" id="arquivo" accept=".ofx,.OFX" multiple style="display:none">
       <span data-nav-menu data-nav-style="btn-anchor" data-nav-active="conciliacao"></span>
@@ -211,7 +213,7 @@
       <b>De onde vem cada lado.</b> O banco é o OFX que você anexa (Internet Banking → extrato → OFX/Money). A conta é reconhecida pelo próprio arquivo; anexar o mesmo arquivo de novo não duplica nada.
       O SSW é o relatório <b>456</b> (conta corrente do banco no SSW), que o robô traz todo dia até ontem. O <b>DEBITO VIA RET BCO-LIQUIDACAO</b> do 456 é um lote: a tela abre o lote pelas liquidações do <b>477</b> daquela conta e dia, e cada PIX/boleto do banco casa com a sua despesa.<br>
       <b>Conciliado (automático)</b> — mesmo dia e mesmo valor. Quando há mais de um com o mesmo valor no dia, quem decide o par é a prova: CNPJ, os 6 dígitos visíveis do CPF ou o nome. A baixa feita hoje aparece conciliada assim que o 477 é atualizado, sem esperar o 456 da madrugada; com valores iguais no dia, concilia se a quantidade for a mesma dos dois lados, e fica em "A confirmar" se faltar algum e nenhum nome desempatar.<br>
-      <b>A baixar na 476</b> — o banco pagou e a despesa ainda está <b>pendente</b> no 477 (foto da madrugada). Marque a caixinha <b>Robô</b> da linha para o robô baixar (o que não marcar fica pendente) e aperte <b>Rodar no servidor</b>. Ele confere no SSW na hora: se já tiver sido baixada à mão, não mexe. Depois, com a baixa no 456, a linha vira Conciliado sozinha.<br>
+      <b>A baixar na 476</b> — o banco pagou e a despesa ainda está <b>pendente</b> no 477 (foto da madrugada). Marque a caixinha <b>Robô</b> da linha para o robô baixar (o que não marcar fica pendente) e aperte <b>Rodar no servidor</b>: ele roda só a conta e o período que estão na tela. Ele confere no SSW na hora: se já tiver sido baixada à mão, não mexe. Depois, com a baixa no 456, a linha vira Conciliado sozinha.<br>
       <b>Em remessa</b> — a despesa foi enviada ao banco num arquivo de remessa e o retorno não veio (o "B" da última coluna do 477). O SSW não deixa baixar enquanto ela estiver lá, então o robô nem tenta. Tire da remessa no 475 e marque a caixinha <b>Robô</b>: a tela pergunta se já tirou e segue, sem precisar atualizar o 477 antes.<br>
       <b>Baixado em outra conta</b> — o dinheiro saiu deste banco, mas a baixa foi lançada no SSW em outra conta (ex.: adiantamento pago pelo Sicoob e baixado no Bradesco). Só aparece com prova de nome ou documento. Marque a caixinha <b>Robô</b> para ele <b>estornar</b> a baixa da outra conta; estornada, a despesa volta a ficar pendente e, depois de atualizar o 477, aparece como "A baixar na 476".<br>
       <b>Atualizar 477 + 456</b> — os dois vêm de madrugada. Se você lançou, baixou ou transferiu algo agora e quer enxergar na tela, o botão traz os dois do SSW (o 456 até ontem) e atualiza o Power BI; leva uns 20 a 30 minutos. Se um dos dois falhar, o outro entra mesmo assim e a tela diz qual foi.<br>
@@ -273,6 +275,21 @@ async function carregarContas(escolher) {
   carregar();
 }
 
+// A data não carrega sozinha (17/12/2026): quase sempre se trocam as duas, e a primeira já disparava a leitura.
+// "Ver" acende quando o período dos campos não é o que está na tela.
+function botaoVer() {
+  const muda = !!$('conta').value && (!D || $('de').value !== D.de || $('ate').value !== D.ate);
+  $('btnVer').disabled = !muda; $('btnVer').classList.toggle('forte', muda);
+}
+function verPeriodo() {
+  const de = $('de').value, ate = $('ate').value;
+  if (!de || !ate) { toast('Preencha as duas datas.', 3000); return; }
+  if (de > ate) { toast('A data final está antes da inicial.', 3000); return; }
+  if ($('btnVer').disabled) return;
+  document.querySelectorAll('#atalhos button').forEach(b => b.classList.remove('on'));
+  carregar();
+}
+
 function contaAtual() { return CONTAS.find(c => c.chave === $('conta').value); }
 
 function periodo(p, recarrega = true) {
@@ -312,7 +329,7 @@ function gravando(tab, id) {
   const det = tr.nextElementSibling;
   if (det && det.classList.contains('det')) det.remove();
 }
-let CARGA = 0;
+let CARGA = 0, ATE_MEXIDO = false;
 async function reler(ancora, recarregar) {
   const minha = ++CARGA;
   const q = new URLSearchParams({conta: D.conta, de: D.de, ate: D.ate});
@@ -332,6 +349,7 @@ async function reler(ancora, recarregar) {
 
 async function carregar(recarregar) {
   const minha = ++CARGA;
+  ATE_MEXIDO = false;
   const conta = $('conta').value;
   if (!conta) { $('app').style.display = 'none'; $('erro').innerHTML = '<div class="vazio-msg">Escolha a conta ou anexe um extrato (OFX).</div>'; return; }
   localStorage.setItem('rizza:conc:conta', conta);
@@ -355,6 +373,7 @@ async function carregar(recarregar) {
 
 // ── desenho ─────────────────────────────────────────────────────────────────
 function desenhar() {
+  botaoVer();
   const k = D.kpis;
   const ult = D.arquivos.length ? D.arquivos[D.arquivos.length - 1] : null;
   const aviso456 = D.cobertura_456 && D.ate > D.cobertura_456;
@@ -914,26 +933,39 @@ async function pedirRobo(tipo, btn, simular) {
     : 'Mandar o robô GRAVAR no SSW o que está marcado?\n\n' + resumoFila() + '\n\nEle confere cada despesa no SSW antes de mexer e confere de novo depois.';
   if (!confirm(msg)) return;
   btn.disabled = true;
-  const r = await fetch('/api/conciliacao/robo/pedir', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({tipo, simular: !!simular})});
+  const r = await fetch('/api/conciliacao/robo/pedir', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({tipo, simular: !!simular, ...(tipo === 'fila' ? {conta: D.conta, de: D.de, ate: D.ate} : {})})});
   const d = await r.json().catch(() => ({ok: false, error: 'resposta inválida'}));
   if (!d.ok) { toast(d.error || 'Não pediu.', 5000); btn.disabled = false; return; }
   toast('Pedido feito. O servidor da empresa pega em até 1 minuto.', 4000);
   aplicarRobo(d); if (D) desenharBanco(); vigiarRobo();
 }
-function contaFila(acao, estados) {
-  const its = (ROBO ? ROBO.itens : []).filter(i => i.acao === acao && estados.includes(i.estado));
+// O robô roda só o que foi marcado na conta e no período que estão na tela; o resto continua marcado.
+const naTela = i => !!D && i.conta === D.conta && i.data_banco >= D.de && i.data_banco <= D.ate;
+const marcadas = () => (ROBO ? ROBO.itens : []).filter(i => i.estado === 'marcado');
+function contaFila(acao) {
+  const its = marcadas().filter(i => i.acao === acao && naTela(i));
   return {n: its.length, v: its.reduce((a, i) => a + (+i.valor || 0), 0)};
 }
+const diaTela = () => !D ? '' : D.de === D.ate ? dm(D.de) : `${dm(D.de)} a ${dm(D.ate)}`;
+function foraDaTela() {                          // [{conta, dia, rot, n}] por conta e dia
+  const g = {};
+  for (const i of marcadas()) if (!naTela(i)) {
+    const k = i.conta + '|' + i.data_banco;
+    (g[k] = g[k] || {conta: i.conta, dia: i.data_banco, rot: `${dm(i.data_banco)} ${i.dados.conta_label || i.dados.conta_certa_label || i.conta}`, n: 0}).n++;
+  }
+  return Object.values(g).sort((a, b) => a.dia.localeCompare(b.dia) || a.conta.localeCompare(b.conta));
+}
 function resumoFila() {
-  const e = contaFila('estornar', ['marcado']), b = contaFila('baixar', ['marcado']);
-  return `${e.n} estorno(s) · R$ ${brl(e.v)}\n${b.n} baixa(s) · R$ ${brl(b.v)}`;
+  const e = contaFila('estornar'), b = contaFila('baixar'), fora = foraDaTela();
+  return `${D.apelido} · ${diaTela()}\n${e.n} estorno(s) · R$ ${brl(e.v)}\n${b.n} baixa(s) · R$ ${brl(b.v)}` +
+    (fora.length ? '\n\nNÃO entram agora (continuam marcadas):\n' + fora.slice(0, 6).map(f => `${f.rot}: ${f.n}`).join('\n') + (fora.length > 6 ? `\ne mais ${fora.length - 6} dia(s)` : '') : '');
 }
 function desenharRobo() {
   if (!ROBO) { $('robo').innerHTML = ''; return; }
   const P = ROBO.pedidos;
   const vivo = tipo => P.find(p => p.tipo === tipo && emAndamento(p));
   const ultimo = tipo => P.find(p => p.tipo === tipo && !emAndamento(p));
-  const e = contaFila('estornar', ['marcado']), b = contaFila('baixar', ['marcado']);
+  const e = contaFila('estornar'), b = contaFila('baixar'), fora = foraDaTela();
   const pf = vivo('fila'), p4 = vivo('477'), uf = ultimo('fila'), u4 = ultimo('477');
   const visto = ROBO.visto_em ? (Date.now() - new Date(ROBO.visto_em)) / 6e4 : null;
   const servidor = visto == null ? '<span class="st ruim">o servidor da empresa ainda não apareceu</span>'
@@ -957,9 +989,10 @@ function desenharRobo() {
       <td class="dim" style="white-space:normal;min-width:180px">${i.acao === 'estornar' && i.dados.conta_errada_label ? 'baixada em ' + esc(i.dados.conta_errada_label) + '. ' : ''}${esc(i.motivo || '')}</td>
       <td>${i.estado === 'marcado' ? `<button class="acao nao" data-tirar="${i.id}">Tirar</button>` : ''}</td></tr>`).join('');
   $('robo').innerHTML = `<div class="lin-r"><h3>🤖 Robô no SSW</h3>
-      <span>Marcadas (todas as contas): <b class="n">${e.n}</b> estorno(s) · R$ ${brl(e.v)} &nbsp;·&nbsp; <b class="n">${b.n}</b> baixa(s) · R$ ${brl(b.v)}</span>
+      <span>Marcadas em <b class="n">${diaTela() || '—'}</b>: <b class="n">${e.n}</b> estorno(s) · R$ ${brl(e.v)} &nbsp;·&nbsp; <b class="n">${b.n}</b> baixa(s) · R$ ${brl(b.v)}</span>
       <button class="acao" id="btnSimular" ${pf || !(e.n + b.n) ? 'disabled' : ''} title="Abre cada despesa no SSW, confere e preenche — não grava">🔍 Simular</button>
-      <button class="acao forte" id="btnRodar" ${pf || !(e.n + b.n) ? 'disabled' : ''}>▶ Rodar no servidor</button>
+      <button class="acao forte" id="btnRodar" ${pf || !(e.n + b.n) ? 'disabled' : ''}>▶ Rodar no servidor${D ? ' · ' + diaTela() : ''}</button>
+      ${fora.length ? `<span class="dim">Também marcadas, não entram agora: ${fora.slice(0, 6).map(f => `<a href="#" data-ir="${esc(f.conta)}|${f.dia}" title="Abrir este dia">${esc(f.rot)} (${f.n})</a>`).join(', ')}${fora.length > 6 ? ` e mais ${fora.length - 6} dia(s)` : ''}</span>` : ''}
       ${pf ? stPed(pf, 'Robô') : stFim(uf, 'Último robô')} ${servidor}</div>
     <div class="lin-r"><span>477 (despesas) de <b class="n">${D && D.foto_477 ? dm(D.foto_477) + ' ' + D.foto_477.slice(11, 16) : '—'}</b> · 456 (conta corrente) de <b class="n">${D && D.foto_456 ? dm(D.foto_456) + ' ' + D.foto_456.slice(11, 16) : '—'}</b></span>
       <button class="acao" id="btn477" ${p4 ? 'disabled' : ''}>↻ Atualizar 477 + 456</button>
@@ -971,6 +1004,14 @@ function desenharRobo() {
   $('btnSimular').onclick = ev => pedirRobo('fila', ev.target, true);
   $('btn477').onclick = ev => pedirRobo('477', ev.target);
   const det = $('detFila'); if (det) det.ontoggle = () => { ROBO_FILA_ABERTA = det.open; };
+  document.querySelectorAll('#robo [data-ir]').forEach(a => a.onclick = ev => {
+    ev.preventDefault();
+    const [conta, dia] = a.dataset.ir.split('|');
+    ABERTA = null; ROLAGEM.tabBanco = ROLAGEM.tabSobras = 0;
+    $('conta').value = conta; $('de').value = $('ate').value = dia;
+    document.querySelectorAll('#atalhos button').forEach(b => b.classList.remove('on'));
+    carregar();
+  });
   document.querySelectorAll('#robo [data-saida]').forEach(a => a.onclick = async ev => {
     ev.preventDefault();
     const r = await fetch('/api/conciliacao/robo/' + a.dataset.saida + '/saida'); const d = await r.json().catch(() => ({}));
@@ -1031,7 +1072,11 @@ async function anexar(arquivos, contaEscolhida) {
 // ── eventos ─────────────────────────────────────────────────────────────────
 $('conta').onchange = () => { ABERTA = null; ROLAGEM.tabBanco = ROLAGEM.tabSobras = 0; periodo('dia'); };
 document.querySelectorAll('#atalhos button').forEach(b => b.onclick = () => periodo(b.dataset.p));
-$('de').onchange = $('ate').onchange = () => { document.querySelectorAll('#atalhos button').forEach(b => b.classList.remove('on')); carregar(); };
+// Com um dia só na tela, trocar o "De" leva o "Até" junto; quem quer um intervalo troca o "Até" depois.
+$('de').onchange = () => { if (D && D.de === D.ate && !ATE_MEXIDO) $('ate').value = $('de').value; botaoVer(); };
+$('ate').onchange = () => { ATE_MEXIDO = true; botaoVer(); };
+$('de').onkeydown = $('ate').onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); verPeriodo(); } };
+$('btnVer').onclick = verPeriodo;
 $('busca').oninput = () => { BUSCA = limpo($('busca').value).replace(/r\$/g, ' ').trim(); ROLAGEM.tabBanco = ROLAGEM.tabSobras = 0; if (D) { desenharBanco(); desenharSobras(); } };
 $('btnAnexar').onclick = () => $('arquivo').click();
 $('arquivo').onchange = () => { const fs = [...$('arquivo').files]; $('arquivo').value = ''; if (fs.length) anexar(fs); };
