@@ -576,7 +576,7 @@ function desenharBanco() {
       <td class="mono"><span class="seta">▸</span> ${dm(l.data)}</td>
       <td class="n mono ${l.valor > 0 ? 'cr' : 'db'}">${brl(l.valor)}</td>
       <td class="corta">${esc(l.memo || '')}<span class="sub2">${esc(quemBanco(l))}</span></td>
-      <td><span class="chip ${l.status}">${ROT[l.status]}</span>${man}${chipRemessa(l)}${chipsRobo(l)}${l.aviso ? `<span class="sub2 aviso">⚠ ${esc(l.aviso)}</span>` : ''}</td>
+      <td>${esperaFoto(l) ? '' : `<span class="chip ${l.status}">${ROT[l.status]}</span>`}${man}${chipRemessa(l)}${chipsRobo(l)}${l.aviso ? `<span class="sub2 aviso">⚠ ${esc(l.aviso)}</span>` : ''}</td>
       ${celulaNota('banco', l)}
       <td class="corta">${sswTxt}${grupo}</td>
       <td class="prova">${esc(l.prova || '')}</td></tr>` + (aberta ? `<tr class="det"><td colspan="8">${detalheBanco(l)}</td></tr>` : '');
@@ -807,7 +807,7 @@ let ROBO = null, ROBO_TIMER = null, ROBO_ATIVO = new Set();
 const ACAO_DA = {baixar: 'baixar', outra: 'estornar'};
 const ROT_ITEM = {
   baixar: {marcado: 'Na fila do robô', pedido: 'Com o robô agora', feito: 'Baixada pelo robô', ja_estava: 'Já estava baixada no SSW', parou: 'Robô parou'},
-  estornar: {marcado: 'Na fila p/ estornar', pedido: 'Com o robô agora', feito: 'Estornada pelo robô', ja_estava: 'Já não estava baixada lá', parou: 'Robô parou'},
+  estornar: {marcado: 'Na fila p/ estornar', pedido: 'Com o robô agora', feito: 'Estornada pelo robô', ja_estava: 'Estorno não foi preciso', parou: 'Robô parou'},
 };
 const CLS_ITEM = {marcado: 'robo-fila', pedido: 'robo-fila', feito: 'robo-ok', ja_estava: 'robo-ok', parou: 'robo-parou'};
 const hm = s => s ? `${dm(s.slice(0, 10))} ${s.slice(11, 16)}` : '';
@@ -820,15 +820,25 @@ function itensDaLinha(l, acao) {
 function remessaDa(l) {
   if (l.status !== 'baixar' && l.status !== 'sug') return null;
   const s = (l.ssw_itens || []).find(x => x.pendente && x.remessa);
-  if (!s || itensDaLinha(l, 'baixar').some(i => i.ref === s.id && i.estado !== 'parou')) return null;
+  if (!s || itensDaLinha(l, 'baixar').some(i => i.ref === s.id && i.estado !== 'parou' && !desmentida(i))) return null;
   return s.remessa;
+}
+// O robô diz "baixada" e o 477 da tela diz "pendente". Quem é mais novo vence: 477 de antes da baixa = só falta
+// atualizar; 477 de 30 min ou mais depois (a leitura leva alguns minutos) = a baixa não ficou, a caixinha volta.
+const prontoRobo = i => i.estado === 'feito' || i.estado === 'ja_estava';
+function desmentida(i) {
+  return prontoRobo(i) && !!D.foto_477 && new Date(D.foto_477.slice(0, 16) + ':00-03:00') - new Date(i.atualizado_em) > 30 * 6e4;
+}
+function esperaFoto(l) {
+  const acao = ACAO_DA[l.status], its = acao ? itensDaLinha(l, acao).filter(i => (l.ssw || []).includes(i.ref)) : [];
+  return its.length && its.every(i => prontoRobo(i) && !desmentida(i)) ? its : null;
 }
 function caixinha(l) {
   const acao = ACAO_DA[l.status];
   if (!acao) return '';
   if (acao === 'baixar' && !(l.ssw || []).some(id => id.startsWith('P'))) return '';
   const its = itensDaLinha(l, acao);
-  if (its.length && its.every(i => i.estado === 'feito' || i.estado === 'ja_estava')) return '';
+  if (esperaFoto(l)) return '';
   const ativo = its.some(i => i.estado === 'marcado' || i.estado === 'pedido');
   const comRobo = its.some(i => i.estado === 'pedido');
   const tit = comRobo ? 'O robô já está com esta despesa' : remessaDa(l) ? 'Presa na remessa: tire no 475 antes de marcar' : acao === 'baixar' ? 'Marcar para o robô BAIXAR na 476' : 'Marcar para o robô ESTORNAR a baixa da outra conta';
@@ -839,11 +849,18 @@ function chipRemessa(l) {
   return r ? ` <span class="chip remessa">Em remessa</span><span class="sub2 aviso">Tire no 475 para baixar · ${esc(r)}</span>` : '';
 }
 function chipsRobo(l) {
-  return itensDaLinha(l).map(i => {
-    const quando = i.estado === 'feito' || i.estado === 'ja_estava' || i.estado === 'parou' ? ' ' + hm(i.atualizado_em) : '';
+  // só a última ação da linha: o estorno de ontem não fica ao lado da baixa de hoje
+  let its = itensDaLinha(l);
+  const ult = its.reduce((a, i) => !a || new Date(i.atualizado_em) > new Date(a.atualizado_em) ? i : a, null);
+  its = its.filter(i => i.acao === ult.acao || i.estado === 'marcado' || i.estado === 'pedido');
+  const acao = ACAO_DA[l.status];
+  return its.map(i => {
+    const quando = prontoRobo(i) || i.estado === 'parou' ? ' ' + hm(i.atualizado_em) : '';
+    if (i.acao === acao && (l.ssw || []).includes(i.ref) && desmentida(i))
+      return ` <span class="chip robo-parou">Continua ${acao === 'baixar' ? 'pendente' : 'na outra conta'} no SSW</span><span class="sub2 aviso" title="O robô tinha dado como feita em ${hm(i.atualizado_em)}, mas o 477 lido depois não confirma.">O robô fez em ${hm(i.atualizado_em)} e não ficou · marque de novo</span>`;
     return ` <span class="chip ${CLS_ITEM[i.estado] || ''}" title="${esc(i.motivo || '')}">${ROT_ITEM[i.acao][i.estado] || i.estado}${quando}</span>` +
       (i.estado === 'parou' && i.motivo ? `<span class="sub2 aviso">${esc(i.motivo)}</span>` : '');
-  }).join('');
+  }).join('') + (esperaFoto(l) ? '<span class="sub2">Só falta atualizar o 477 + 456</span>' : '');
 }
 function aplicarRobo(d) {
   // o estado geral traz o que está na fila (todas as contas) + o último resultado; nas linhas desta conta, troca o que mudou

@@ -98,6 +98,9 @@ def _tokens(t):
     return [x for x in _norm_nome(t).split() if x not in _RUIDO_NOME and len(x) > 1]
 
 
+BRT = timezone(timedelta(hours=-3))      # sem horário de verão desde 2019
+
+
 def brl(v):
     s = f'{abs(v):,.2f}'.replace(',', '#').replace('.', ',').replace('#', '.')
     return ('-' if v < 0 else '') + s
@@ -1279,7 +1282,7 @@ def robo_concluir(cur, pid, status, resultado=None, resumo=None, saida=None):
 def robo_estado(cur, n=6):
     """Para a tela: os últimos pedidos, quando o servidor perguntou pela última vez e o que está marcado/no robô."""
     _robo_limpar(cur)
-    iso = lambda t: t.isoformat() if t else None
+    iso = iso_brt
     cur.execute("""SELECT id, tipo, pedido_por, pedido_em, status, iniciado_em, fim_em, resultado, resumo, simular,
                           bi_status, bi_pedido_em, bi_fim_em, bi_msg, bi_alvos
                      FROM conc_robo_pedido ORDER BY id DESC LIMIT %s""", (n,))
@@ -1620,9 +1623,19 @@ def _cache(chave, gerar, ttl=_TTL):
     return valor
 
 
+def iso_brt(v):
+    """Data/hora em texto, na hora de Brasília. O servidor do painel roda em UTC e o Postgres devolve a hora dele: a
+    tela mostrava 3 horas a mais (17/12/2026). Sem fuso (data pura, carga do 477/456) fica como está."""
+    if v is None:
+        return None
+    if isinstance(v, datetime) and v.tzinfo is not None:
+        v = v.astimezone(BRT)
+    return v.isoformat()
+
+
 def _json(v):
     if isinstance(v, (date, datetime)):
-        return v.isoformat()
+        return iso_brt(v)
     if isinstance(v, dict):
         return {k: _json(x) for k, x in v.items()}
     if isinstance(v, (list, tuple)):
