@@ -866,15 +866,18 @@ def _cidade_uf(cidade, uf):
     return f'{cidade}/{uf}' if cidade and uf else cidade or None
 
 
-def _linha(cur, t, p, placa, c, ordem, patios, rotas, veiculo='Carreta'):
+def _linha(cur, t, p, placa, c, ordem, patios, rotas, veiculo='Carreta', cavalo_da_ordem=None):
     """A linha de UM veículo: a carga em andamento `c` (ou a `ordem` de coleta que ele vai buscar) + a posição. Régua
     única da carreta (Torre e Veículos Rizza) e, desde 17/12/26, do cavalo e do truck da Rizza (só Veículos Rizza)."""
     # 14/12/26: carreta e cavalo pela régua do Embarques (3S + Insignia, com o escopo e o tapa-buraco de produção).
     # Antes a frota lia só a 3S — em produção o escopo é `todas` e o Embarques via o que a Torre não via.
     pos = _ultima_posicao_embarques(cur, p, t)
     via = 'carreta'
-    if (pos is None or _h(t, pos[0]) > GPS_ATUAL_H) and c and c['cavalo'] and veiculo == 'Carreta':
-        pc = _ultima_posicao_embarques(cur, c['cavalo'], t, janela_h=GPS_ATUAL_H)
+    # 17/12/26: a carreta sem sinal também usa o cavalo quando ainda está INDO COLETAR — sem carga aberta, ele só aparece na
+    # ordem de coleta, e a linha ficava "sem posição" com o cavalo rastreado ao lado
+    cavalo = (c['cavalo'] if c else cavalo_da_ordem) if veiculo == 'Carreta' else None
+    if (pos is None or _h(t, pos[0]) > GPS_ATUAL_H) and cavalo:
+        pc = _ultima_posicao_embarques(cur, cavalo, t)      # com os dois mudos, vale a posição mais nova das duas
         if pc and (pos is None or pc[0] > pos[0]):
             pos, via = pc, 'cavalo'
     camada = bool(pos) and pos[6] != '3s'           # a parada se mede na mesma camada do ponto
@@ -973,9 +976,14 @@ def frota(cur, t, cargas, ordens, dias=30, extras=()):
     ativa_por = {pl.mercosul(c['carreta']): c for c in cargas if c['etapa'] in ATIVAS and c['carreta']}
     coleta_por = {pl.mercosul(o['carreta']): o for o in ordens
                   if o['estado'] == 'aguardando manifesto' and o['carreta']}
+    # o cavalo da ordem só fala pela carreta se não estiver em outra viagem (a ordem marcada para depois)
+    em_viagem = {pl.mercosul(c['cavalo']) for c in cargas
+                 if c['cavalo'] and c['etapa'] in ATIVAS and c['etapa'] != 'Desengatada' and not c.get('nao_fechada')}
     linhas = []
     for p in carretas:
-        linhas.append(_linha(cur, t, p, rot.get(p, p), ativa_por.get(p), coleta_por.get(p), patios, rotas))
+        o = coleta_por.get(p)
+        cav = o['cavalo'] if o and o['cavalo'] and pl.mercosul(o['cavalo']) not in em_viagem else None
+        linhas.append(_linha(cur, t, p, rot.get(p, p), ativa_por.get(p), o, patios, rotas, cavalo_da_ordem=cav))
     # Terceiro recém-entregue entra no balde "livres" com contagem própria (grupo 'terceiro'):
     # `total` e `por_estado` seguem sendo a NOSSA frota (Frota + Agregado).
     terceiros = _terceiros_livres(cur, t)

@@ -1046,8 +1046,11 @@ const rotaHtml = c => {
 const cSit = ['sit', 'Situação', 190, c => BALDE_N[c.balde] + sit1(c),
   c => `<td class="dim" title="${esc(BALDE[c.balde_auto || c.balde].k + ' · ' + sit1(c) + (c.status_manual ? ' · ' + c.status_manual.status + (c.status_manual.obs ? ' (' + c.status_manual.obs + ')' : '') + ', marcado por ' + (c.status_manual.por || '?') + ' há ' + haTempo(c.status_manual.em) : ''))}"><div class="cel"><span class="bd ${c.balde}"></span>${c.status_manual ? `<span class="st-man" style="margin:0 5px 0 0">${esc(c.status_manual.status)}</span>` : ''}<span class="cel-t">${esc(sit1(c))}</span>${c.carga_id ? `<a class="ic-ficha" href="/viagem/${encodeURIComponent(c.carga)}" target="_blank" title="abrir a ficha da viagem ${esc(c.carga)}">📄</a>` : ''}${fcEdita() ? `<button class="anot-bt" data-st-editar="${esc(c.chave)}" title="${c.status_manual ? 'trocar ou tirar o status' : 'marcar status: ' + esc(fcOpcoes(c).join(', '))}">✎</button>` : ''}</div></td>`];
 const cOnde = ['onde', 'Onde está', 154, c => ondeEsta(c) || c.cidade_ultima, c => `<td class="dim">${ondeFC(c)}</td>`];
-const cPos = ['pos', 'Posição', 88, c => c.posicao_idade_h, c => c.posicao_idade_h == null ? `<td class="dim" title="sem posição nos últimos 7 dias">${nada}</td>`
-  : `<td class="mono dim" title="${esc(posTxt(c) + (c.via === 'cavalo' ? ' (a carreta está sem sinal: é a posição do cavalo)' : ''))}">${fmtIdade(c.posicao_idade_h)}${c.via === 'cavalo' ? ' <span class="tag-prev">cav.</span>' : ''}</td>`];
+// sem sinal: a dica diz o que foi consultado — "será que nem a Insignia posiciona?" não pode ficar para a pessoa adivinhar
+const semSinal = c => c.posicao_idade_h == null || c.posicao_idade_h > 12
+  ? `\n${c.carreta && c.cavalo ? `nem a carreta ${c.carreta} nem o cavalo ${c.cavalo} mandam posição` : 'sem posição nova'} há mais de ${c.posicao_idade_h == null ? '7 dias' : '12 h'} (3S e Insignia consultadas)` : '';
+const cPos = ['pos', 'Posição', 88, c => c.posicao_idade_h, c => c.posicao_idade_h == null ? `<td class="dim" title="${esc('sem posição' + semSinal(c))}">${nada}</td>`
+  : `<td class="mono dim" title="${esc('última posição ' + posTxt(c) + (c.via === 'cavalo' ? '\na carreta está sem sinal: é a posição do cavalo' : '') + semSinal(c))}">${fmtIdade(c.posicao_idade_h)}${c.via === 'cavalo' ? ' <span class="tag-prev">cav.</span>' : ''}</td>`];
 const seta = c => `<span class="seta-l">${FC_ABERTA.has(c.chave) ? '▾' : '▸'}</span>`;
 const DICA_LIN = 'clique para ver as últimas cargas, o status e as anotações';
 const FC_VIAGEM = [
