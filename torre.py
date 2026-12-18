@@ -690,6 +690,11 @@ def _terceiros_livres(cur, t):
 # (a Torre só tirava do Livres a ordem de HOJE — em out/26, 92 carreta-dias "livres" já tinham coleta marcada) e o
 # bilhete do operacional (as colunas "PÁTIO MARTINS MG/GO" da planilha deles: "CARGIL AG 10", "DEV SERRA 03").
 PROXIMA_COLETA_DIAS = 7
+# ORDEM QUE PASSOU DO LIMITE (18/12/26, pedido do Gabriel: a ordem do cavalo, com limite na véspera às 16:00 e ainda aberta,
+# sumiu da linha dele): continua como próximo embarque, marcada como atrasada, até sair documento, ser cancelada, o PRÓPRIO
+# veículo entrar numa carga nova depois dela ou passarem estes dias. Medido 08–18/12: de 56 vencidas sem documento, 44 já
+# tinham manifesto do veículo depois — saem sozinhas; sobram as que o operacional precisa ver.
+PROXIMA_ATRASO_DIAS = 3
 # a placa da carga `c` como chave, no papel de carreta e no de cavalo/truck (uma placa só tem um papel)
 _limpa = lambda col: f"upper(regexp_replace(coalesce({col}, ''), '[^A-Za-z0-9]', '', 'g'))"
 _CHAVE_CARRETA = pl.sql_chave(_limpa('c.carreta1_placa'))
@@ -752,12 +757,13 @@ def historico_anotacoes(cur, placa, limite=100):
 
 def _proximas_coletas(cur, t, papel):
     """{chave: [ordens de coleta marcadas de hoje a PROXIMA_COLETA_DIAS, ainda sem documento, da mais próxima em diante]},
-    pela placa da carreta ou do cavalo (`papel`) escrita na ordem."""
+    pela placa da carreta ou do cavalo (`papel`) escrita na ordem. A que passou do limite fica (`atrasada_h`): ver
+    PROXIMA_ATRASO_DIAS."""
     proxima = {}
     cur.execute("SELECT to_regclass('embarques_programacao') IS NOT NULL")
     if not cur.fetchone()[0]:
         return proxima
-    ini, _ = _dia_brt(t)
+    ini = t - timedelta(days=PROXIMA_ATRASO_DIAS)
     cur.execute(f"""
         SELECT p.coleta_origem, p.{papel}, {_utc('p.limite_em')}, {_utc('p.comandada_em')}, {_utc('p.coletada_em')},
                {_utc('p.cancelada_em')}, {_utc('p.cadastrada_em')}, p.ctrc_gerado, p.ultima_vez, c.criado_em,
@@ -772,16 +778,32 @@ def _proximas_coletas(cur, t, papel):
     cols = ('coleta', 'placa', 'limite', 'comandada', 'coletada', 'cancelada', 'cadastrada', 'ctrc', 'ultima_vez',
             'carga_criada', 'remetente', 'origem', 'destinatario', 'destino', 'uf', 'agendamento', 'cavalo',
             'carreta', 'motorista', 'tipo')
-    for r in cur.fetchall():
-        o = dict(zip(cols, r))
-        if _estado_ordem_em(o, t) not in ('aguardando manifesto', 'sem veículo'):
+    dia0 = _dia_brt(t)[0]
+    ordens = [o for o in (dict(zip(cols, r)) for r in cur.fetchall())
+              if (_estado_ordem_em(o, t), o['limite'] >= dia0) in (('aguardando manifesto', True), ('sem veículo', True))
+              or _estado_ordem_em(o, t) == 'vencida sem documento']
+    # a vencida sai quando o PRÓPRIO veículo entrou numa carga criada depois do cadastro da ordem (foi atendida sem ligar,
+    # ou ele foi para outra). Vale para cada veículo: a carreta da ordem pode sair com outro cavalo e o cavalo seguir com ela
+    vencidas = [o for o in ordens if o['limite'] < t]
+    cargas = {}
+    if vencidas:
+        chave = _CHAVE_CARRETA if papel == 'carreta' else _CHAVE_CAVALO
+        cur.execute(f"""SELECT {chave}, MAX(c.criado_em) FROM embarques_cargas c
+                         WHERE {chave} = ANY(%s) AND c.status <> 'Cancelada' AND NOT COALESCE(c.viagem_vazia, FALSE)
+                           AND c.criado_em BETWEEN %s AND %s GROUP BY 1""",
+                    (sorted({pl.mercosul(o['placa']) for o in vencidas}), min(o['cadastrada'] or o['limite'] for o in vencidas), t))
+        cargas = dict(cur.fetchall())
+    for o in ordens:
+        atraso = _h(t, o['limite']) if o['limite'] < t else None
+        if atraso is not None and (cargas.get(pl.mercosul(o['placa'])) or datetime.min) > (o['cadastrada'] or o['limite']):
             continue
         proxima.setdefault(pl.mercosul(o['placa']), []).append({
             '_limite': o['limite'], '_cadastrada': o['cadastrada'],
             'motorista': o['motorista'], 'cavalo': o['cavalo'], 'carreta': o['carreta'], 'tipo': o['tipo'],
             'coleta': o['coleta'], 'limite': o['limite'].isoformat(), 'origem': o['origem'], 'remetente': o['remetente'],
             'destino': f"{o['destino']}/{o['uf']}" if o['destino'] and o['uf'] else o['destino'],
-            'agendamento': o['agendamento'].isoformat() if o['agendamento'] else None})
+            'agendamento': o['agendamento'].isoformat() if o['agendamento'] else None,
+            'atrasada_h': round(atraso, 1) if atraso is not None else None})
     for l in proxima.values():
         l.sort(key=lambda p: p['_limite'])
     return proxima

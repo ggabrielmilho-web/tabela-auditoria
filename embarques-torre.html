@@ -565,7 +565,7 @@ function ultimaViagem(c) {
 }
 function proximaColeta(c) {
   const p = c.proxima_coleta; if (!p) return '<span class="faint">—</span>';
-  return `<b>${esc(p.coleta)}</b> · ${esc(p.origem || '?')} → ${esc(p.destino || '?')}<small>limite ${fmtDiaHora(p.limite)}${p.agendamento ? ' · entrega agendada ' + p.agendamento.slice(8, 10) + '/' + p.agendamento.slice(5, 7) : ''}${p.remetente ? ' · ' + esc(p.remetente) : ''}</small>`;
+  return `<b>${esc(p.coleta)}</b> · ${esc(p.origem || '?')} → ${esc(p.destino || '?')}<small${p.atrasada_h != null ? ' class="prev atras"' : ''}>limite ${fmtDiaHora(p.limite)}${p.atrasada_h != null ? ' · passou há ' + fmtIdade(p.atrasada_h) : ''}${p.agendamento ? ' · entrega agendada ' + p.agendamento.slice(8, 10) + '/' + p.agendamento.slice(5, 7) : ''}${p.remetente ? ' · ' + esc(p.remetente) : ''}</small>`;
 }
 function anotacaoHtml(c) {
   const vivo = ABA === 'frota' ? fcEdita() : REF() && REF().modo === 'ao_vivo', a = c.anotacao;
@@ -1032,10 +1032,13 @@ const livreH = c => c.grupo === 'vazia' && c.ultima_viagem && c.ultima_viagem.en
 // no vazio a rota da ordem já está em Origem → destino: aqui vai o número dela; no carregado, a rota é a da PRÓXIMA viagem
 const coletaHtml = c => { const p = c.proxima_coleta; if (!p) return `<td>${nada}</td>`;
   const rota = `${nomeCid(p.origem) || '?'} → ${nomeCid(p.destino) || '?'}`;
-  const dica = [rota, 'Coletar até ' + fmtDiaHora(p.limite), p.remetente && 'Cliente: ' + p.remetente, p.agendamento && 'Entrega agendada: ' + ddmm(p.agendamento),
+  // passou do limite e a ordem segue aberta, sem documento (18/12/26): fica, em vermelho, até ser atendida, cancelada ou o
+  // veículo entrar em outra carga (`torre.PROXIMA_ATRASO_DIAS`)
+  const atr = p.atrasada_h != null ? `passou do limite há ${fmtIdade(p.atrasada_h)}` : '';
+  const dica = [rota, 'Coletar até ' + fmtDiaHora(p.limite) + (atr ? ` — ${atr}, ordem ainda aberta no SSW e sem documento` : ''), p.remetente && 'Cliente: ' + p.remetente, p.agendamento && 'Entrega agendada: ' + ddmm(p.agendamento),
     p.motorista && 'Motorista: ' + p.motorista, p.cavalo && `Cavalo: ${p.cavalo}${c.veiculo === 'Truck' || p.cavalo === c.placa && !p.carreta ? '' : ' · carreta: ' + (p.carreta || 'a definir')}`,
     'Ordem de coleta: ' + p.coleta, p.outra_carreta && `É do cavalo ${c.cavalo}, com a carreta ${p.outra_carreta}`].filter(Boolean).join('\n');
-  return `<td title="${esc(dica)}"><b>${fmtHora(p.limite).replace(',', '')}</b>${p.outra_carreta ? ` <span class="tag-prev">com ${esc(p.outra_carreta)}</span>` : ''} · ${daColeta(c) ? `<span class="mono">${esc(p.coleta)}</span>` : esc(rota)}</td>`; };
+  return `<td title="${esc(dica)}"><b${atr ? ' class="prev atras"' : ''}>${fmtHora(p.limite).replace(',', '')}</b>${atr ? ' <span class="tag-prev">atrasada</span>' : ''}${p.outra_carreta ? ` <span class="tag-prev">com ${esc(p.outra_carreta)}</span>` : ''} · ${daColeta(c) ? `<span class="mono">${esc(p.coleta)}</span>` : esc(rota)}</td>`; };
 // a anotação do cavalo que veio para a linha da carreta (`par`) aparece ao lado da dela, com "cav."
 const anotTd = c => { const a = c.anotacao, ed = ANOT_EDIT && ANOT_EDIT.chave === c.chave, b = c.par && c.par.anotacao;
   const dica = [a && `${a.texto} — ${a.por || '?'}, há ${haTempo(a.em)}`, b && `cavalo ${c.par.placa}: ${b.texto} — ${b.por || '?'}, há ${haTempo(b.em)}`].filter(Boolean).join('\n');
