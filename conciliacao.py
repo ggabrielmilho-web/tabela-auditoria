@@ -712,7 +712,7 @@ def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=
 def _resumo_decisao(d):
     if not d:
         return None
-    return {k: d.get(k) for k in ('id', 'acao', 'motivo', 'obs', 'quem', 'quando')}
+    return {k: d.get(k) for k in ('id', 'acao', 'motivo', 'obs', 'quem', 'quando', 'juro', 'desconto')}
 
 
 def kpis(res):
@@ -820,6 +820,9 @@ CREATE TABLE IF NOT EXISTS conc_robo_visto (
 );
 -- simular: o robô confere no SSW e preenche, mas não aperta o ► / Estornar (molde do Simular da 475)
 ALTER TABLE conc_robo_pedido ADD COLUMN IF NOT EXISTS simular BOOLEAN NOT NULL DEFAULT FALSE;
+-- 18/12/2026: o banco pagou a parcela + juros (ou com desconto): a conciliação à mão guarda a diferença e o robô lança na 476
+ALTER TABLE conc_decisao ADD COLUMN IF NOT EXISTS juro NUMERIC(16,2);
+ALTER TABLE conc_decisao ADD COLUMN IF NOT EXISTS desconto NUMERIC(16,2);
 -- 477: depois que o servidor da empresa recarrega o banco, o PAINEL pede a atualização do DRE no Power BI
 ALTER TABLE conc_robo_pedido ADD COLUMN IF NOT EXISTS bi_status TEXT;     -- rodando | ok | erro
 ALTER TABLE conc_robo_pedido ADD COLUMN IF NOT EXISTS bi_pedido_em TIMESTAMPTZ;
@@ -886,9 +889,9 @@ def ler_banco(get_db, conta, de, ate):
                         (conta, de, ate))
             arqs = [dict(zip(('ini', 'fim', 'saldo_final', 'saldo_data', 'nome', 'quem', 'quando',
                               'movimentos', 'novos'), r)) for r in cur.fetchall()]
-            cur.execute("""SELECT id, acao, banco, ssw, motivo, obs, quem, quando FROM conc_decisao
+            cur.execute("""SELECT id, acao, banco, ssw, motivo, obs, quem, quando, juro, desconto FROM conc_decisao
                            WHERE conta = %s AND ativo ORDER BY quando, id""", (conta,))
-            decisoes = [dict(zip(('id', 'acao', 'banco', 'ssw', 'motivo', 'obs', 'quem', 'quando'), r))
+            decisoes = [dict(zip(('id', 'acao', 'banco', 'ssw', 'motivo', 'obs', 'quem', 'quando', 'juro', 'desconto'), r))
                         for r in cur.fetchall()]
         return banco, arqs, decisoes
     finally:
@@ -945,9 +948,19 @@ def gravar(get_db, b, quem):
                     return erro, None
                 conn.commit()
                 return None, None
+            juro = desconto = None
             if acao == 'vincular':
                 if not bancos or not ssws:
                     return 'escolha a linha do banco e o(s) lançamento(s) do SSW', None
+                try:
+                    juro = _r2(b.get('juro')) if b.get('juro') else None
+                    desconto = _r2(b.get('desconto')) if b.get('desconto') else None
+                except (TypeError, ValueError):
+                    return 'juros/desconto inválido', None
+                if (juro and juro < 0) or (desconto and desconto < 0) or (juro and desconto):
+                    return 'informe juros OU desconto, positivo', None
+                if (juro or desconto) and (len(ssws) != 1 or not ssws[0].startswith('P')):
+                    return 'juros/desconto só com UMA despesa pendente no 477', None
             elif acao == 'recusar':
                 if not bancos or not ssws:
                     return 'informe o par recusado', None
@@ -969,10 +982,10 @@ def gravar(get_db, b, quem):
                 cur.execute("""UPDATE conc_decisao SET ativo = FALSE, desfeito_por = %s, desfeito_em = now()
                                WHERE conta = %s AND ativo AND acao IN ('vincular', 'marcar')
                                  AND (banco && %s::text[] OR ssw && %s::text[])""", (quem, conta, bancos, ssws))
-            cur.execute("""INSERT INTO conc_decisao (conta, acao, banco, ssw, motivo, obs, quem)
-                           VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+            cur.execute("""INSERT INTO conc_decisao (conta, acao, banco, ssw, motivo, obs, quem, juro, desconto)
+                           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
                         (conta, acao, bancos, ssws, b.get('motivo') or None, (b.get('obs') or '').strip() or None,
-                         quem))
+                         quem, juro, desconto))
             novo = cur.fetchone()[0]
             # aprende o par só quando o nome do banco é DIFERENTE do fornecedor (o caso que precisa aprender)
             ap = b.get('aprender') or {}
@@ -1131,6 +1144,12 @@ def itens_para_marcar(res_montar, conta, banco_id, acao, ja_tirou=False, ja_apro
                       'data_banco': l['data'], 'banco': list(l.get('banco_grupo') or [l['id']]), 'dados': dados})
     if not itens:
         return 'nenhuma despesa desta linha vai para o robô', []
+    # juros/desconto gravados na conciliação à mão (18/12/2026): o robô lança na 476 e o líquido fica igual ao banco
+    dec = l.get('decisao') or {}
+    if acao == 'baixar' and (dec.get('juro') or dec.get('desconto')):
+        if len(itens) != 1:
+            return 'juros/desconto só com UMA despesa pendente na linha', []
+        itens[0]['dados'].update({'juro': _r2(dec.get('juro') or 0), 'desconto': _r2(dec.get('desconto') or 0)})
     return None, itens
 
 
