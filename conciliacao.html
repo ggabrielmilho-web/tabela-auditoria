@@ -772,7 +772,8 @@ function ligarDetalhe() {
       banco: [l.id, ...[...det.querySelectorAll('.ck-banco:checked')].map(c => c.value)],
       ssw: [...det.querySelectorAll('.ck-ssw:checked')].map(c => c.value)};
     if (a === 'vincular') corpo.aprender = aprender(corpo.ssw);
-    if (a === 'vincular' && (b.dataset.juro || b.dataset.desconto)) corpo = {...corpo, juro: +b.dataset.juro || null, desconto: +b.dataset.desconto || null};
+    // juros/desconto aceito: a despesa já cai marcada para o robô baixar (pedido do Gabriel, 18/12/2026)
+    if (a === 'vincular' && (b.dataset.juro || b.dataset.desconto)) corpo = {...corpo, juro: +b.dataset.juro || null, desconto: +b.dataset.desconto || null, robo: true, de: D.de, ate: D.ate};
     // escolher outra numa sugestão também é confirmar: a pendente já cai marcada para o robô
     if (a === 'vincular' && l.status === 'sug') corpo = {...corpo, robo: true, de: D.de, ate: D.ate};
     else if (a === 'marcar') corpo = {...corpo, acao: 'marcar', banco: [l.id],
