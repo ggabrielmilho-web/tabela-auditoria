@@ -550,6 +550,8 @@ const TODAS_PAGINAS = [
   { key: 'pagamentos_ctrb_liberar', label: 'Pagamentos CTRB: liberar exceções' },
   // 09/12/2026: não é aba — a flag dos botões "Simular / Efetivar na 475" (o robô das datas no servidor da empresa)
   { key: 'pagamentos_ctrb_475', label: 'Pagamentos CTRB: programar a 475' },
+  // 18/12/2026: não é aba — lançar/aprovar as datas de pagamento e marcar dias sem expediente (aba Saldos)
+  { key: 'pagamentos_ctrb_calendario', label: 'Pagamentos CTRB: calendário de pagamento' },
   // 15/12/2026: não é aba — marcar status e anotar na Frota completa da Torre (ver é de quem tem Embarques)
   { key: 'frota_completa', label: 'Torre: Veículos Rizza (editar)' },
 ];
@@ -559,7 +561,7 @@ const TODAS_PAGINAS = [
 const PAGINA_LABEL = Object.fromEntries(TODAS_PAGINAS.map(p => [p.key, p.label]));
 // 09/12/2026: flags que NAO vem com o perfil de admin — tem de ser marcadas, ate para admin (o botao da 475:
 // "nao quero que qualquer admin tenha; tenho diretor e dono que tem acesso, vamos deixar sem").
-const FLAGS_ATE_ADMIN = new Set(['pagamentos_ctrb_475']);
+const FLAGS_ATE_ADMIN = new Set(['pagamentos_ctrb_475', 'pagamentos_ctrb_calendario']);
 
 function renderTable() {
   const tbody = document.getElementById('userTableBody');

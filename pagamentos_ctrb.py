@@ -1479,7 +1479,9 @@ def ler_painel(pacote, decis, mudancas=None):
     entram aqui, não no pacote — mudam na hora, sem recalcular. `mudancas`: o que mudou na programação do 477."""
     hoje = (datetime.utcnow() - BRT).date()
     h7 = (hoje + timedelta(days=7)).isoformat()
-    quinta = proxima_quinta(hoje).isoformat()
+    import calendario_pag as cal
+    semana = cal.semana_atual(hoje)              # 18/12/2026: a semana em andamento pelo calendário de pagamento
+    quinta = semana.isoformat()
     fila = []
     # quanto segurar de cada CTRB (casos "dá para segurar" sem decisão): reparte pelos lançamentos, o próximo lote
     # primeiro; o que sobra do CTRB é devido e não fica vermelho
@@ -1569,7 +1571,8 @@ def ler_painel(pacote, decis, mudancas=None):
         'controles': {'segregacao': ctl['segregacao'], 'adiamento': adiamento,
                       'sem_receita': sorted((mini(k) for k in ctl['sem_receita']), key=lambda r: r['emissao'] or '', reverse=True),
                       'frota_paga': sorted((mini(k) for k in ctl['frota_paga']), key=lambda r: r['emissao'] or '', reverse=True)},
-        'hoje': hoje.isoformat(), 'quinta': quinta, 'desde': pacote['desde'], 'contagens': pacote['contagens'],
+        'hoje': hoje.isoformat(), 'quinta': quinta, 'pagamento': cal.pagamento(semana).isoformat(),
+        'calendario': cal.pagamentos(hoje - timedelta(days=35), hoje + timedelta(days=120)), 'desde': pacote['desde'], 'contagens': pacote['contagens'],
     }
 
 

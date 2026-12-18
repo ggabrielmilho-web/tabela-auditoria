@@ -28,6 +28,8 @@ import unicodedata
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 
+import calendario_pag as cal
+
 EXIGE = {
     'nf_cte': 'Canhoto da NF + DACTE',
     'nf': 'Só o canhoto da NF',
@@ -159,12 +161,12 @@ def primeira_perna(c, e):
 
 
 def pode_sair(emissao):
-    """A 1ª quinta a pelo menos DIAS_MIN_SALDO dias da emissão do CTRB (ISO). None sem a emissão."""
+    """A 1ª semana (a quinta dela, ISO) cujo pagamento fica a pelo menos DIAS_MIN_SALDO dias da emissão do CTRB. None
+    sem a emissão. 18/12/2026: conta até a data REAL de pagamento da semana (`calendario_pag`), que pode não ser a quinta."""
     try:
-        d = date.fromisoformat(str(emissao)[:10]) + timedelta(days=DIAS_MIN_SALDO)
+        return cal.pode_sair(emissao, DIAS_MIN_SALDO).isoformat()
     except ValueError:
         return None
-    return (d + timedelta(days=(QUINTA - d.weekday()) % 7)).isoformat()
 
 
 def chave_cliente(cnpj, nome, grupos=None):
@@ -502,8 +504,8 @@ def _data_br(s):
 
 
 def _precisa_ler(lt, agora, corte=None):
-    """O CT-e (o que o robô já leu dele: `lt`) precisa de leitura completa no SSW? `corte` (com fuso): o corte do lote
-    da quinta — o que foi lido antes dele é relido na 1ª rodada depois, sem esperar RELER_HORAS."""
+    """O CT-e (o que o robô já leu dele: `lt`) precisa de leitura completa no SSW? `corte` (com fuso): a releitura
+    geral da terça (18:00 ou 21:00) — o que foi lido antes dela é relido na hora, sem esperar RELER_HORAS."""
     if not lt:
         return True
     if (lt.get('captura_v') or 1) < CAPTURA_V:
@@ -535,7 +537,7 @@ def pendentes(pacote, regs, leit, grupos=None, quinta=None, agora=None):
     (07/12/2026) vai em `so_nfs`: o robô só baixa o XML. CT-e relido que JÁ tem a lista vai em `com_nfs`: o robô
     não baixa o XML de novo (o CT-e autorizado não muda; sem `nfs` na leitura, fica a lista gravada)."""
     agora = agora or datetime.now(timezone.utc)
-    corte = releitura_do_lote(quinta).replace(tzinfo=BRASILIA) if quinta else None
+    corte = releitura_do_lote(quinta, agora) if quinta else None
     lista, vistos = [], set()
     for f in sorted((f for f in pacote['fila'] if f['tipo_pag'] == 'saldo'),
                     key=lambda f: (0 if (not f.get('lote') or not quinta or f['lote'] <= quinta) else 1,
@@ -1405,12 +1407,13 @@ def agora_brasilia():
 
 
 def primeira_quinta_aberta(agora=None):
-    """A 1ª quinta que ainda aceita saldo: a próxima, se o corte dela (terça 18:00) não passou; senão a seguinte.
-    Com `EXCECAO_APOS_CORTE` (09/12/2026), a próxima quinta até a quarta; na própria quinta, a seguinte."""
+    """A 1ª semana (a quinta dela) que ainda aceita saldo: a atual, se o corte dela não passou; senão a seguinte.
+    Com `EXCECAO_APOS_CORTE` (09/12/2026), a atual até a véspera do pagamento; no dia do pagamento, a seguinte.
+    18/12/2026: as datas vêm do calendário de pagamento (`calendario_pag`)."""
     agora = agora or agora_brasilia()
-    q = agora.date() + timedelta(days=(3 - agora.weekday()) % 7)
+    q = cal.semana_atual(agora.date())
     if EXCECAO_APOS_CORTE:
-        return q if q > agora.date() else q + timedelta(days=7)
+        return q if cal.pagamento(q) > agora.date() else q + timedelta(days=7)
     return q if agora < corte_do_lote(q) else q + timedelta(days=7)
 
 
@@ -1444,18 +1447,18 @@ def liberar(cur, ctrb, tipo, data, obs, usuario, agora=None):
         raise ValueError('Escreva em uma linha por que (fica no histórico).')
     agora = agora or agora_brasilia()
     minimo = primeira_quinta_aberta(agora)
-    fechou = minimo > agora.date() + timedelta(days=(3 - agora.weekday()) % 7)     # o corte desta quinta passou
+    fechou = minimo > cal.semana_atual(agora.date())     # o corte desta semana passou
     dt = None
     if tipo == 'manual':
         try:
             dt = date.fromisoformat(str(data or '')[:10])
         except ValueError:
             raise ValueError('Escolha a data de pagamento.')
-        if dt < minimo:
-            raise ValueError(f'A data tem de ser a partir de {minimo:%d/%m/%Y}'
-                             + (' — o corte de terça já passou e a quinta fechou.' if fechou else '.'))
+        if cal.quinta_da(dt) < minimo:          # 18/12/2026: a semana da data (o pagamento pode não ser na quinta)
+            raise ValueError(f'A data tem de ser a partir de {cal.pagamento(minimo):%d/%m/%Y}'
+                             + (' — o corte já passou e o pagamento desta semana fechou.' if fechou else '.'))
     elif fechou:
-        raise ValueError('O corte de terça já passou: o saldo já vai para a quinta seguinte (não há o que furar).')
+        raise ValueError('O corte já passou: o saldo já vai para o pagamento da semana seguinte (não há o que furar).')
     cur.execute("SELECT 1 FROM comprov_liberacao WHERE ctrb = %s AND tipo = %s AND desfeito_em IS NULL", (d, tipo))
     if cur.fetchone():
         return False
@@ -1486,8 +1489,10 @@ def desfazer_liberacao(cur, ctrb, tipo, obs, usuario):
 # 09/12/2026 (usuário): "essa última rodada vamos aceitar tudo, porque ela realmente não vai subir mais nada no dia; do
 # próximo dia já trava" — o corte vai para o FIM da terça: o que o robô achar na terça (rodadas das 18:00 e 21:00) entra;
 # de quarta em diante, a quinta seguinte. A rodada das 18:00 continua relendo tudo o que foi lido antes dela.
+# 16/12/2026 (usuário): a das 21:00 também relê tudo — o que a das 18:00 tinha lido só voltava na quarta 12:00 (6 h
+# depois), e o canhoto escaneado entre as duas ficava esperando.
 CORTE_DIAS_ANTES = 2           # terça
-CORTE_HORA = 18                # a releitura geral (a rodada das 18:00)
+RELEITURAS = ((18, 0), (20, 55))   # as releituras gerais (rodadas das 18:00 e 21:00; 5 min de folga para o relógio do robô)
 BRASILIA = timezone(timedelta(hours=-3))
 FECHAMENTO_DIAS_ANTES = 1      # quarta
 FECHAMENTO_HORA = 8
@@ -1497,19 +1502,23 @@ def _quinta(q):
     return q if isinstance(q, date) else date.fromisoformat(str(q)[:10])
 
 
+# 18/12/2026: o dia do corte e o da validação vêm do calendário de pagamento (`calendario_pag`): normalmente terça e
+# quarta (CORTE_DIAS_ANTES / FECHAMENTO_DIAS_ANTES antes da quinta); numa semana com feriado, os que foram aprovados.
 def corte_do_lote(quinta):
-    """O corte do lote da `quinta` (date ou ISO): o fim da terça anterior (23:59:59), horário de Brasília (sem fuso)."""
-    return datetime.combine(_quinta(quinta) - timedelta(days=CORTE_DIAS_ANTES), datetime.max.time()).replace(microsecond=0)
+    """O corte do lote da semana da `quinta` (date ou ISO): o fim do dia do corte (23:59:59), Brasília (sem fuso)."""
+    return datetime.combine(cal.corte(_quinta(quinta)), datetime.max.time()).replace(microsecond=0)
 
 
-def releitura_do_lote(quinta):
-    """A rodada que relê tudo o que foi lido antes dela: a terça anterior às 18:00 (Brasília, sem fuso)."""
-    return datetime.combine(_quinta(quinta) - timedelta(days=CORTE_DIAS_ANTES), datetime.min.time()).replace(hour=CORTE_HORA)
+def releitura_do_lote(quinta, agora):
+    """A última releitura geral do dia do corte do lote que já começou em `agora` (com fuso): o que foi lido antes dela
+    é relido. None antes da primeira."""
+    dia = datetime.combine(cal.corte(_quinta(quinta)), datetime.min.time(), tzinfo=BRASILIA)
+    return max((r for r in (dia.replace(hour=h, minute=m) for h, m in RELEITURAS) if r <= agora), default=None)
 
 
 def fechamento_do_lote(quinta):
-    """Quando a lista do lote é gravada: a quarta anterior às 08:00 (Brasília)."""
-    return datetime.combine(_quinta(quinta) - timedelta(days=FECHAMENTO_DIAS_ANTES), datetime.min.time()).replace(hour=FECHAMENTO_HORA)
+    """Quando a lista do lote é gravada: o dia da validação às 08:00 (Brasília)."""
+    return datetime.combine(cal.validacao(_quinta(quinta)), datetime.min.time()).replace(hour=FECHAMENTO_HORA)
 
 
 def lancado_em(lt):
@@ -1550,8 +1559,8 @@ def liberados_do_lote(saldos, quinta, segurados_lanc=()):
     out = []
     for s in saldos:
         lib = s.get('liberacao') or {}
-        if 'manual' in lib:                      # 08/12/2026: a exceção entra se a data escolhida é esta quinta
-            if (lib['manual'] or {}).get('data') == q:
+        if 'manual' in lib:                      # 08/12/2026: a exceção entra se a data escolhida é desta semana
+            if (lib['manual'] or {}).get('data') and cal.quinta_da(lib['manual']['data']).isoformat() == q:
                 out.append(s)
             continue
         if (s.get('estado') == 'ok' and not s.get('bloqueio') and (s.get('lanc') or '') not in seg
@@ -1593,11 +1602,17 @@ def programacao(saldos, quinta, hoje, segurados_lanc=(), lote=None, corte=None):
     """O que o robô da 475 precisa: as datas e, por saldo da aba Saldos, o lançamento do 477 e o card."""
     q = date.fromisoformat(str(quinta)[:10])
     chaves = (lote or {}).get('chaves') if lote else None
+
+    def data_exc(s):        # a data da exceção, no dia em que a semana dela paga de verdade (18/12/2026)
+        d = ((s.get('liberacao') or {}).get('manual') or {}).get('data')
+        return cal.pagamento(cal.quinta_da(d)).isoformat() if d else None
     itens = [{'ctrb': s.get('ctrb'), 'lanc': s.get('lanc'), 'valor': s.get('valor'), 'favorecido': s.get('favorecido'),
-              'card': card_do_saldo(s, quinta, segurados_lanc, chaves, corte),
-              'data': ((s.get('liberacao') or {}).get('manual') or {}).get('data')}      # a data da exceção
+              'card': card_do_saldo(s, quinta, segurados_lanc, chaves, corte), 'data': data_exc(s)}
              for s in saldos if s.get('lanc')]
-    return {'hoje': str(hoje)[:10], 'quinta': q.isoformat(), 'seguinte': (q + timedelta(days=7)).isoformat(),
+    # 18/12/2026: 'quinta' e 'seguinte' para o robô da 475 são as datas REAIS de pagamento (calendário de pagamento) —
+    # numa semana de feriado, a quarta 23/12 no lugar da quinta 24/12. O robô não sabe de calendário: grava o que vem.
+    return {'hoje': str(hoje)[:10], 'quinta': cal.pagamento(q).isoformat(),
+            'seguinte': cal.pagamento(q + timedelta(days=7)).isoformat(), 'semana': q.isoformat(),
             'lote_fechado': bool(lote), 'saldos': itens}
 
 
@@ -1694,7 +1709,13 @@ P475_FIM = ('ok', 'parou', 'erro')
 P475_FILA_EXPIRA_MIN = 10        # ninguém pegou (servidor desligado / tarefa parada)
 P475_RODANDO_EXPIRA_MIN = 60     # pegou e não respondeu
 P475_SIMULACAO_VALE_MIN = 60
-P475_DIA = 2                     # 09/12/2026 (usuário): o botão só funciona na quarta-feira (horário de Brasília)
+# 09/12/2026 (usuário): o botão só funciona na quarta-feira — 18/12/2026: no DIA DA VALIDAÇÃO da semana (calendário de
+# pagamento): a quarta, ou o dia aprovado numa semana de feriado.
+def dia_da_475(agora=None):
+    """(hoje é o dia da validação?, o dia da validação da semana atual)."""
+    hoje = (agora or agora_brasilia()).date()
+    v = cal.validacao(cal.semana_atual(hoje))
+    return hoje == v, v
 
 
 def _p475_limpar(cur):
@@ -1722,8 +1743,9 @@ def pedir_475(cur, tipo, usuario, agora=None):
     """Põe um pedido na fila → id. ValueError com a explicação quando não pode."""
     if tipo not in P475_TIPOS:
         raise ValueError('Pedido inválido.')
-    if (agora or agora_brasilia()).weekday() != P475_DIA:
-        raise ValueError('A 475 pelo painel só roda na quarta-feira (horário de Brasília).')
+    ok, v = dia_da_475(agora)
+    if not ok:
+        raise ValueError(f'A 475 pelo painel só roda no dia da validação desta semana ({v:%d/%m}, horário de Brasília).')
     cur.execute('LOCK TABLE comprov_475_pedido IN SHARE ROW EXCLUSIVE MODE')   # dois cliques juntos = um pedido só
     _p475_limpar(cur)
     cur.execute("SELECT tipo, pedido_por FROM comprov_475_pedido WHERE status IN ('fila', 'rodando') LIMIT 1")
@@ -1771,7 +1793,7 @@ def concluir_475(cur, pid, status, resultado=None, resumo=None, saida=None):
 def estado_475(cur, n=8, agora=None):
     """Para a tela: os últimos pedidos, quando o servidor da empresa perguntou pela última vez e se pode efetivar."""
     _p475_limpar(cur)
-    dia_ok = (agora or agora_brasilia()).weekday() == P475_DIA
+    dia_ok, dia_val = dia_da_475(agora)
     cur.execute("""SELECT id, tipo, pedido_por, pedido_em, simulacao_id, status, iniciado_em, fim_em, resultado, resumo
                      FROM comprov_475_pedido ORDER BY id DESC LIMIT %s""", (n,))
     iso = lambda t: t.isoformat() if t else None
@@ -1780,7 +1802,7 @@ def estado_475(cur, n=8, agora=None):
     cur.execute("SELECT visto_em, maquina FROM comprov_475_robo WHERE id = 1")
     v = cur.fetchone()
     return {'pedidos': pedidos, 'robo_visto_em': iso(v[0]) if v else None, 'maquina': v[1] if v else None,
-            'simulacao_valida': _p475_simulacao_valida(cur), 'dia_ok': dia_ok}
+            'simulacao_valida': _p475_simulacao_valida(cur), 'dia_ok': dia_ok, 'dia_validacao': dia_val.isoformat()}
 
 
 def saida_475(cur, pid):

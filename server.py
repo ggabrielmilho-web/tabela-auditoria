@@ -184,6 +184,7 @@ PAGINAS_VALIDAS = {'auditoria', 'tarifas', 'embarques', 'reuniao', 'dre',
                    'conciliacao',               # 11/12/2026: conciliação bancária (OFX × 456)
                    'pagamentos_ctrb_liberar',   # 08/12/2026: não é aba — a flag dos botões de liberar exceção / 7 dias
                    'pagamentos_ctrb_475',       # 09/12/2026: não é aba — a flag dos botões que rodam a 475 no SSW
+                   'pagamentos_ctrb_calendario',  # 18/12/2026: não é aba — lançar/aprovar as datas do calendário de pagamento
                    'frota_completa'}            # 14/12/2026: não é aba — MEXER na Frota completa da Torre (ver é de todos do Embarques)
 # O de-para aba → rota e a ordem de preferência viviam aqui para escolher em qual
 # aba o usuário caía no login. Não existem mais: quem escolhe é ele, na /inicio.
@@ -2690,6 +2691,14 @@ def api_pagamentos_ctrb_estado():
 _COMPROV = {'tabelas': False}
 
 
+def _comprov_calendario_configurar():
+    import calendario_pag as cal
+    cal.configurar(get_db)      # 18/12/2026: o calendário de pagamento lê o banco (cache de 30 s)
+
+
+_comprov_calendario_configurar()
+
+
 def _comprov_db(fn):
     import comprovantes as cp
     conn = get_db()
@@ -2736,7 +2745,8 @@ def _comprov_painel(pacote, hoje):
     """A aba Saldos (comprovantes) para `hoje` — com o lote da quinta (fechado ou não) e a hora do corte."""
     import comprovantes as cp
     import pagamentos_ctrb as pc
-    quinta = pc.proxima_quinta(hoje)
+    import calendario_pag as cal
+    quinta = cal.semana_atual(hoje)         # 18/12/2026: a semana em andamento pelo calendário de pagamento
     clientes = cp.clientes(pacote, GRUPOS_ECONOMICOS)
     ctrcs = {ce for f in pacote['fila'] if f['tipo_pag'] == 'saldo'
              for ce in (pacote['ctrbs'].get(f['ctrb']) or {}).get('ctes', [])}
@@ -2753,6 +2763,8 @@ def _comprov_painel(pacote, hoje):
     p['lote'], p['corte'] = lote, cp.corte_do_lote(quinta).isoformat()
     p['quinta_aberta'] = cp.primeira_quinta_aberta().isoformat()     # 08/12/2026: a data mínima da exceção
     p['fechamento'] = cp.fechamento_do_lote(quinta).isoformat()
+    p['quinta_aberta_pag'] = cal.pagamento(_dtm.date.fromisoformat(p['quinta_aberta'])).isoformat()
+    p['validacao'] = cal.validacao(quinta).isoformat()
     return p
 
 
@@ -2761,8 +2773,9 @@ def _comprov_fechar_lote():
     é gravada na quarta 08:00 (depois da rodada da noite do robô e da IA), uma vez por quinta."""
     import comprovantes as cp
     import pagamentos_ctrb as pc
+    import calendario_pag as cal
     agora = _dtm.datetime.utcnow() - pc.BRT
-    quinta = pc.proxima_quinta(agora.date())
+    quinta = cal.semana_atual(agora.date())
     if agora < cp.fechamento_do_lote(quinta) or _comprov_db(lambda cur: cp.lote(cur, quinta)):
         return None
     _, pacote = _pag_ctrb_pacote()
@@ -2997,7 +3010,8 @@ def api_comprovantes_robo_pendentes():
              for ce in (pacote['ctrbs'].get(f['ctrb']) or {}).get('ctes', [])}
     regs, leit = _comprov_db(lambda cur: (cp.regras(cur), cp.leituras(cur, ctrcs)))
     hoje = (_dtm.datetime.utcnow() - pc.BRT).date()
-    lista = cp.pendentes(pacote, regs, leit, GRUPOS_ECONOMICOS, pc.proxima_quinta(hoje).isoformat())
+    import calendario_pag as cal
+    lista = cp.pendentes(pacote, regs, leit, GRUPOS_ECONOMICOS, cal.semana_atual(hoje).isoformat())
     return jsonify({'ok': True, 'ctrbs': lista, 'n_ctes': sum(len(x['ctrcs']) for x in lista)})
 
 
@@ -3016,7 +3030,8 @@ def api_comprovantes_robo_programacao():
     p = _comprov_painel(pacote, hoje)
     decis = _pag_ctrb_db(pc.decisoes)
     seg = {f.get('lanc') for f in pc.ler_painel(pacote, decis)['fila'] if f.get('sinal') == 'vermelho'}
-    return jsonify({'ok': True, **cp.programacao(p['saldos'], pc.proxima_quinta(hoje), hoje, seg, p.get('lote'), p.get('corte'))})
+    import calendario_pag as cal
+    return jsonify({'ok': True, **cp.programacao(p['saldos'], cal.semana_atual(hoje), hoje, seg, p.get('lote'), p.get('corte'))})
 
 
 # 09/12/2026: o botão da 475 — o painel guarda o pedido; o SLTBL-10 (programacao_475_painel.py, a cada minuto) pega,
@@ -3036,6 +3051,40 @@ def api_pagamentos_ctrb_475():
             return jsonify({'ok': False, 'error': str(e)}), 400
         return jsonify({'ok': True, 'id': pid, **_comprov_db(cp.estado_475)})
     return jsonify({'ok': True, 'pode': _comprov_pode_475(), **_comprov_db(cp.estado_475)})
+
+
+# 18/12/2026: o calendário de pagamento (calendario_pag.py) — ver é de quem tem a aba; lançar datas, aprovar a sugestão e
+# marcar dias sem expediente só com a flag pagamentos_ctrb_calendario (Admin → Acessos; vale também para admin).
+def _comprov_pode_calendario():
+    return 'pagamentos_ctrb_calendario' in (session.get('paginas_permitidas') or [])
+
+
+@app.route('/api/pagamentos-ctrb/calendario', methods=['GET', 'POST'])
+@page_required('pagamentos_ctrb')
+def api_pagamentos_ctrb_calendario():
+    import calendario_pag as cal
+    import pagamentos_ctrb as pc
+    if request.method == 'POST':
+        if not _comprov_pode_calendario():
+            return jsonify({'ok': False, 'error': 'Você não tem acesso ao calendário de pagamento (peça a permissão '
+                                                  '"Pagamentos CTRB: calendário de pagamento" no Admin → Acessos).'}), 403
+        d = request.get_json(silent=True) or {}
+        quem = session.get('nome') or 'usuário'
+        acoes = {'lancar': lambda cur: cal.lancar(cur, d.get('quinta'), d.get('pagamento'), d.get('validacao'),
+                                                  d.get('corte'), d.get('motivo'), quem),
+                 'aprovar': lambda cur: cal.aprovar(cur, d.get('quinta'), quem, d.get('motivo')),
+                 'normal': lambda cur: cal.voltar_normal(cur, d.get('quinta'), d.get('motivo'), quem),
+                 'dia': lambda cur: cal.marcar_dia(cur, d.get('dia'), d.get('sem_expediente'), d.get('descricao'), quem)}
+        if d.get('acao') not in acoes:
+            return jsonify({'ok': False, 'error': 'Ação inválida.'}), 400
+        try:
+            _comprov_db(acoes[d['acao']])
+        except ValueError as e:
+            return jsonify({'ok': False, 'error': str(e)}), 400
+    hoje = (_dtm.datetime.utcnow() - pc.BRT).date()
+    if request.args.get('historico'):
+        return jsonify({'ok': True, 'historico': _comprov_db(lambda cur: cal.historico(cur, request.args['historico']))})
+    return jsonify({'ok': True, 'pode': _comprov_pode_calendario(), **_comprov_db(lambda cur: cal.painel(cur, hoje))})
 
 
 @app.route('/api/pagamentos-ctrb/475/<int:pid>/saida')
