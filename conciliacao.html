@@ -221,6 +221,7 @@
       <b>Baixado em outra conta</b> — o dinheiro saiu deste banco, mas a baixa foi lançada no SSW em outra conta (ex.: adiantamento pago pelo Sicoob e baixado no Bradesco). Só aparece com prova de nome ou documento. Marque a caixinha <b>Robô</b> para ele <b>estornar</b> a baixa da outra conta; estornada, a despesa volta a ficar pendente e, depois de atualizar o 477, aparece como "A baixar na 476".<br>
       <b>Atualizar 477 + 456</b> — os dois vêm de madrugada. Se você lançou, baixou ou transferiu algo agora e quer enxergar na tela, o botão traz os dois do SSW (o 456 até ontem) e atualiza o Power BI; leva uns 20 a 30 minutos. Se um dos dois falhar, o outro entra mesmo assim e a tela diz qual foi.<br>
       <b>Par já conciliado</b> — quando você confirma que um PIX para uma pessoa é a despesa de outra (ex.: o PIX do saldo vai para a conta de um parente do motorista), a tela guarda o par e usa como prova das próximas vezes. Desfazer a conciliação desfaz o par.<br>
+      <b>Só no SSW</b> — baixada no SSW nesta conta e sem movimento no banco. Se o dinheiro não saiu daqui, marque a caixinha <b>Robô</b> da linha: o robô <b>estorna</b> a baixa e a despesa volta a ficar pendente no 477, para ser baixada na conta certa.<br>
       <b>A confirmar</b> — a tela desconfia mas não garante: a soma de várias linhas de um lado dá uma do outro (ex.: dois débitos de TD contra o retorno + a tarifa), ou o mesmo valor em até 3 dias de diferença. <b>Confirmar</b> grava e, se a despesa ainda está pendente no SSW, já deixa a caixinha <b>Robô</b> marcada (desmarque se não quiser que ele baixe; nada vai para o SSW antes do <b>Rodar no servidor</b>); <b>Escolher outra despesa</b> abre a lista para você trocar (se o banco pagou outro valor por juros ou desconto, marque a despesa e a tela mostra a diferença para o robô lançar na baixa); <b>Não é este</b> grava a recusa e a tela nunca mais propõe aquele par.<br>
       <b>Falta no SSW</b> — nada no SSW bate. Concilie à mão escolhendo os lançamentos (a soma tem de bater) ou marque o motivo (ex.: falta lançar no SSW).<br>
       <b>Transferência entre contas</b> — dinheiro que foi para (ou veio de) outra conta da empresa, ou a recarga do cartão de frete (Roadcard → Pambank). Não é despesa: concilia quando o lançamento "TRANSF CTA … P CTA …" aparecer no 456.<br>
@@ -820,18 +821,21 @@ function desenharSobras() {
   if (!L.length && D.sobras.length) { $('tabSobras').innerHTML = '<div class="vazio-msg">Nada aqui com esta busca.</div>'; return; }
   if (!L.length) { $('tabSobras').innerHTML = '<div class="vazio-msg">Nada. Tudo o que o SSW lançou nestes dias apareceu no banco.</div>'; return; }
   $('tabSobras').innerHTML = `<div class="caixa" data-congelar="0" style="max-height:420px"><table>
-    <thead><tr><th>Data</th><th class="n">Valor</th><th>Origem</th><th>Nº</th><th>Fornecedor / cliente</th><th>Histórico</th><th>Situação</th><th>Anotação</th></tr></thead><tbody>` +
+    <thead><tr><th title="Marcar para o robô ESTORNAR a baixa no SSW">Robô</th><th>Data</th><th class="n">Valor</th><th>Origem</th><th>Nº</th><th>Fornecedor / cliente</th><th>Histórico</th><th>Situação</th><th>Anotação</th></tr></thead><tbody>` +
     L.map(s => {
       const aberta = ABERTA_SOBRA === s.id;
       const lote = s.lote ? `<span class="sub2">lote: ${s.lote.casados} de ${s.lote.componentes} despesas do 477 casadas · 477 soma ${brl(s.lote.soma)}</span>` : '';
       return `<tr class="lin ${aberta ? 'aberta' : ''}" data-id="${esc(s.id)}">
+        <td class="ck">${caixinhaSobra(s)}</td>
         <td class="mono"><span class="seta">▸</span> ${dm(s.data)}</td><td class="n mono ${s.valor > 0 ? 'cr' : 'db'}">${brl(s.valor)}</td>
         <td class="mono dim">${esc(s.orig || '')}</td><td class="mono">${esc(s.nlanca || '')}</td>
         <td class="corta">${esc(s.cliente_fornecedor || s.nome || '')}</td><td class="corta">${esc(s.historico || '')}${lote}</td>
-        <td><span class="chip ${s.status}">${s.status === 'marcado' ? esc(D.motivos_ssw[s.motivo] || 'Marcado') : 'Só no SSW'}</span></td>${celulaNota('ssw', s)}</tr>` +
-        (aberta ? `<tr class="det"><td colspan="8">${detalheSobra(s)}</td></tr>` : '');
+        <td><span class="chip ${s.status}">${s.status === 'marcado' ? esc(D.motivos_ssw[s.motivo] || 'Marcado') : 'Só no SSW'}</span>${chipsSobra(s)}</td>${celulaNota('ssw', s)}</tr>` +
+        (aberta ? `<tr class="det"><td colspan="9">${detalheSobra(s)}</td></tr>` : '');
     }).join('') + '</tbody></table></div>';
   voltarRolagem('tabSobras'); guardarRolagem('tabSobras');
+  document.querySelectorAll('#tabSobras td.ck').forEach(td => td.onclick = ev => ev.stopPropagation());
+  document.querySelectorAll('#tabSobras input.ck-sobra').forEach(c => c.onchange = () => marcarSobra(c));
   document.querySelectorAll('#tabSobras tr.lin').forEach(tr => tr.onclick = () => { ABERTA_SOBRA = ABERTA_SOBRA === tr.dataset.id ? null : tr.dataset.id; desenharSobras(); });
   document.querySelectorAll('#tabSobras [data-abre-nota]').forEach(td => td.onclick = ev => {
     ev.stopPropagation(); ABERTA_SOBRA = td.parentElement.dataset.id; desenharSobras();
@@ -849,6 +853,47 @@ function desenharSobras() {
     b.disabled = true;
     if (await enviar(corpo)) { toast(corpo.acao === 'desfazer' ? 'Desfeito.' : 'Marcado.'); depoisDeGravar('tabSobras', s.id); } else b.disabled = false;
   });
+}
+
+// 21/12/2026: baixa de despesa que está só no SSW (o dinheiro não saiu desta conta): o robô estorna na 476 e ela volta a
+// ficar pendente no 477, para ser baixada na conta certa
+function refSobra(s) {
+  if (s.orig !== 'CPG' || s.status !== 'sobra' || !(s.valor < 0) || !s.ref_477_numlancto) return null;
+  const z = v => String(v || '').replace(/^0+(?=\d)/, '');
+  return `O${String(s.ref_477_uni || '').trim().toUpperCase()}-${z(s.ref_477_numlancto)}-${z(s.ref_477_parcela)}`;
+}
+const itensSobra = s => { const r = refSobra(s); return r ? (D.robo_itens || []).filter(i => i.acao === 'estornar' && i.ref === r && !(i.banco || []).length) : []; };
+function caixinhaSobra(s) {
+  if (!refSobra(s)) return '';
+  const its = itensSobra(s), fila = its.find(i => i.estado === 'marcado' || i.estado === 'pedido');
+  if (its.some(i => prontoRobo(i))) return '';
+  return `<input type="checkbox" class="ck-sobra" data-id="${esc(s.id)}" title="${fila && fila.estado === 'pedido' ? 'O robô já está com esta despesa' : 'Marcar para o robô ESTORNAR esta baixa no SSW'}" ${fila ? 'checked' : ''} ${fila && fila.estado === 'pedido' ? 'disabled' : ''}>`;
+}
+function chipsSobra(s) {
+  const its = itensSobra(s);
+  if (!its.length) return '';
+  const i = its.reduce((a, x) => !a || new Date(x.atualizado_em) > new Date(a.atualizado_em) ? x : a, null);
+  const quando = prontoRobo(i) || i.estado === 'parou' ? ' ' + hm(i.atualizado_em) : '';
+  return ` <span class="chip ${CLS_ITEM[i.estado] || ''}" title="${esc(i.motivo || '')}">${ROT_ITEM.estornar[i.estado] || i.estado}${quando}</span>` +
+    (i.estado === 'parou' && i.motivo ? `<span class="sub2 aviso">${esc(i.motivo)}</span>` : '') +
+    (prontoRobo(i) ? '<span class="sub2">Volta a ficar pendente no 477: depois de atualizar, baixe na conta certa</span>' : '');
+}
+async function marcarSobra(c) {
+  const s = D.sobras.find(x => x.id === c.dataset.id);
+  if (c.checked && !confirm(`ESTORNAR no SSW a baixa de ${s.nlanca || ''} ${s.cliente_fornecedor || ''}, R$ ${brl(Math.abs(s.valor))}, em ${dma(s.data)}?\n\nEla está baixada em ${D.apelido}, mas o dinheiro não saiu desta conta.\nEstornada, a despesa volta a ficar pendente no 477 para ser baixada na conta certa.\n\nNada vai para o SSW antes do "Rodar no servidor".`)) { c.checked = false; return; }
+  c.disabled = true;
+  let r;
+  if (c.checked) r = await fetch('/api/conciliacao/robo/marcar', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({conta: D.conta, de: D.de, ate: D.ate, ssw: s.id, acao: 'estornar', marcar: true})});
+  else {
+    const it = itensSobra(s).find(i => i.estado === 'marcado');
+    r = await fetch('/api/conciliacao/robo/tirar', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({id: it ? it.id : 0})});
+  }
+  const d = await r.json().catch(() => ({ok: false, error: 'resposta inválida'}));
+  if (!d.ok) { toast('Não gravou: ' + (d.error || r.status), 4500); c.checked = !c.checked; c.disabled = false; return; }
+  if (!c.checked) D.robo_itens = (D.robo_itens || []).filter(i => !(i.acao === 'estornar' && i.ref === refSobra(s) && i.estado === 'marcado'));
+  aplicarRobo(d); desenharSobras(); desenharBanco();
+  toast(c.checked ? 'Marcada para o robô estornar.' : 'Tirada da fila do robô.');
 }
 
 function detalheSobra(s) {

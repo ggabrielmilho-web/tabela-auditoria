@@ -1153,6 +1153,32 @@ def itens_para_marcar(res_montar, conta, banco_id, acao, ja_tirou=False, ja_apro
     return None, itens
 
 
+def ref_estorno_sobra(s):
+    """Linha "Só no SSW" que dá para estornar: CPG de despesa do 477 baixada nesta conta. → ref 'O…' ou None."""
+    if s.get('orig') != 'CPG' or s.get('status') != 'sobra' or _r2(s.get('valor')) >= 0 or not s.get('ref_477_numlancto'):
+        return None
+    return f"O{str(s.get('ref_477_uni') or '').strip().upper()}-{_sem_zero(s['ref_477_numlancto'])}-" \
+           f"{_sem_zero(s.get('ref_477_parcela'))}"
+
+
+def itens_para_estornar_sobra(res_montar, conta, ssw_id):
+    """21/12/2026: a baixa está no SSW desta conta e o dinheiro não saiu daqui (não há linha no banco): o robô estorna
+    e a despesa volta a ficar pendente no 477. → (erro, [item])."""
+    s = next((x for x in res_montar.get('sobras') or [] if x['id'] == ssw_id), None)
+    if not s:
+        return 'esta linha não está mais em "Só no SSW" — recarregue a tela', []
+    ref = ref_estorno_sobra(s)
+    if not ref:
+        return 'só dá para estornar baixa de despesa (CPG do 477) que está só no SSW', []
+    p = _parse_ref(ref)
+    return None, [{'ref': ref, 'uni': p[1], 'numlancto': p[2], 'parcela': p[3], 'valor': abs(_r2(s.get('valor'))),
+                   'data_banco': s['data'], 'banco': [],
+                   'dados': {'nlanca': s.get('nlanca'), 'fornecedor': s.get('cliente_fornecedor'),
+                             'historico': s.get('historico'), 'ssw_id': ssw_id, 'sem_banco': True,
+                             'conta_errada': conta, 'conta_errada_label': res_montar.get('apelido'), 'conta_certa': None,
+                             'data_extrato_477': s.get('data')}}]
+
+
 def robo_marcar(cur, conta, acao, itens, quem):
     """Marca as despesas de uma linha do banco. Uma despesa só fica marcada uma vez (índice conc_robo_item_vivo)."""
     _robo_limpar(cur)
@@ -1352,13 +1378,15 @@ def robo_estado(cur, n=6):
             'itens': itens, 'ultimo_pedido_fila': ult}
 
 
-def robo_itens_das_linhas(cur, conta, banco_ids):
-    """O último item de cada (ação, despesa) das linhas do banco na tela — para a caixinha e o resultado na linha."""
-    if not banco_ids:
+def robo_itens_das_linhas(cur, conta, banco_ids, refs_sobra=()):
+    """O último item de cada (ação, despesa) das linhas do banco na tela — para a caixinha e o resultado na linha.
+    refs_sobra: os estornos pedidos pelas linhas "Só no SSW" (sem linha do banco)."""
+    if not banco_ids and not refs_sobra:
         return []
     cur.execute(f"""SELECT DISTINCT ON (acao, ref) {_COLS_ITEM} FROM conc_robo_item
-                     WHERE conta = %s AND banco && %s::text[] AND estado <> 'cancelado'
-                     ORDER BY acao, ref, id DESC""", (conta, list(banco_ids)))
+                     WHERE conta = %s AND estado <> 'cancelado'
+                       AND (banco && %s::text[] OR (acao = 'estornar' AND ref = ANY(%s) AND banco = '{{}}'))
+                     ORDER BY acao, ref, id DESC""", (conta, list(banco_ids), list(refs_sobra)))
     return [_item_robo(x) for x in cur.fetchall()]
 
 
@@ -1740,7 +1768,7 @@ def montar(get_db, dax456, dax477, conta, de, ate, recarregar=False):
     ids_b = [l['id'] for l in res['banco']]
     ids_s = list(usados | {x['id'] for x in res['sobras']})
     robo_itens, notas, sugestoes = _com_cursor(get_db, lambda cur: (
-        robo_itens_das_linhas(cur, conta, ids_b), notas_das_linhas(cur, conta, ids_b, ids_s), notas_sugestoes(cur)))
+        robo_itens_das_linhas(cur, conta, ids_b, [r for r in map(ref_estorno_sobra, res['sobras']) if r]), notas_das_linhas(cur, conta, ids_b, ids_s), notas_sugestoes(cur)))
     return _json({
         'robo_itens': robo_itens, 'notas': notas, 'notas_sugestoes': sugestoes,
         'ok': True, 'conta': conta, 'apelido': apelido, 'de': de, 'ate': ate,
@@ -1902,6 +1930,18 @@ def registrar(app, page_required, dax456, dax477, get_db, pbi=None):
     def api_conciliacao_robo_marcar():
         b = request.get_json(silent=True) or {}
         conta, acao, banco_id = str(b.get('conta') or '').strip(), b.get('acao'), str(b.get('banco') or '')
+        ssw_id = str(b.get('ssw') or '')
+        if ssw_id and acao == 'estornar' and b.get('marcar') is not False and conta.count('/') == 2:
+            # linha "Só no SSW" (21/12/2026): a baixa está aqui e o dinheiro não saiu desta conta
+            de, ate = _dia(b.get('de')), _dia(b.get('ate'))
+            if not de or not ate:
+                return jsonify({'ok': False, 'error': 'período inválido'}), 400
+            erro, itens = itens_para_estornar_sobra(montar(get_db, dax456, dax477, conta, de, ate), conta, ssw_id)
+            if not erro:
+                erro = _com_cursor(get_db, lambda cur: robo_marcar(cur, conta, 'estornar', itens, _quem()))
+            if erro:
+                return jsonify({'ok': False, 'error': erro}), 400
+            return jsonify(_json({'ok': True, **_estado()}))
         if conta.count('/') != 2 or not banco_id or acao not in ('baixar', 'estornar'):
             return jsonify({'ok': False, 'error': 'pedido incompleto'}), 400
         if b.get('marcar') is False:
