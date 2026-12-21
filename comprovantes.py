@@ -161,8 +161,9 @@ def primeira_perna(c, e):
 
 
 def pode_sair(emissao):
-    """A 1ª semana (a quinta dela, ISO) cujo pagamento fica a pelo menos DIAS_MIN_SALDO dias da emissão do CTRB. None
-    sem a emissão. 18/12/2026: conta até a data REAL de pagamento da semana (`calendario_pag`), que pode não ser a quinta."""
+    """A 1ª semana (a quinta dela, ISO) a pelo menos DIAS_MIN_SALDO dias da emissão do CTRB. None
+    sem a emissão. 21/12/2026: conta até a QUINTA da semana mesmo com feriado (`calendario_pag.pode_sair`); o feriado só
+    muda o dia em que o saldo sai."""
     try:
         return cal.pode_sair(emissao, DIAS_MIN_SALDO).isoformat()
     except ValueError:

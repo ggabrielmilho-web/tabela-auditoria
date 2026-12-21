@@ -223,11 +223,10 @@ def pagamentos(de, ate):
 
 
 def pode_sair(emissao, dias_min):
-    """A 1ª semana (a quinta dela) cujo pagamento REAL fica a pelo menos `dias_min` dias da emissão (regra dos 7 dias,
-    18/12/2026: conta até a data em que o saldo é pago de verdade)."""
-    d = date.fromisoformat(str(emissao)[:10]) + timedelta(days=dias_min)
-    q = quinta_da(d)
-    return q if pagamento(q) >= d else q + timedelta(days=7)
+    """A 1ª semana (a quinta dela) a pelo menos `dias_min` dias da emissão (regra dos 7 dias, 03/12/2026). Conta até a
+    QUINTA da semana, nunca até o pagamento real: 21/12/2026 (usuário) "a questão das datas especiais não muda a regra
+    dos 7 dias" — numa semana com feriado o saldo sai no dia aprovado, mas entra nela quem entraria na quinta."""
+    return quinta_da(date.fromisoformat(str(emissao)[:10]) + timedelta(days=dias_min))
 
 
 # ── tela e gravação ─────────────────────────────────────────────────────────────────────────────────────────────
