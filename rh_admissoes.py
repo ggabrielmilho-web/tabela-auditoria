@@ -551,6 +551,29 @@ def chave_robo_ok(recebida):
     return len(esperada) >= 32 and hmac.compare_digest(str(recebida or ""), esperada)
 
 
+_RE_CPF = re.compile(r"\d{3}\.?\d{3}\.?\d{3}-?\d{2}")
+_RE_EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
+MSG_PADRAO = {"feito": "Enviado ao portal.",
+              "conferir": "O robô clicou no botão final, mas a tela não confirmou: conferir no portal.",
+              "erro": "O portal recusou o envio: veja o print abaixo."}
+
+
+def mensagem_do_robo(estado, recebida) -> str:
+    """Limpa a mensagem do robô antes de gravar (21/12/2026). Depois do clique final o robô mandava o texto da
+    tela inteira — na Flash é a lista da equipe, com nome, CPF e e-mail de outros funcionários. Envio que deu
+    certo: mensagem longa ou com CPF/e-mail vira o texto padrão. Erro: fica (costuma ser útil, ex.: a lista de
+    cargos do RHID), a não ser que traga CPF/e-mail de mais de uma pessoa (= cópia de lista)."""
+    msg = str(recebida or "").strip()[:2000]
+    if not msg:
+        return msg
+    pessoas = max(len(set(_RE_CPF.findall(msg))), len(set(_RE_EMAIL.findall(msg))))
+    if estado in ("feito", "conferir") and (len(msg) > 300 or pessoas):
+        return MSG_PADRAO[estado]
+    if estado == "erro" and pessoas > 1:
+        return MSG_PADRAO["erro"]
+    return msg
+
+
 def soltar_abandonadas(cur):
     """Tarefa 'rodando' há mais de RODANDO_MAX (ou esperando código há mais de CODIGO_MAX) vira erro."""
     cur.execute("""UPDATE rh_tarefa SET estado='erro', terminado_em=NOW(), atualizado_em=NOW(),
@@ -609,7 +632,9 @@ def atualizar_pelo_robo(cur, d: dict):
         png = base64.b64decode(d["print_b64"], validate=True)
         if len(png) > MAX_PRINT or not png.startswith(b"\x89PNG"):
             raise ValueError("print inválido")
-    msg = str(d.get("mensagem") or "")[:2000]
+    msg = mensagem_do_robo(estado, d.get("mensagem"))
+    if isinstance(d.get("detalhe"), dict):
+        d["detalhe"] = {k: v for k, v in d["detalhe"].items() if k != "tela_final"}
     fim = estado in ("feito", "conferir", "erro")
     cur.execute("""UPDATE rh_tarefa SET estado=%s, mensagem=COALESCE(NULLIF(%s,''), mensagem),
                           detalhe=COALESCE(%s, detalhe), print_png=COALESCE(%s, print_png),
