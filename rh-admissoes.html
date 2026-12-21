@@ -107,8 +107,8 @@
   .campo label { display: flex; justify-content: space-between; gap: 6px; font-size: 0.7rem; color: var(--text-dim); margin-bottom: 4px; font-weight: 600; }
   .campo label .tag { font-weight: 700; font-size: 0.62rem; text-transform: uppercase; letter-spacing: .04em; }
   .tag.onvio { color: var(--text-faint); } .tag.editado { color: var(--violet-txt); } .tag.painel { color: var(--accent-txt); }
-  .campo input, .campo select, .dep input, .dep select, .ben input { width: 100%; padding: 7px 9px; background: var(--bg); border: 1px solid var(--border); border-radius: 7px; color: var(--text); font-family: 'DM Sans', sans-serif; font-size: 0.82rem; }
-  .campo input:focus, .campo select:focus, .dep input:focus, .dep select:focus, .ben input:focus { outline: none; border-color: var(--accent); }
+  .campo input, .campo select, .dep input, .dep select, .ben input, .ben select { width: 100%; padding: 7px 9px; background: var(--bg); border: 1px solid var(--border); border-radius: 7px; color: var(--text); font-family: 'DM Sans', sans-serif; font-size: 0.82rem; }
+  .campo input:focus, .campo select:focus, .dep input:focus, .dep select:focus, .ben input:focus, .ben select:focus { outline: none; border-color: var(--accent); }
   .campo.falta input, .campo.falta select, .dep .falta { border-color: var(--red); background: rgba(var(--red-rgb),.05); }
   .campo.editado input, .campo.editado select { border-color: rgba(var(--violet-rgb),.55); }
   .deps { padding: 4px 16px 16px; display: flex; flex-direction: column; gap: 10px; }
@@ -410,6 +410,7 @@
     fechar();
     var ben = {}; S.sistemas.forEach(function (s) { ben[s.id] = { adere: false }; });
     ben.rhid.horario = '';
+    S.horarioOutro = false;
     S.ed = a ? { id: a.id, dados: JSON.parse(JSON.stringify(a.dados)), onvio: a.onvio, beneficios: Object.assign(ben, JSON.parse(JSON.stringify(a.beneficios || {}))),
                  arquivo: a.arquivo, tarefas: a.tarefas, enviado: !!a.enviado_em, nome: a.nome }
              : { id: null, dados: null, onvio: null, beneficios: ben, arquivo: null, tarefas: [], enviado: false };
@@ -513,18 +514,35 @@
         '<div class="d" data-res="' + s.id + '">' + esc(r[s.id] || s.desc) + '</div>';
       if (t) h += '<div class="feito">' + pill(t) + (travado ? ' <span class="ajuda">já está no portal</span>' : '') + '</div>';
       if (s.id === 'rhid') {
-        var hs = (S.geral && S.geral.horarios_rhid) || [];
-        h += '<div style="margin-top:6px"><input list="horarios" data-horario placeholder="Horário (como está no RHID)" value="' + esc(b.horario || '') + '"' + (travado ? ' disabled' : '') + '>' +
-          '<datalist id="horarios">' + hs.map(function (x) { return '<option value="' + esc(x) + '">'; }).join('') + '</datalist>' +
-          (hs.length ? '' : '<div class="ajuda">A lista dos horários aparece aqui depois da 1ª rodada do robô do ponto.</div>') + '</div>';
+        // 21/12/2026: lista de escolha com os horários do RHID (o robô do ponto manda a lista a cada rodada)
+        // + "Outro horário" para digitar um que ainda não está na lista (tem de existir no RHID com esse nome).
+        var hs = (S.geral && S.geral.horarios_rhid) || [], hv = b.horario || '';
+        var outro = !hs.length || (hv && hs.indexOf(hv) < 0) || S.horarioOutro;
+        var dis = travado ? ' disabled' : '';
+        h += '<div style="margin-top:6px">';
+        if (hs.length) {
+          h += '<select data-horario' + dis + '><option value="">Escolha o horário do ponto…</option>' +
+            hs.map(function (x) { return '<option value="' + esc(x) + '"' + (!outro && x === hv ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('') +
+            '<option value="__outro"' + (outro ? ' selected' : '') + '>➕ Outro horário (digitar)</option></select>';
+        }
+        h += '<input data-horario-outro placeholder="Horário exatamente como está no RHID" value="' + esc(outro ? hv : '') + '"' + dis +
+          ' style="margin-top:6px;' + (outro ? '' : 'display:none') + '"' + (hs.length ? '' : ' data-horario') + '>' +
+          (hs.length ? (outro ? '<div class="ajuda">Precisa existir no RHID com esse nome. Horário novo: crie antes no RHID; depois da próxima rodada do robô ele entra nesta lista.</div>' : '')
+            : '<div class="ajuda">A lista dos horários aparece aqui depois da 1ª rodada do robô do ponto.</div>') + '</div>';
       }
       return h + '</div></label>';
     }).join('') + (r.inclusao ? '<div class="ajuda" style="margin-top:8px">Data de inclusão nos planos hoje: <b class="mono">' + esc(r.inclusao) + '</b> (até o dia 19 entra no mês seguinte; depois, no outro).</div>' : '');
     Array.prototype.forEach.call($('bens').querySelectorAll('[data-ben]'), function (c) {
       c.addEventListener('change', function () { e.beneficios[c.dataset.ben].adere = c.checked; conferir(); });
     });
-    var hi = $('bens').querySelector('[data-horario]');
-    if (hi) hi.addEventListener('input', function () { e.beneficios.rhid.horario = hi.value; conferir(); });
+    var hsel = $('bens').querySelector('select[data-horario]'), hout = $('bens').querySelector('[data-horario-outro]');
+    if (hsel) hsel.addEventListener('change', function () {
+      S.horarioOutro = hsel.value === '__outro';
+      e.beneficios.rhid.horario = S.horarioOutro ? (hout ? hout.value.trim() : '') : hsel.value;
+      desenharBens(); conferir();
+      if (S.horarioOutro) { var o = $('bens').querySelector('[data-horario-outro]'); if (o) o.focus(); }
+    });
+    if (hout) hout.addEventListener('input', function () { e.beneficios.rhid.horario = hout.value.trim(); conferir(); });
   }
   function conferir(ja) {
     clearTimeout(conferir._t);
