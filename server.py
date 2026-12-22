@@ -2179,8 +2179,8 @@ def _antec_linhas(ini, fim, forcar=False):
     c = _ANTEC_CACHE.get(k)
     if c and not forcar and time.time() - c[0] < _ANTEC_CACHE_S:
         return c[1], c[2], c[3]
-    dados = ant.buscar(_crm_dax_op, contabil_dax, ini, fim)
-    linhas, fora = ant.montar(dados)
+    dados = ant.buscar(_crm_dax_op, contabil_dax, ini, fim, GRUPOS_ECONOMICOS)     # a régua do Faturamento
+    linhas, fora = ant.montar(dados, GRUPOS_ECONOMICOS)
     lido = _dtm.datetime.now(_dtm.timezone(_dtm.timedelta(hours=-3))).strftime('%d/%m/%Y %H:%M')
     if len(_ANTEC_CACHE) > 20:
         _ANTEC_CACHE.clear()

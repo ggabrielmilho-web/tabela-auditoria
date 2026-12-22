@@ -125,6 +125,18 @@ def _dax_data(d):
     return f'DATE({d.year},{d.month},{d.day})'
 
 
+def raizes_dos_clientes(grupos=None):
+    """As raízes de CNPJ que contam como os CLIENTES: a régua do Faturamento — a raiz e as raízes que o
+    `GRUPOS_ECONOMICOS` (server.py) junta nela. Filial nova da mesma raiz já entra sozinha."""
+    grupos = grupos or {}
+    return sorted(set(CLIENTES) | {r for r, g in grupos.items() if g in CLIENTES})
+
+
+def cliente_da_raiz(raiz, grupos=None):
+    """A raiz do cliente (a do grupo econômico, se houver)."""
+    return (grupos or {}).get(raiz, raiz)
+
+
 def dax_ctes(ini, fim, raizes=None):
     raizes = sorted(raizes or CLIENTES)
     t = _T455
@@ -152,9 +164,11 @@ def dax_ctrcs(tabela, ctrcs):
             f'"ctrc", {t}[ctrc], "fatura", {t}[fatura])')
 
 
-def buscar(dax_op, dax_cont, ini, fim):
-    """Lê o BI: o 455 no dataset principal (`dax_op`) e o 441 no contábil (`dax_cont`). → dict cru."""
-    ctes = dax_op(dax_ctes(ini, fim))
+def buscar(dax_op, dax_cont, ini, fim, grupos=None):
+    """Lê o BI: o 455 no dataset principal (`dax_op`) e o 441 no contábil (`dax_cont`). → dict cru.
+    `grupos` = GRUPOS_ECONOMICOS (raiz → raiz do grupo), a régua do Faturamento."""
+    raizes = raizes_dos_clientes(grupos)
+    ctes = dax_op(dax_ctes(ini, fim, raizes))
     lista = sorted({_ctrc(c.get('ctrc')) for c in ctes if c.get('ctrc')})
     ab_ct = pg_ct = []
     if lista:
@@ -164,7 +178,8 @@ def buscar(dax_op, dax_cont, ini, fim):
             ab_ct += dax_cont(dax_ctrcs('faturas_441_abertas_ctrcs', parte))
             pg_ct += dax_cont(dax_ctrcs('faturas_441_ctrcs', parte))
     return {'ctes': ctes, 'abertas_ctrcs': ab_ct, 'pagas_ctrcs': pg_ct,
-            'abertas': dax_cont(dax_faturas('faturas_441_abertas')), 'pagas': dax_cont(dax_faturas('faturas_441'))}
+            'abertas': dax_cont(dax_faturas('faturas_441_abertas', raizes)),
+            'pagas': dax_cont(dax_faturas('faturas_441', raizes))}
 
 
 # ── montagem ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -181,8 +196,9 @@ def fora_motivo(c):
     return None
 
 
-def montar(dados):
-    """→ (linhas, fora). Uma linha por CT-e, na ordem: cliente, emissão, nº do CT-e."""
+def montar(dados, grupos=None):
+    """→ (linhas, fora). Uma linha por CT-e, na ordem: cliente, emissão, nº do CT-e. O cliente é o da régua
+    do Faturamento (raiz + `grupos`); o CNPJ e o endereço são os da filial do CT-e."""
     # fatura → (vencimento, situação); a em aberto vale sobre a paga (pode ter sido prorrogada)
     fat = {}
     for tipo, chave in (('paga', 'pagas'), ('aberta', 'abertas')):
@@ -218,7 +234,8 @@ def montar(dados):
                      'cep': '', 'uf': _txt(c.get('uf')).upper(), 'origem_end': 'CT-e (455) — sem CEP'}
         linhas.append({
             'ctrc': ctrc, 'emissao': _dia(c.get('emissao')), 'tipo': _txt(c.get('doc')), 'baixa': _txt(c.get('baixa')),
-            'raiz': cn[:8], 'cliente': CLIENTES.get(cn[:8], ''), 'cnpj': cnpj_fmt(cn), 'sacado': _txt(c.get('sacado')),
+            'raiz': cliente_da_raiz(cn[:8], grupos), 'cliente': CLIENTES.get(cliente_da_raiz(cn[:8], grupos), ''),
+            'cnpj': cnpj_fmt(cn), 'sacado': _txt(c.get('sacado')),
             'cte': numero_cte(c.get('chave'), c.get('cte')), 'chave': so_digitos(c.get('chave')),
             'valor': _num(c.get('valor')), 'fatura': (f or {}).get('fatura') or (nf or ''),
             'situacao_fatura': (f or {}).get('situacao') or ('sem fatura' if not nf else 'fatura fora do 441'),
