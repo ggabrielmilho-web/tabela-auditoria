@@ -13910,6 +13910,17 @@ if __name__ == '__main__':
     else:
         print("ℹ️  Conferência CIOT desligada (CIOT_CONFERENCIA)")
 
+    # Carreta em dois manifestos (22/12/2026): o SSW trava o cavalo, não a carreta. Só lê o relatório 200 e
+    # grava a própria tabela; o WhatsApp tem chave separada (CARRETA_DUPLA_ENVIO).
+    import carreta_dupla
+    if carreta_dupla.ligado():
+        threading.Thread(target=carreta_dupla.loop, daemon=True, name='CarretaDupla').start()
+        print(f"✅ Carreta em dois manifestos LIGADA (após cada refresh do BI; janela {carreta_dupla.JANELA_H:.0f} h; "
+              f"envio {'ligado para ' + str(len(carreta_dupla._numeros())) + ' número(s)' if carreta_dupla.ENVIO_ATIVO else 'desligado'})")
+    else:
+        print("ℹ️  Carreta em dois manifestos desligada (CARRETA_DUPLA)")
+
+
     # Pagamentos de CTRB: o cruzamento que diz se o trecho já foi pago. Com a chave, recalcula sozinho
     # depois de cada refresh do BI; sem ela, a tela roda na primeira visita e pelo botão "Atualizar".
     import pagamentos_ctrb as _pag_ctrb
