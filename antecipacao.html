@@ -191,12 +191,11 @@
           : 'A lista de clientes da antecipação está vazia — inclua na aba Clientes da antecipação.')) + '</div>';
     } else {
       h += '<div class="tabela-box"><table class="dados"><thead><tr><th>CTRC</th><th>Emissão</th><th>CNPJ</th><th>Sacado</th><th>Nº documento</th>' +
-        '<th>Vencimento</th><th class="n">Valor</th><th>Fatura</th><th>Endereço</th><th>Bairro</th><th>Cidade</th><th>CEP</th><th>UF</th><th>Chave XML</th></tr></thead><tbody>' +
+        '<th>Vencimento</th><th class="n">Valor</th><th>Endereço</th><th>Bairro</th><th>Cidade</th><th>CEP</th><th>UF</th><th>Chave XML</th></tr></thead><tbody>' +
         lista.map(function (l) {
-          var fat = l.fatura ? '<span class="mono">' + esc(l.fatura) + '</span> <span class="pill ' + l.situacao_fatura + '">' + esc(l.situacao_fatura) + '</span>' : '<span class="sem">sem fatura</span>';
           return '<tr><td class="mono">' + esc(l.ctrc) + '</td><td class="mono">' + dma(l.emissao) + '</td><td class="mono">' + esc(l.cnpj) + '</td>' +
             '<td class="txt" title="' + esc(l.sacado) + '">' + esc(l.sacado) + '</td><td class="mono">' + esc(l.cte) + '</td>' +
-            '<td class="mono" title="' + esc('Regra: ' + l.regra + (l.vencimento_fatura ? ' · vencimento da fatura: ' + dma(l.vencimento_fatura) : '')) + '">' + (l.vencimento ? dma(l.vencimento) : '<span class="sem">—</span>') + '<small style="display:block;font-size:.66rem;color:var(--text-dim);font-family:DM Sans">' + esc(l.regra) + '</small></td><td class="n mono">' + brl(l.valor) + '</td><td>' + fat + '</td>' +
+            '<td class="mono" title="' + esc('Regra: ' + l.regra + (l.fatura ? ' · fatura ' + l.fatura + ' (' + l.situacao_fatura + ')' + (l.vencimento_fatura ? ', vence ' + dma(l.vencimento_fatura) : '') : ' · sem fatura')) + '">' + (l.vencimento ? dma(l.vencimento) : '<span class="sem">—</span>') + '<small style="display:block;font-size:.66rem;color:var(--text-dim);font-family:DM Sans">' + esc(l.regra) + '</small></td><td class="n mono">' + brl(l.valor) + '</td>' +
             '<td class="txt" title="' + esc(l.endereco) + '">' + esc(l.endereco) + '</td><td class="txt">' + esc(l.bairro) + '</td><td>' + esc(l.cidade) + '</td>' +
             '<td class="mono">' + (l.cep ? esc(l.cep) : '<span class="sem" title="' + esc(l.origem_end) + '">sem CEP</span>') + '</td><td>' + esc(l.uf) + '</td><td class="mono">' + esc(l.chave) + '</td></tr>';
         }).join('') + '</tbody></table></div>';
