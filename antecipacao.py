@@ -340,7 +340,7 @@ def resumo(linhas):
 
 # ── a planilha (layout da antecipação) ──────────────────────────────────────────────────────────────────
 def planilha(linhas):
-    """→ bytes do .xlsx no layout do modelo: aba Planilha1, as 11 colunas, cabeçalho em negrito centralizado.
+    """→ bytes do .xlsx no layout do modelo: aba Planilha1, as 11 colunas, cabeçalho em negrito, tudo centralizado.
     CNPJ, nº, CEP e chave como TEXTO (número perde o zero à esquerda e a chave de 44 dígitos vira notação
     científica); vencimento como data; valor em reais."""
     from openpyxl import Workbook
@@ -362,6 +362,8 @@ def planilha(linhas):
             ws[f'{col}{r}'].number_format = '@'
         ws[f'D{r}'].number_format = 'mm-dd-yy'          # o do modelo: o Excel mostra a data curta do Brasil
         ws[f'E{r}'].number_format = _FMT_REAL
+        for cel in ws[r]:                                # 22/12/2026 (usuário): tudo centralizado
+            cel.alignment = Alignment(horizontal='center')
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()

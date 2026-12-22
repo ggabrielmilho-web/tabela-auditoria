@@ -103,8 +103,6 @@
     <label>até <input type="date" class="campo" id="ate"></label>
     <span class="sep"></span>
     <span id="filtrosCli"></span>
-    <span class="sep"></span>
-    <span id="filtrosFat"></span>
     <input class="campo busca" id="busca" type="search" placeholder="Buscar CT-e, CTRC, fatura, cidade ou chave">
   </div>
   <div id="vista"><div class="carregando"><div class="spinner"></div></div></div>
@@ -116,8 +114,7 @@
 (function () {
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
-  var S = { d: null, cli: '', fat: '', busca: '', lista: [] };
-  var FAT = [['', 'Todos'], ['com', 'Com fatura'], ['sem', 'Sem fatura']];
+  var S = { d: null, cli: '', busca: '', lista: [] };
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
     return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function dma(iso) { return iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4) : ''; }
@@ -150,17 +147,13 @@
     Object.keys(c).sort(function (a, b) { return c[a].nome.localeCompare(c[b].nome); }).forEach(function (r) {
       h += ' <button class="filtro' + (S.cli === r ? ' on' : '') + '" data-cli="' + r + '" title="A partir de ' + dma(c[r].desde) + '">' + esc(c[r].nome) + '</button>'; });
     $('filtrosCli').innerHTML = h;
-    $('filtrosFat').innerHTML = FAT.map(function (f) { return '<button class="filtro' + (S.fat === f[0] ? ' on' : '') + '" data-fat="' + f[0] + '">' + f[1] + '</button>'; }).join(' ');
     Array.prototype.forEach.call(document.querySelectorAll('[data-cli]'), function (b) { b.onclick = function () { S.cli = b.dataset.cli; filtros(); desenhar(); }; });
-    Array.prototype.forEach.call(document.querySelectorAll('[data-fat]'), function (b) { b.onclick = function () { S.fat = b.dataset.fat; filtros(); desenhar(); }; });
   }
 
   function filtrar() {
     var q = S.busca.trim().toUpperCase(), q2 = q.replace(/[^A-Z0-9]/g, '');
     return S.d.linhas.filter(function (l) {
       if (S.cli && l.raiz !== S.cli) return false;
-      if (S.fat === 'com' && !l.fatura) return false;
-      if (S.fat === 'sem' && l.fatura) return false;
       if (!q) return true;
       if ([l.sacado, l.cidade, l.bairro, l.endereco, l.fatura].join(' ').toUpperCase().indexOf(q) >= 0) return true;
       return !!q2 && [String(l.cte || ''), l.ctrc.replace(/[^A-Z0-9]/g, ''), l.chave, String(l.fatura || '').replace(/\D/g, '')]
@@ -180,8 +173,6 @@
     var sv = lista.reduce(function (t, l) { return t + l.valor; }, 0);
     var h = '<div class="cards">' +
       card('CT-e no período', r.n, brl0(r.valor)) +
-      card('Com fatura', r.com_fatura, 'já faturados no SSW', ' data-cfat="com"', S.fat === 'com') +
-      card('Sem fatura ainda', r.sem_fatura, r.sem_vencimento ? r.sem_vencimento + ' sem vencimento (regra "o da fatura")' : 'o vencimento vem da regra do cliente', ' data-cfat="sem"', S.fat === 'sem') +
       r.por_cliente.map(function (p) { var cl = d.clientes[p.raiz] || {}; return card(esc(p.cliente), p.n + ' <small style="font-size:.7rem;color:var(--text-dim)">CT-e</small>', brl0(p.valor) + (cl.desde ? ' · desde ' + dma(cl.desde) : ''), ' data-ccli="' + p.raiz + '"', S.cli === p.raiz); }).join('') +
       '</div>';
     h += '<p class="resumo-linha"><b>' + lista.length + '</b> CT-e na tela · <b>' + brl(sv) + '</b> — é isso que vai para a planilha</p>';
@@ -209,7 +200,6 @@
       (foraTxt ? '<br>Fora da lista: ' + esc(foraTxt) + '.' : '') + '</div>';
     $('vista').innerHTML = h;
     $('btnPlanilha').disabled = !lista.length;
-    Array.prototype.forEach.call(document.querySelectorAll('[data-cfat]'), function (b) { b.onclick = function () { S.fat = S.fat === b.dataset.cfat ? '' : b.dataset.cfat; filtros(); desenhar(); }; });
     Array.prototype.forEach.call(document.querySelectorAll('[data-ccli]'), function (b) { b.onclick = function () { S.cli = S.cli === b.dataset.ccli ? '' : b.dataset.ccli; filtros(); desenhar(); }; });
     if (window.TabelaLarga && TabelaLarga.atualizar) TabelaLarga.atualizar();
   }
