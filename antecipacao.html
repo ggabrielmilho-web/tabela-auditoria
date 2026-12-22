@@ -62,6 +62,20 @@
   .rodape { font-size: 0.74rem; color: var(--text-dim); margin-top: 10px; line-height: 1.55; }
   .toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: var(--toast); color: var(--text); border: 1px solid var(--border); padding: 10px 16px; border-radius: 10px; font-size: 0.82rem; z-index: 50; box-shadow: 0 8px 24px rgba(var(--sombra-rgb),.35); }
   .toast.erro { border-color: var(--red); color: var(--red-txt2); }
+  /* abas da tela (22/12/2026) */
+  .abas { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin: 0 0 14px; }
+  .abas button { background: none; border: 0; border-bottom: 2px solid transparent; color: var(--text-dim); font: 600 .84rem 'DM Sans'; padding: 10px 14px; cursor: pointer; display: flex; gap: 7px; align-items: center; }
+  .abas button span { font-family: 'JetBrains Mono', monospace; font-size: .68rem; background: var(--surface2); border-radius: 999px; padding: 1px 8px; color: var(--text-faint); }
+  .abas button.on { color: var(--text); border-bottom-color: var(--accent); }
+  .bloco { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 14px; }
+  .bloco h2 { font-size: .95rem; margin-bottom: 4px; }
+  .bloco .nota { font-size: .76rem; color: var(--text-dim); margin-bottom: 12px; line-height: 1.5; }
+  .form-add { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .form-add .busca-cli { min-width: 380px; flex: 1; max-width: 560px; }
+  .erro-f { color: var(--red-txt2); font-size: .76rem; }
+  .hist { font-size: .76rem; color: var(--text-dim); line-height: 1.7; }
+  .hist b { color: var(--text); font-weight: 600; }
+  table.dados td .acoes { display: inline-flex; gap: 6px; align-items: center; }
 </style>
 </head>
 <body>
@@ -78,6 +92,12 @@
     </div>
   </div>
   <div id="erro" class="erro" hidden></div>
+  <nav class="abas" role="tablist">
+    <button class="on" data-aba="ctes" role="tab">CT-e <span id="nCtes">·</span></button>
+    <button data-aba="clientes" role="tab" title="Quem antecipa e a partir de quando">Clientes da antecipação <span id="nCli">·</span></button>
+  </nav>
+  <div id="vClientes" hidden></div>
+  <div id="vCtes">
   <div class="barra">
     <label>CT-e emitidos de <input type="date" class="campo" id="de"></label>
     <label>até <input type="date" class="campo" id="ate"></label>
@@ -88,6 +108,7 @@
     <input class="campo busca" id="busca" type="search" placeholder="Buscar CT-e, CTRC, fatura, cidade ou chave">
   </div>
   <div id="vista"><div class="carregando"><div class="spinner"></div></div></div>
+  </div>
 </div>
 <div class="toast" id="toast" hidden></div>
 <script src="/nav-perms.js"></script>
@@ -126,7 +147,8 @@
 
   function filtros() {
     var c = S.d.clientes, h = '<button class="filtro' + (S.cli === '' ? ' on' : '') + '" data-cli="">Todos os clientes</button>';
-    Object.keys(c).forEach(function (r) { h += ' <button class="filtro' + (S.cli === r ? ' on' : '') + '" data-cli="' + r + '">' + esc(c[r]) + '</button>'; });
+    Object.keys(c).sort(function (a, b) { return c[a].nome.localeCompare(c[b].nome); }).forEach(function (r) {
+      h += ' <button class="filtro' + (S.cli === r ? ' on' : '') + '" data-cli="' + r + '" title="A partir de ' + dma(c[r].desde) + '">' + esc(c[r].nome) + '</button>'; });
     $('filtrosCli').innerHTML = h;
     $('filtrosFat').innerHTML = FAT.map(function (f) { return '<button class="filtro' + (S.fat === f[0] ? ' on' : '') + '" data-fat="' + f[0] + '">' + f[1] + '</button>'; }).join(' ');
     Array.prototype.forEach.call(document.querySelectorAll('[data-cli]'), function (b) { b.onclick = function () { S.cli = b.dataset.cli; filtros(); desenhar(); }; });
@@ -154,16 +176,19 @@
     var d = S.d, r = d.resumo, lista = filtrar();
     S.lista = lista;
     $('meta').textContent = 'CT-e emitidos de ' + dma(d.de) + ' a ' + dma(d.ate) + ' · lido do SSW (Power BI) às ' + d.lido_em;
+    $('nCtes').textContent = r.n; $('nCli').textContent = Object.keys(d.clientes).length;
     var sv = lista.reduce(function (t, l) { return t + l.valor; }, 0);
     var h = '<div class="cards">' +
       card('CT-e no período', r.n, brl0(r.valor)) +
       card('Com vencimento', r.com_fatura, 'já têm fatura no SSW', ' data-cfat="com"', S.fat === 'com') +
       card('Sem fatura ainda', r.sem_fatura, 'saem sem a data de vencimento', ' data-cfat="sem"', S.fat === 'sem') +
-      r.por_cliente.map(function (p) { return card(esc(p.cliente), p.n + ' <small style="font-size:.7rem;color:var(--text-dim)">CT-e</small>', brl0(p.valor), ' data-ccli="' + p.raiz + '"', S.cli === p.raiz); }).join('') +
+      r.por_cliente.map(function (p) { var cl = d.clientes[p.raiz] || {}; return card(esc(p.cliente), p.n + ' <small style="font-size:.7rem;color:var(--text-dim)">CT-e</small>', brl0(p.valor) + (cl.desde ? ' · desde ' + dma(cl.desde) : ''), ' data-ccli="' + p.raiz + '"', S.cli === p.raiz); }).join('') +
       '</div>';
     h += '<p class="resumo-linha"><b>' + lista.length + '</b> CT-e na tela · <b>' + brl(sv) + '</b> — é isso que vai para a planilha</p>';
     if (!lista.length) {
-      h += '<div class="vazio">' + (d.linhas.length ? 'Nenhum CT-e com esse filtro.' : 'Nenhum CT-e desses clientes emitido no período.') + '</div>';
+      h += '<div class="vazio">' + (d.linhas.length ? 'Nenhum CT-e com esse filtro.'
+        : (Object.keys(d.clientes).length ? 'Nenhum CT-e dos clientes da antecipação emitido no período (cada cliente entra a partir da data de início dele).'
+          : 'A lista de clientes da antecipação está vazia — inclua na aba Clientes da antecipação.')) + '</div>';
     } else {
       h += '<div class="tabela-box"><table class="dados"><thead><tr><th>CTRC</th><th>Emissão</th><th>CNPJ</th><th>Sacado</th><th>Nº documento</th>' +
         '<th>Vencimento</th><th class="n">Valor</th><th>Fatura</th><th>Endereço</th><th>Bairro</th><th>Cidade</th><th>CEP</th><th>UF</th><th>Chave XML</th></tr></thead><tbody>' +
@@ -179,7 +204,8 @@
     var fora = {};
     d.fora.forEach(function (f) { fora[f.motivo] = (fora[f.motivo] || 0) + 1; });
     var foraTxt = Object.keys(fora).map(function (k) { return fora[k] + ' ' + k; }).join(' · ');
-    h += '<div class="rodape">A planilha sai no layout da antecipação: CNPJ, sacado (o tomador), nº do CT-e, vencimento da fatura (vazio no CT-e ainda sem fatura), ' +
+    h += '<div class="rodape">Cada cliente entra a partir da data de início dele (aba Clientes da antecipação). ' +
+      'A planilha sai no layout da antecipação: CNPJ, sacado (o tomador), nº do CT-e, vencimento da fatura (vazio no CT-e ainda sem fatura), ' +
       'valor do CT-e, endereço de cobrança do cliente, chave do CT-e; e-mail e desconto vazios.' +
       (foraTxt ? '<br>Fora da lista: ' + esc(foraTxt) + '.' : '') + '</div>';
     $('vista').innerHTML = h;
@@ -210,7 +236,82 @@
       .then(function () { b.disabled = !S.lista.length; });
   }
 
-  $('btnAtualizar').onclick = function () { carregar(true); };
+  // ── aba Clientes da antecipação (22/12/2026): quem antecipa e a partir de quando ──
+  var C = { d: null, tom: null, edit: null, aba: 'ctes' };
+  function raizFmt(r) { return r ? r.slice(0, 2) + '.' + r.slice(2, 5) + '.' + r.slice(5, 8) : ''; }
+  function isoLocal(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+  function amanha() { var d = new Date(); d.setDate(d.getDate() + 1); return isoLocal(d); }
+  function tomRot(t) { return t.nome + ' — ' + raizFmt(t.raiz) + ' · ' + t.n + ' CT-e'; }
+  function aba(x) {
+    C.aba = x;
+    Array.prototype.forEach.call(document.querySelectorAll('[data-aba]'), function (b) { b.classList.toggle('on', b.dataset.aba === x); });
+    $('vCtes').hidden = x !== 'ctes'; $('vClientes').hidden = x !== 'clientes';
+    $('btnPlanilha').hidden = x !== 'ctes';
+    if (x === 'clientes') carregarClientes();
+    else if (window.TabelaLarga && TabelaLarga.atualizar) TabelaLarga.atualizar();
+  }
+  function json(r) { return r.json().catch(function () { return { ok: false, error: 'HTTP ' + r.status }; }); }
+  function carregarClientes() {
+    if (!C.d) $('vClientes').innerHTML = '<div class="carregando"><div class="spinner"></div></div>';
+    fetch('/api/antecipacao/clientes', { credentials: 'same-origin' }).then(json).then(function (j) {
+      if (!j.ok) { $('vClientes').innerHTML = '<div class="erro">' + esc(j.error || 'Não deu para abrir a lista.') + '</div>'; return; }
+      C.d = j; desenharClientes();
+    });
+    if (!C.tom) fetch('/api/antecipacao/tomadores', { credentials: 'same-origin' }).then(json).then(function (j) {
+      C.tom = j.ok ? j.tomadores : []; if (!j.ok) toast(j.error || 'Não consegui ler os tomadores.', true);
+      if (C.d) desenharClientes();
+    });
+  }
+  function desenharClientes() {
+    var cl = C.d.clientes, rz = Object.keys(cl).sort(function (a, b) { return cl[a].nome.localeCompare(cl[b].nome); });
+    $('nCli').textContent = rz.length;
+    var opts = (C.tom || []).filter(function (t) { return !cl[t.raiz]; }).map(function (t) { return '<option value="' + esc(tomRot(t)) + '"></option>'; }).join('');
+    var h = '<div class="bloco"><h2>Incluir cliente</h2><div class="nota">Escolha o tomador (a empresa inteira: todos os CNPJs da mesma raiz e do grupo, como na aba Faturamento) e a data de início — os CT-e emitidos a partir dessa data entram na aba CT-e.</div>' +
+      '<div class="form-add"><input class="campo busca-cli" id="cliBusca" list="tomList" placeholder="' + (C.tom ? 'Buscar tomador pelo nome ou CNPJ' : 'Carregando os tomadores do SSW…') + '" autocomplete="off">' +
+      '<datalist id="tomList">' + opts + '</datalist>' +
+      '<label class="faint" style="font-size:.76rem;color:var(--text-dim)">a partir de <input type="date" class="campo" id="cliDesde" value="' + amanha() + '"></label>' +
+      '<button class="btn-sm primary" id="cliIncluir">Incluir</button><span class="erro-f" id="cliErro"></span></div></div>';
+    h += '<div class="bloco"><h2>Na lista (' + rz.length + ')</h2>';
+    h += rz.length ? '<div class="tabela-box" style="max-height:none"><table class="dados"><thead><tr><th>Cliente</th><th>Raiz do CNPJ</th><th>A partir de</th><th>Última mudança</th><th></th></tr></thead><tbody>' +
+      rz.map(function (r) {
+        var c = cl[r], ed = C.edit === r;
+        var acoes = ed ? '<span class="acoes"><input type="date" class="campo" id="cliNova" value="' + c.desde + '"><button class="btn-sm primary" data-cli-salvar="' + r + '">Salvar</button><button class="btn-sm" data-cli-cancelar>Cancelar</button></span>'
+          : '<span class="acoes"><button class="btn-sm" data-cli-editar="' + r + '">Mudar a data</button><button class="btn-sm" data-cli-tirar="' + r + '">Tirar da lista</button></span>';
+        return '<tr><td>' + esc(c.nome) + '</td><td class="mono">' + raizFmt(r) + '</td><td class="mono">' + dma(c.desde) + '</td>' +
+          '<td>' + esc(c.por || '—') + ' · ' + esc(c.em || '') + '</td><td>' + acoes + '</td></tr>';
+      }).join('') + '</tbody></table></div>' : '<div class="vazio">Nenhum cliente na lista — a aba CT-e fica vazia até alguém incluir.</div>';
+    h += '</div><div class="bloco"><h2>Histórico</h2><div class="hist">' + (C.d.historico.length ? C.d.historico.map(function (x) {
+      return esc(x.em) + ' · <b>' + esc(x.por || '?') + '</b> ' + esc(x.acao) + ': ' + esc(x.nome || raizFmt(x.raiz)) + (x.desde && x.acao !== 'tirou da lista' ? ' a partir de ' + dma(x.desde) : '');
+    }).join('<br>') : 'Sem mudanças ainda.') + '</div></div>';
+    $('vClientes').innerHTML = h;
+    $('cliIncluir').onclick = function () {
+      var v = $('cliBusca').value.trim(), t = (C.tom || []).find(function (x) { return tomRot(x) === v; });
+      if (!t) { $('cliErro').textContent = 'Escolha o tomador na lista que aparece ao digitar.'; return; }
+      salvarCliente({ acao: 'salvar', raiz: t.raiz, nome: t.nome, desde: $('cliDesde').value }, 'cliErro', t.nome + ' incluído a partir de ' + dma($('cliDesde').value));
+    };
+    Array.prototype.forEach.call(document.querySelectorAll('[data-cli-editar]'), function (b) { b.onclick = function () { C.edit = b.dataset.cliEditar; desenharClientes(); }; });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-cli-cancelar]'), function (b) { b.onclick = function () { C.edit = null; desenharClientes(); }; });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-cli-salvar]'), function (b) { b.onclick = function () {
+      var r = b.dataset.cliSalvar, c = cl[r];
+      salvarCliente({ acao: 'salvar', raiz: r, nome: c.nome, desde: $('cliNova').value }, null, c.nome + ': a partir de ' + dma($('cliNova').value));
+    }; });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-cli-tirar]'), function (b) { b.onclick = function () {
+      var r = b.dataset.cliTirar;
+      if (confirm('Tirar ' + cl[r].nome + ' da lista da antecipação?\n\nOs CT-e dele saem da aba CT-e. Para voltar, é só incluir de novo.'))
+        salvarCliente({ acao: 'tirar', raiz: r }, null, cl[r].nome + ' saiu da lista');
+    }; });
+  }
+  function salvarCliente(corpo, erroId, ok) {
+    fetch('/api/antecipacao/clientes', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) })
+      .then(json).then(function (j) {
+        if (!j.ok) { if (erroId && $(erroId)) $(erroId).textContent = j.error || 'Não deu para gravar.'; else toast(j.error || 'Não deu para gravar.', true); return; }
+        C.d = j; C.edit = null; desenharClientes(); toast(ok);
+        $('de').value = ''; $('ate').value = ''; S.cli = ''; carregar(false);     // a aba CT-e segue a lista nova
+      });
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('[data-aba]'), function (b) { b.onclick = function () { aba(b.dataset.aba); }; });
+
+  $('btnAtualizar').onclick = function () { carregar(true); if (C.aba === 'clientes') { C.tom = null; carregarClientes(); } };
   $('btnPlanilha').onclick = planilha;
   $('de').onchange = function () { carregar(false); };
   $('ate').onchange = function () { carregar(false); };

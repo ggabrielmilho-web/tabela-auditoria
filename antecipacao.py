@@ -16,19 +16,24 @@ De onde vem cada coluna (conferido no BI em 21/12/2026):
   CNPJ); só o 441 tem o CEP. Cliente sem fatura nenhuma: o endereço do pagador no 455, sem CEP.
 Fica de fora: série UDS (serviço municipal, NFS-e — sem chave de CT-e), CT-e sem chave, valor zero (cortesia) e
 cancelado.
+
+Os clientes (22/12/2026, pedido do usuário): uma lista na própria tela (aba "Clientes da antecipação"), cada um
+com a data de início — "a partir de amanhã vamos antecipar a Nestlé: marca a Nestlé e a data". Mora no banco
+(`antecip_clientes`, com histórico em `antecip_clientes_hist`); o cliente é a raiz do CNPJ na régua do Faturamento
+(raiz + GRUPOS_ECONOMICOS). Cada CT-e só entra a partir da data de início do cliente dele.
 """
 import io
 import re
 from datetime import date, datetime, timedelta
 
-# Os clientes da antecipação, pela raiz do CNPJ do tomador (21/12/2026, print do usuário: "fini", "doce mineiro",
-# "jc macedo"). A FINI está no SSW como Sanchez Cano.
-CLIENTES = {
-    '03594123': 'Sanchez Cano (FINI)',
-    '22335392': 'Doce Mineiro',
-    '14998371': 'J Macedo',
+# A semente da lista (21/12/2026, print do usuário: "fini", "doce mineiro", "jc macedo" — a FINI está no SSW como
+# Sanchez Cano), gravada no banco na primeira vez; depois disso quem manda é a tela.
+SEMENTE = {
+    '03594123': ('Sanchez Cano (FINI)', date(2026, 12, 17)),
+    '22335392': ('Doce Mineiro', date(2026, 12, 17)),
+    '14998371': ('J Macedo', date(2026, 12, 17)),
 }
-DESDE_PADRAO = date(2026, 12, 17)     # "traz tudo a partir do dia 17/12" (o usuário muda o período na tela)
+CLIENTES = {r: n for r, (n, _) in SEMENTE.items()}     # só para os testes e as funções puras: a tela lê o banco
 MAX_DIAS = 366                        # teto do período numa consulta
 SERIES_FORA = ('UDS',)                # serviço municipal (NFS-e): não tem CT-e nem chave
 
@@ -98,11 +103,29 @@ def _ctrc(v):
     return re.sub(r'\s+', '', _txt(v)).upper()
 
 
-def periodo(de=None, ate=None, hoje=None):
-    """(início, fim) das datas de emissão do CT-e; padrão DESDE_PADRAO até hoje. Levanta ValueError se inválido."""
+def semente():
+    """A lista inicial no formato da tela: {raiz: {'nome', 'desde' (ISO)}}."""
+    return {r: {'nome': n, 'desde': d.isoformat()} for r, (n, d) in SEMENTE.items()}
+
+
+def _cli(clientes):
+    return semente() if clientes is None else clientes
+
+
+def inicio_padrao(clientes=None, hoje=None):
+    """A data inicial da tela: a menor data de início da lista, nunca depois de hoje (cliente incluído "a partir de
+    amanhã" ainda não tem CT-e; lista vazia: hoje)."""
+    hoje = hoje or date.today()
+    ds = [c['desde'] for c in _cli(clientes).values() if c.get('desde')]
+    return min(date.fromisoformat(min(ds)), hoje) if ds else hoje
+
+
+def periodo(de=None, ate=None, hoje=None, clientes=None):
+    """(início, fim) das datas de emissão do CT-e; padrão: da menor data de início da lista até hoje.
+    Levanta ValueError se inválido. (Cada cliente ainda é cortado na própria data de início: `montar`.)"""
     hoje = hoje or date.today()
     try:
-        ini = date.fromisoformat(de) if de else DESDE_PADRAO
+        ini = date.fromisoformat(de) if de else inicio_padrao(clientes, hoje)
         fim = date.fromisoformat(ate) if ate else hoje
     except ValueError:
         raise ValueError('Data inválida.')
@@ -125,11 +148,11 @@ def _dax_data(d):
     return f'DATE({d.year},{d.month},{d.day})'
 
 
-def raizes_dos_clientes(grupos=None):
-    """As raízes de CNPJ que contam como os CLIENTES: a régua do Faturamento — a raiz e as raízes que o
+def raizes_dos_clientes(clientes=None, grupos=None):
+    """As raízes de CNPJ que contam como os clientes da lista: a régua do Faturamento — a raiz e as raízes que o
     `GRUPOS_ECONOMICOS` (server.py) junta nela. Filial nova da mesma raiz já entra sozinha."""
-    grupos = grupos or {}
-    return sorted(set(CLIENTES) | {r for r, g in grupos.items() if g in CLIENTES})
+    cl, grupos = _cli(clientes), grupos or {}
+    return sorted(set(cl) | {r for r, g in grupos.items() if g in cl})
 
 
 def cliente_da_raiz(raiz, grupos=None):
@@ -164,10 +187,12 @@ def dax_ctrcs(tabela, ctrcs):
             f'"ctrc", {t}[ctrc], "fatura", {t}[fatura])')
 
 
-def buscar(dax_op, dax_cont, ini, fim, grupos=None):
+def buscar(dax_op, dax_cont, ini, fim, clientes=None, grupos=None):
     """Lê o BI: o 455 no dataset principal (`dax_op`) e o 441 no contábil (`dax_cont`). → dict cru.
-    `grupos` = GRUPOS_ECONOMICOS (raiz → raiz do grupo), a régua do Faturamento."""
-    raizes = raizes_dos_clientes(grupos)
+    `grupos` = GRUPOS_ECONOMICOS (raiz → raiz do grupo), a régua do Faturamento. Lista vazia: nada a ler."""
+    raizes = raizes_dos_clientes(clientes, grupos)
+    if not raizes:
+        return {'ctes': [], 'abertas_ctrcs': [], 'pagas_ctrcs': [], 'abertas': [], 'pagas': []}
     ctes = dax_op(dax_ctes(ini, fim, raizes))
     lista = sorted({_ctrc(c.get('ctrc')) for c in ctes if c.get('ctrc')})
     ab_ct = pg_ct = []
@@ -196,9 +221,11 @@ def fora_motivo(c):
     return None
 
 
-def montar(dados, grupos=None):
+def montar(dados, clientes=None, grupos=None):
     """→ (linhas, fora). Uma linha por CT-e, na ordem: cliente, emissão, nº do CT-e. O cliente é o da régua
-    do Faturamento (raiz + `grupos`); o CNPJ e o endereço são os da filial do CT-e."""
+    do Faturamento (raiz + `grupos`); o CNPJ e o endereço são os da filial do CT-e. CT-e emitido antes da data de
+    início do cliente dele, ou de cliente que saiu da lista, não entra (nem na lista de fora)."""
+    cl = _cli(clientes)
     # fatura → (vencimento, situação); a em aberto vale sobre a paga (pode ter sido prorrogada)
     fat = {}
     for tipo, chave in (('paga', 'pagas'), ('aberta', 'abertas')):
@@ -217,6 +244,10 @@ def montar(dados, grupos=None):
             end[cn] = f
     linhas, fora = [], []
     for c in dados.get('ctes') or []:
+        raiz_cli = cliente_da_raiz(so_digitos(c.get('cnpj')).zfill(14)[:8], grupos)
+        cli = cl.get(raiz_cli)
+        if not cli or (cli.get('desde') and (_dia(c.get('emissao')) or '') < cli['desde']):
+            continue                      # cliente fora da lista, ou CT-e antes da data de início dele
         mot = fora_motivo(c)
         ctrc = _ctrc(c.get('ctrc'))
         if mot:
@@ -234,7 +265,7 @@ def montar(dados, grupos=None):
                      'cep': '', 'uf': _txt(c.get('uf')).upper(), 'origem_end': 'CT-e (455) — sem CEP'}
         linhas.append({
             'ctrc': ctrc, 'emissao': _dia(c.get('emissao')), 'tipo': _txt(c.get('doc')), 'baixa': _txt(c.get('baixa')),
-            'raiz': cliente_da_raiz(cn[:8], grupos), 'cliente': CLIENTES.get(cliente_da_raiz(cn[:8], grupos), ''),
+            'raiz': raiz_cli, 'cliente': cli.get('nome') or '', 'desde_cliente': cli.get('desde'),
             'cnpj': cnpj_fmt(cn), 'sacado': _txt(c.get('sacado')),
             'cte': numero_cte(c.get('chave'), c.get('cte')), 'chave': so_digitos(c.get('chave')),
             'valor': _num(c.get('valor')), 'fatura': (f or {}).get('fatura') or (nf or ''),
@@ -285,3 +316,135 @@ def planilha(linhas):
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
+# ── a lista de clientes da antecipação (banco) — 22/12/2026 ──────────────────────────────────────────────
+# Uma linha por cliente (a raiz na régua do Faturamento), com a data de início; tirar da lista é ativo = false
+# (a linha fica, para o histórico). Toda mudança vai para o histórico com quem e quando.
+DDL = """
+CREATE TABLE IF NOT EXISTS antecip_clientes (
+    raiz       VARCHAR(8) PRIMARY KEY,
+    nome       VARCHAR(120) NOT NULL,
+    desde      DATE NOT NULL,
+    ativo      BOOLEAN NOT NULL DEFAULT TRUE,
+    por        VARCHAR(80),
+    em         TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS antecip_clientes_hist (
+    id         BIGSERIAL PRIMARY KEY,
+    raiz       VARCHAR(8) NOT NULL,
+    nome       VARCHAR(120),
+    acao       VARCHAR(12) NOT NULL,
+    desde      DATE,
+    por        VARCHAR(80),
+    em         TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_antecip_clientes_hist ON antecip_clientes_hist (em DESC);
+"""
+ACOES = {'incluiu': 'incluiu', 'mudou': 'mudou a data', 'tirou': 'tirou da lista', 'semente': 'lista inicial'}
+
+
+def garantir(cur):
+    """Cria as tabelas e, na primeira vez (tabela e histórico vazios), grava a semente."""
+    cur.execute(DDL)
+    cur.execute("SELECT (SELECT count(*) FROM antecip_clientes), (SELECT count(*) FROM antecip_clientes_hist)")
+    n, h = cur.fetchone()
+    if not n and not h:
+        for raiz, (nome, desde) in SEMENTE.items():
+            cur.execute("INSERT INTO antecip_clientes (raiz, nome, desde, por) VALUES (%s, %s, %s, 'implantação')",
+                        (raiz, nome, desde))
+            cur.execute("INSERT INTO antecip_clientes_hist (raiz, nome, acao, desde, por) "
+                        "VALUES (%s, %s, 'semente', %s, 'implantação')", (raiz, nome, desde))
+
+
+def ler_clientes(cur):
+    """{raiz: {'nome', 'desde' (ISO), 'por', 'em'}} — só os ativos."""
+    cur.execute("""SELECT raiz, nome, desde, por, to_char(em AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI')
+                     FROM antecip_clientes WHERE ativo ORDER BY nome""")
+    return {r: {'nome': n, 'desde': d.isoformat(), 'por': p, 'em': e} for r, n, d, p, e in cur.fetchall()}
+
+
+def historico(cur, limite=60):
+    cur.execute("""SELECT raiz, nome, acao, desde, por, to_char(em AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI')
+                     FROM antecip_clientes_hist ORDER BY em DESC, id DESC LIMIT %s""", (limite,))
+    return [{'raiz': r, 'nome': n, 'acao': ACOES.get(a, a), 'desde': d.isoformat() if d else None, 'por': p, 'em': e}
+            for r, n, a, d, p, e in cur.fetchall()]
+
+
+def _raiz_valida(raiz):
+    r = so_digitos(raiz)
+    if len(r) != 8:
+        raise ValueError('Escolha o cliente na lista de tomadores (a raiz do CNPJ tem 8 dígitos).')
+    return r
+
+
+def salvar_cliente(cur, raiz, nome, desde, por):
+    """Inclui o cliente na lista (ou volta com ele) ou muda a data de início. → 'incluiu' | 'mudou'."""
+    raiz = _raiz_valida(raiz)
+    nome = _txt(nome)[:120]
+    if not nome:
+        raise ValueError('Falta o nome do cliente.')
+    try:
+        d = date.fromisoformat(str(desde or '')[:10])
+    except ValueError:
+        raise ValueError('Escolha a data de início.')
+    if not date(2020, 1, 1) <= d <= date.today() + timedelta(days=366):
+        raise ValueError('Data de início fora do razoável.')
+    cur.execute("SELECT ativo, desde, nome FROM antecip_clientes WHERE raiz = %s FOR UPDATE", (raiz,))
+    atual = cur.fetchone()
+    if atual and atual[0] and atual[1] == d and atual[2] == nome:
+        return 'igual'
+    acao = 'mudou' if atual and atual[0] else 'incluiu'
+    cur.execute("""INSERT INTO antecip_clientes (raiz, nome, desde, ativo, por, em) VALUES (%s, %s, %s, TRUE, %s, NOW())
+                   ON CONFLICT (raiz) DO UPDATE SET nome = EXCLUDED.nome, desde = EXCLUDED.desde, ativo = TRUE,
+                                                    por = EXCLUDED.por, em = NOW()""", (raiz, nome, d, por))
+    cur.execute("INSERT INTO antecip_clientes_hist (raiz, nome, acao, desde, por) VALUES (%s, %s, %s, %s, %s)",
+                (raiz, nome, acao, d, por))
+    return acao
+
+
+def tirar_cliente(cur, raiz, por):
+    raiz = _raiz_valida(raiz)
+    cur.execute("UPDATE antecip_clientes SET ativo = FALSE, por = %s, em = NOW() WHERE raiz = %s AND ativo "
+                "RETURNING nome, desde", (por, raiz))
+    r = cur.fetchone()
+    if not r:
+        raise ValueError('Esse cliente não está na lista.')
+    cur.execute("INSERT INTO antecip_clientes_hist (raiz, nome, acao, desde, por) VALUES (%s, %s, 'tirou', %s, %s)",
+                (raiz, r[0], r[1], por))
+
+
+# ── os tomadores para a busca da aba Clientes ────────────────────────────────────────────────────────────
+TOMADORES_DIAS = 400          # quem pagou frete no último ano e pouco
+
+
+def dax_tomadores(desde):
+    t = _T455
+    return (f'EVALUATE SUMMARIZECOLUMNS({t}[cnpj_pagador], {t}[cliente_pagador], '
+            f'FILTER(ALL({t}[data_emissao]), {t}[data_emissao] >= {_dax_data(desde)}), '
+            f'"n", COUNTROWS({t}), "valor", SUM({t}[valor_frete]), "ult", MAX({t}[data_emissao]))')
+
+
+def tomadores(linhas, grupos=None):
+    """As linhas (cnpj, nome, n, valor, ult) do 455 → uma por cliente (raiz na régua do Faturamento): o nome mais
+    usado, quantos CNPJs, CT-e, valor e o último CT-e. Pessoa física (CPF) fica de fora."""
+    por = {}
+    for x in linhas:
+        d = so_digitos(x.get('cnpj_pagador'))
+        if len(d) <= 11 or not d.strip('0'):
+            continue
+        d = d.zfill(14)
+        raiz = cliente_da_raiz(d[:8], grupos)
+        p = por.setdefault(raiz, {'raiz': raiz, 'nomes': {}, 'cnpjs': set(), 'n': 0, 'valor': 0.0, 'ult': ''})
+        nome = _txt(x.get('cliente_pagador'))
+        p['nomes'][nome] = p['nomes'].get(nome, 0) + int(x.get('n') or 0)
+        p['cnpjs'].add(d)
+        p['n'] += int(x.get('n') or 0)
+        p['valor'] += _num(x.get('valor'))
+        p['ult'] = max(p['ult'], _dia(x.get('ult')) or '')
+    out = []
+    for p in por.values():
+        out.append({'raiz': p['raiz'], 'nome': max(p['nomes'].items(), key=lambda kv: kv[1])[0] if p['nomes'] else '',
+                    'cnpjs': len(p['cnpjs']), 'n': p['n'], 'valor': round(p['valor'], 2), 'ult': p['ult'] or None})
+    out.sort(key=lambda p: -p['valor'])
+    return out

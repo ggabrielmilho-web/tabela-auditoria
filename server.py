@@ -2166,21 +2166,41 @@ def api_contas_receber_importar():
         return jsonify({'ok': False, 'error': str(e)}), 500
 
 
-# ── Antecipação de títulos — os CT-e de alguns clientes no layout da antecipação (21/12/2026) ──
+# ── Antecipação de títulos — os CT-e dos clientes da antecipação no layout da planilha (21/12/2026) ──
 #
-# A lógica mora em antecipacao.py; aqui ficam a sessão e o Power BI. Só leitura: sem tabela no banco.
-_ANTEC_CACHE = {}           # (ini, fim) → (quando, linhas, fora)
+# A lógica mora em antecipacao.py; aqui ficam a sessão, o banco e o Power BI. 22/12/2026: a lista de clientes
+# (com a data de início de cada um) mora no banco e é mexida na própria tela — aba "Clientes da antecipação".
+_ANTEC_CACHE = {}           # (ini, fim, lista) → (quando, linhas, fora, lido)
 _ANTEC_CACHE_S = 180
+_ANTEC_TOMADORES = {'em': 0.0, 'lista': None}
+_ANTEC_TOMADORES_S = 3600
+_ANTEC_TABELAS = {'ok': False}
 
 
-def _antec_linhas(ini, fim, forcar=False):
+def _antec_db(fn):
+    """Abre o banco, garante as tabelas (e a lista inicial) na 1ª vez, roda fn(cur) e confirma."""
     import antecipacao as ant
-    k = (ini.isoformat(), fim.isoformat())
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            if not _ANTEC_TABELAS['ok']:
+                ant.garantir(cur)
+                _ANTEC_TABELAS['ok'] = True
+            r = fn(cur)
+        conn.commit()
+        return r
+    finally:
+        conn.close()
+
+
+def _antec_linhas(ini, fim, clientes, forcar=False):
+    import antecipacao as ant
+    k = (ini.isoformat(), fim.isoformat(), tuple(sorted((r, c['desde']) for r, c in clientes.items())))
     c = _ANTEC_CACHE.get(k)
     if c and not forcar and time.time() - c[0] < _ANTEC_CACHE_S:
         return c[1], c[2], c[3]
-    dados = ant.buscar(_crm_dax_op, contabil_dax, ini, fim, GRUPOS_ECONOMICOS)     # a régua do Faturamento
-    linhas, fora = ant.montar(dados, GRUPOS_ECONOMICOS)
+    dados = ant.buscar(_crm_dax_op, contabil_dax, ini, fim, clientes, GRUPOS_ECONOMICOS)     # a régua do Faturamento
+    linhas, fora = ant.montar(dados, clientes, GRUPOS_ECONOMICOS)
     lido = _dtm.datetime.now(_dtm.timezone(_dtm.timedelta(hours=-3))).strftime('%d/%m/%Y %H:%M')
     if len(_ANTEC_CACHE) > 20:
         _ANTEC_CACHE.clear()
@@ -2188,10 +2208,10 @@ def _antec_linhas(ini, fim, forcar=False):
     return linhas, fora, lido
 
 
-def _antec_periodo(de, ate):
+def _antec_periodo(de, ate, clientes):
     import antecipacao as ant
     import contas_receber as cr
-    return ant.periodo(de, ate, cr.hoje_brt())
+    return ant.periodo(de, ate, cr.hoje_brt(), clientes)
 
 
 @app.route('/antecipacao')
@@ -2207,16 +2227,17 @@ def antecipacao_page():
 def api_antecipacao():
     import antecipacao as ant
     try:
-        ini, fim = _antec_periodo(request.args.get('de'), request.args.get('ate'))
+        clientes = _antec_db(ant.ler_clientes)
+        ini, fim = _antec_periodo(request.args.get('de'), request.args.get('ate'), clientes)
     except ValueError as e:
         return jsonify({'ok': False, 'error': str(e)}), 400
     try:
-        linhas, fora, lido = _antec_linhas(ini, fim, forcar=request.args.get('refresh') == '1')
+        linhas, fora, lido = _antec_linhas(ini, fim, clientes, forcar=request.args.get('refresh') == '1')
     except Exception as e:
         return jsonify({'ok': False, 'error': f'Não consegui ler o SSW pelo Power BI: {e}'}), 500
     return jsonify({'ok': True, 'de': ini.isoformat(), 'ate': fim.isoformat(), 'linhas': linhas, 'fora': fora,
-                    'resumo': ant.resumo(linhas), 'clientes': ant.CLIENTES, 'lido_em': lido,
-                    'desde_padrao': ant.DESDE_PADRAO.isoformat()})
+                    'resumo': ant.resumo(linhas), 'clientes': clientes, 'lido_em': lido,
+                    'desde_padrao': ant.inicio_padrao(clientes, fim).isoformat()})
 
 
 @app.route('/api/antecipacao/xlsx', methods=['POST'])
@@ -2229,8 +2250,9 @@ def api_antecipacao_xlsx():
     if not isinstance(ctrcs, list) or not ctrcs or len(ctrcs) > 5000:
         return jsonify({'ok': False, 'error': 'Nenhum CT-e na tela para exportar.'}), 400
     try:
-        ini, fim = _antec_periodo(d.get('de'), d.get('ate'))
-        linhas, _, _ = _antec_linhas(ini, fim)
+        clientes = _antec_db(ant.ler_clientes)
+        ini, fim = _antec_periodo(d.get('de'), d.get('ate'), clientes)
+        linhas, _, _ = _antec_linhas(ini, fim, clientes)
     except ValueError as e:
         return jsonify({'ok': False, 'error': str(e)}), 400
     except Exception as e:
@@ -2242,6 +2264,48 @@ def api_antecipacao_xlsx():
     nome = f"Antecipacao {ini.strftime('%d-%m')} a {fim.strftime('%d-%m-%Y')}.xlsx"
     return send_file(io.BytesIO(ant.planilha(escolhidas)), as_attachment=True, download_name=nome,
                      mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+
+
+@app.route('/api/antecipacao/clientes', methods=['GET', 'POST'])
+@page_required('antecipacao')
+def api_antecipacao_clientes():
+    """GET: a lista (ativos) + o histórico. POST {acao: 'salvar'|'tirar', raiz, nome, desde}: muda a lista.
+    Quem tem a aba pode mexer (22/12/2026)."""
+    import antecipacao as ant
+    if request.method == 'POST':
+        d = request.get_json(silent=True) or {}
+        por = session.get('nome') or session.get('username') or str(session.get('user_id') or '')
+        try:
+            if d.get('acao') == 'salvar':
+                r = _antec_db(lambda cur: ant.salvar_cliente(cur, d.get('raiz'), d.get('nome'), d.get('desde'), por))
+            elif d.get('acao') == 'tirar':
+                r = _antec_db(lambda cur: ant.tirar_cliente(cur, d.get('raiz'), por))
+            else:
+                return jsonify({'ok': False, 'error': 'Ação desconhecida.'}), 400
+        except ValueError as e:
+            return jsonify({'ok': False, 'error': str(e)}), 400
+        _ANTEC_CACHE.clear()
+    try:
+        clientes, hist = _antec_db(lambda cur: (ant.ler_clientes(cur), ant.historico(cur)))
+    except Exception as e:
+        return jsonify({'ok': False, 'error': f'Não consegui ler a lista: {e}'}), 500
+    return jsonify({'ok': True, 'clientes': clientes, 'historico': hist})
+
+
+@app.route('/api/antecipacao/tomadores')
+@page_required('antecipacao')
+def api_antecipacao_tomadores():
+    """Os tomadores do último ano (pelo 455), um por cliente na régua do Faturamento — para a busca da aba Clientes."""
+    import antecipacao as ant
+    t = _ANTEC_TOMADORES
+    if t['lista'] is None or time.time() - t['em'] > _ANTEC_TOMADORES_S or request.args.get('refresh') == '1':
+        try:
+            desde = _dtm.date.today() - _dtm.timedelta(days=ant.TOMADORES_DIAS)
+            t['lista'] = ant.tomadores(_crm_dax_op(ant.dax_tomadores(desde)), GRUPOS_ECONOMICOS)
+            t['em'] = time.time()
+        except Exception as e:
+            return jsonify({'ok': False, 'error': f'Não consegui ler os tomadores pelo Power BI: {e}'}), 500
+    return jsonify({'ok': True, 'tomadores': t['lista']})
 
 
 # ── Comissão de frete — a planilha do responsável conferida contra o SSW (30/10/2026) ──
