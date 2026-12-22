@@ -984,6 +984,12 @@ const CX_NIV = { incompleto: 'amarelo', segurado: 'vermelho', bloqueado: 'vermel
 const cxLib = g => g === 'ok' || g === 'ok7' || g === 'manual';
 const cxExcecaoDaQuinta = s => cxEstado(s) === 'manual' && !!((s.liberacao || {}).manual || {}).data
   && quintaDa(s.liberacao.manual.data) === S.painel.quinta;         // 18/12/2026: a exceção desta SEMANA (o dia pode não ser a quinta)
+// 22/12/2026: a exceção guarda a data que o liberador escolheu; paga no dia REAL da semana dela (o calendário de
+// pagamento — no Natal, a quarta 23/12 no lugar da quinta 24/12), que é o que o servidor manda ao robô da 475
+// (`data_exc` em comprovantes.py). A tela mostrava a data crua ("qui 24/12 · mantém") enquanto o robô punha a quarta.
+const libEscolhida = s => (((s && s.liberacao) || {}).manual || {}).data || '';
+const libReal = s => { const d = libEscolhida(s); return d ? pgQ(quintaDa(d)) : d; };
+const libRealTxt = s => { const d = libEscolhida(s), r = libReal(s); return diaSem(r) + (d && r !== d.slice(0, 10) ? ` (escolhida ${diaSem(d)})` : ''); };
 const CX_EST_CTE = { ok: 'verde', incompleto: 'amarelo', nao_chegou: 'vermelho', processando: 'cinza' };
 function cxSegurado(s) { const f = (S.painel.fila || []).find(x => x.lanc === s.lanc); return !!f && f.sinal === 'vermelho'; }
 // 08/12/2026: a lista do lote gravada na quarta 08:00. 09/12/2026 (usuário): ela é só REGISTRO — o corte de terça
@@ -1002,7 +1008,7 @@ function cxEstado(s) {
   return 'ok';
 }
 function cxNova(s, est) {         // a data que a programação automática poria (ainda não mexe no SSW)
-  if (est === 'manual') return ((s.liberacao || {}).manual || {}).data;
+  if (est === 'manual') return libReal(s);
   const base = est === 'ok' ? S.painel.quinta : addDias(S.painel.quinta, 7);
   return pgQ(s.pode_sair && s.pode_sair > base ? s.pode_sair : base);     // a data real de pagamento da semana
 }
@@ -1239,7 +1245,7 @@ function cxTexto(s, g) {
   const semBaixa = s.ctes.filter(e => e.m === 'sem_baixa').length;
   const semCte = Object.keys(s.cods || {})[0];
   const b = s.bloqueio, lib = s.liberacao || {};
-  if (g === 'manual' && lib.manual) return `✋ exceção liberada por ${lib.manual.por || '—'} para ${diaSem(lib.manual.data)}: ${lib.manual.obs || ''}`;
+  if (g === 'manual' && lib.manual) return `✋ exceção liberada por ${lib.manual.por || '—'} para ${libRealTxt(s)}: ${lib.manual.obs || ''}`;
   if (g === 'bloqueado' && b) return `🔒 ${b.motivo_texto}: ${b.obs || ''} — ${b.por || ''} · ${quandoUtc(b.em)}`;
   if (g === 'ok' && lib['7dias']) return `⏩ regra dos 7 dias liberada por ${lib['7dias'].por || '—'}: ${lib['7dias'].obs || ''}`;
   return g === 'segurado' ? 'comprovantes ok — caso aberto no Pagamentos CTRB'
@@ -1247,7 +1253,7 @@ function cxTexto(s, g) {
     : (piores.length ? piores[0].t : (man ? man.t + (semBaixa ? ` · ${semBaixa} sem baixa no SSW` : '') : (n ? 'todos os CT-e ok' : 'sem CT-e a cobrar')));
 }
 function cxTitulo(g, s) {
-  if (g === 'manual') return `Liberado ${dia(((s && s.liberacao) || {}).manual ? s.liberacao.manual.data : '')} (exceção)`;
+  if (g === 'manual') return `Liberado ${dia(libReal(s))} (exceção)`;
   if (g === 'ok') return `Liberado ${dia(pgQ(S.painel.quinta))}`;
   if (g === 'ok7') return `Liberado ${dia(pgQ(addDias(S.painel.quinta, 7)))} (${s && s._corte ? 'depois do corte' : 'regra dos 7 dias'})`;
   return CX_TXT[g];
@@ -1293,7 +1299,7 @@ async function cxBloqueioSalvar(k) {
 function cxLiberacaoHtml(s, k) {
   const d = S.comp.dados, lib = s.liberacao || {}, m = lib.manual, l7 = lib['7dias'];
   const ed = S.comp.lib && S.comp.lib.k === k ? S.comp.lib : null;
-  const ativos = (m ? `<div class="lib-ativo">✋ Liberado como exceção por <b>${esc(m.por || '—')}</b> em ${quandoUtc(m.em)} para <b>${diaSem(m.data)}</b>: ${esc(m.obs || '')}</div>` : '')
+  const ativos = (m ? `<div class="lib-ativo">✋ Liberado como exceção por <b>${esc(m.por || '—')}</b> em ${quandoUtc(m.em)} para <b>${esc(libRealTxt(s))}</b>: ${esc(m.obs || '')}</div>` : '')
     + (l7 ? `<div class="lib-ativo">⏩ Regra dos 7 dias liberada por <b>${esc(l7.por || '—')}</b> em ${quandoUtc(l7.em)}: ${esc(l7.obs || '')}</div>` : '');
   if (!d.pode_liberar) return ativos;
   const bt = (acao, tipo, txt) => `<button class="btn-sm" data-lib="${esc(k)}" data-lib-acao="${acao}" data-lib-tipo="${tipo}">${txt}</button>`;
