@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Antecipação de títulos — Rizza Log</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%2338bdf8'/%3E%3Ctext x='50' y='72' font-family='Arial,sans-serif' font-size='68' font-weight='900' text-anchor='middle' fill='%230a0e17'%3ER%3C/text%3E%3C/svg%3E">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/tema.css">
+<script>try{if(localStorage.getItem("rizza:tema")==="claro")document.documentElement.dataset.tema="claro"}catch(e){}</script>
+<script src="/tema.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { font-family: 'DM Sans', sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+  .mono { font-family: 'JetBrains Mono', monospace; }
+  /* sem teto de largura: tela de tabela — tirar o zoom (Ctrl −) mostra mais colunas (padrão de 19/11/2026) */
+  .dashboard { padding: 22px; margin: 0 auto; }
+  .top-bar { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 16px; flex-wrap: wrap; gap: 12px; }
+  .top-bar h1 { font-size: 1.4rem; font-weight: 700; background: linear-gradient(135deg, var(--accent), var(--accent2)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .meta { font-size: 0.74rem; color: var(--text-dim); font-family: 'JetBrains Mono', monospace; margin-top: 4px; line-height: 1.5; }
+  .acoes-topo { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .btn-sm { padding: 7px 14px; background: var(--surface2); border: 1px solid var(--border); color: var(--text); font-weight: 500; font-size: 0.8rem; border-radius: 8px; cursor: pointer; font-family: 'DM Sans', sans-serif; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
+  .btn-sm:hover { border-color: var(--accent); color: var(--accent); }
+  .btn-sm.primary { background: var(--accent); color: var(--sobre-accent); border-color: var(--accent); font-weight: 700; }
+  .btn-sm.primary:hover { color: var(--sobre-accent); filter: brightness(1.08); }
+  .btn-sm:disabled { opacity: .5; cursor: default; }
+  .erro { padding: 12px 14px; border-radius: 10px; font-size: 0.82rem; margin-bottom: 14px; background: rgba(var(--red-rgb),0.08); border: 1px solid rgba(var(--red-rgb),0.28); color: var(--red-txt2); }
+  .carregando { display: flex; justify-content: center; padding: 70px 20px; }
+  .spinner { --t: 48px; }   /* o mapa girando: tema.css */
+
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; text-align: left; font-family: 'DM Sans', sans-serif; color: var(--text); }
+  .card .l { font-size: 0.66rem; text-transform: uppercase; letter-spacing: .08em; color: var(--text-dim); font-weight: 700; }
+  .card .v { font-family: 'JetBrains Mono', monospace; font-size: 1.45rem; font-weight: 600; margin-top: 6px; }
+  .card .x { font-size: 0.76rem; color: var(--text-dim); margin-top: 3px; }
+  button.card { cursor: pointer; } button.card:hover, button.card.on { border-color: var(--accent); }
+
+  .barra { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+  .barra label { font-size: 0.74rem; color: var(--text-dim); display: inline-flex; gap: 6px; align-items: center; }
+  .campo { padding: 6px 9px; background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; color: var(--text); font-family: 'DM Sans', sans-serif; font-size: 0.8rem; color-scheme: dark; }
+  [data-tema="claro"] .campo { color-scheme: light; }
+  .campo:focus { outline: none; border-color: var(--accent); }
+  .busca { min-width: 260px; }
+  .filtro { padding: 5px 11px; border-radius: 999px; font-size: 0.76rem; border: 1px solid var(--border); background: transparent; color: var(--text-dim); cursor: pointer; font-family: 'DM Sans', sans-serif; }
+  .filtro.on { border-color: var(--accent); color: var(--accent); background: rgba(var(--accent-rgb),.1); }
+  .sep { width: 1px; height: 22px; background: var(--border); }
+  .resumo-linha { font-size: 0.78rem; color: var(--text-dim); margin: 4px 2px 8px; }
+  .resumo-linha b { color: var(--text); }
+  .tabela-box { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: auto; max-height: calc(100vh - 330px); min-height: 200px; }
+  table.dados { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
+  table.dados thead th { position: sticky; top: 0; z-index: 2; background: var(--cab-tabela); text-align: left; padding: 8px 9px; font-size: 0.64rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-dim); white-space: nowrap; }
+  table.dados tbody td { padding: 7px 9px; border-bottom: 1px solid rgba(var(--border-rgb),0.6); white-space: nowrap; }
+  table.dados tbody tr:hover td { background: rgba(var(--surface2-rgb),.55); }
+  td.n, th.n { text-align: right; }
+  td.txt { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+  .sem { color: var(--text-faint); font-style: italic; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 0.68rem; border: 1px solid var(--border); color: var(--text-dim); }
+  .pill.aberta { color: var(--accent-txt); border-color: rgba(var(--accent-rgb),.4); }
+  .pill.paga { color: var(--green-txt); border-color: rgba(var(--green-rgb),.4); }
+  .vazio { padding: 30px; text-align: center; color: var(--text-dim); font-size: 0.85rem; }
+  .rodape { font-size: 0.74rem; color: var(--text-dim); margin-top: 10px; line-height: 1.55; }
+  .toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: var(--toast); color: var(--text); border: 1px solid var(--border); padding: 10px 16px; border-radius: 10px; font-size: 0.82rem; z-index: 50; box-shadow: 0 8px 24px rgba(var(--sombra-rgb),.35); }
+  .toast.erro { border-color: var(--red); color: var(--red-txt2); }
+</style>
+</head>
+<body>
+<div class="dashboard">
+  <div class="top-bar">
+    <div>
+      <h1>Antecipação de títulos</h1>
+      <div class="meta" id="meta">Os CT-e dos clientes da antecipação, na planilha que vai para a antecipação</div>
+    </div>
+    <div class="acoes-topo">
+      <button class="btn-sm" id="btnAtualizar" title="Lê o SSW de novo pelo Power BI">↻ Atualizar</button>
+      <button class="btn-sm primary" id="btnPlanilha" disabled title="Baixa a planilha da antecipação com os CT-e que estão na tela">⬇ Planilha da antecipação</button>
+      <span data-nav-menu data-nav-style="btn-anchor" data-nav-active="antecipacao"></span>
+    </div>
+  </div>
+  <div id="erro" class="erro" hidden></div>
+  <div class="barra">
+    <label>CT-e emitidos de <input type="date" class="campo" id="de"></label>
+    <label>até <input type="date" class="campo" id="ate"></label>
+    <span class="sep"></span>
+    <span id="filtrosCli"></span>
+    <span class="sep"></span>
+    <span id="filtrosFat"></span>
+    <input class="campo busca" id="busca" type="search" placeholder="Buscar CT-e, CTRC, fatura, cidade ou chave">
+  </div>
+  <div id="vista"><div class="carregando"><div class="spinner"></div></div></div>
+</div>
+<div class="toast" id="toast" hidden></div>
+<script src="/nav-perms.js"></script>
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var S = { d: null, cli: '', fat: '', busca: '', lista: [] };
+  var FAT = [['', 'Todos'], ['com', 'Com vencimento'], ['sem', 'Sem fatura']];
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function dma(iso) { return iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4) : ''; }
+  function brl(v) { return (v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }); }
+  function brl0(v) { return (v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 }); }
+  function toast(msg, erro) {
+    var t = $('toast'); t.textContent = msg; t.className = 'toast' + (erro ? ' erro' : ''); t.hidden = false;
+    clearTimeout(toast._t); toast._t = setTimeout(function () { t.hidden = true; }, erro ? 7000 : 2600);
+  }
+  function erro(msg) { $('erro').textContent = msg || ''; $('erro').hidden = !msg; }
+
+  function carregar(refresh) {
+    erro('');
+    $('vista').innerHTML = '<div class="carregando"><div class="spinner"></div></div>';
+    $('btnPlanilha').disabled = true;
+    var q = '?de=' + encodeURIComponent($('de').value || '') + '&ate=' + encodeURIComponent($('ate').value || '') + (refresh ? '&refresh=1' : '');
+    fetch('/api/antecipacao' + q, { credentials: 'same-origin' })
+      .then(function (r) { return r.json().catch(function () { return { ok: false, error: 'HTTP ' + r.status }; }); })
+      .then(function (j) {
+        if (!j.ok) { erro(j.error || 'Não deu para carregar.'); $('vista').innerHTML = ''; return; }
+        S.d = j; $('de').value = j.de; $('ate').value = j.ate;
+        if (S.cli && !j.clientes[S.cli]) S.cli = '';
+        filtros(); desenhar();
+      })
+      .catch(function (e) { erro('Não deu para carregar: ' + e.message); $('vista').innerHTML = ''; });
+  }
+
+  function filtros() {
+    var c = S.d.clientes, h = '<button class="filtro' + (S.cli === '' ? ' on' : '') + '" data-cli="">Todos os clientes</button>';
+    Object.keys(c).forEach(function (r) { h += ' <button class="filtro' + (S.cli === r ? ' on' : '') + '" data-cli="' + r + '">' + esc(c[r]) + '</button>'; });
+    $('filtrosCli').innerHTML = h;
+    $('filtrosFat').innerHTML = FAT.map(function (f) { return '<button class="filtro' + (S.fat === f[0] ? ' on' : '') + '" data-fat="' + f[0] + '">' + f[1] + '</button>'; }).join(' ');
+    Array.prototype.forEach.call(document.querySelectorAll('[data-cli]'), function (b) { b.onclick = function () { S.cli = b.dataset.cli; filtros(); desenhar(); }; });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-fat]'), function (b) { b.onclick = function () { S.fat = b.dataset.fat; filtros(); desenhar(); }; });
+  }
+
+  function filtrar() {
+    var q = S.busca.trim().toUpperCase(), q2 = q.replace(/[^A-Z0-9]/g, '');
+    return S.d.linhas.filter(function (l) {
+      if (S.cli && l.raiz !== S.cli) return false;
+      if (S.fat === 'com' && !l.vencimento) return false;
+      if (S.fat === 'sem' && l.vencimento) return false;
+      if (!q) return true;
+      if ([l.sacado, l.cidade, l.bairro, l.endereco, l.fatura].join(' ').toUpperCase().indexOf(q) >= 0) return true;
+      return !!q2 && [String(l.cte || ''), l.ctrc.replace(/[^A-Z0-9]/g, ''), l.chave, String(l.fatura || '').replace(/\D/g, '')]
+        .some(function (x) { return x.indexOf(q2) >= 0; });
+    });
+  }
+
+  function card(rot, v, x, attr, on) {
+    return '<' + (attr ? 'button' : 'div') + ' class="card' + (on ? ' on' : '') + '"' + (attr || '') + '><div class="l">' + rot + '</div><div class="v">' + v + '</div><div class="x">' + x + '</div></' + (attr ? 'button' : 'div') + '>';
+  }
+
+  function desenhar() {
+    var d = S.d, r = d.resumo, lista = filtrar();
+    S.lista = lista;
+    $('meta').textContent = 'CT-e emitidos de ' + dma(d.de) + ' a ' + dma(d.ate) + ' · lido do SSW (Power BI) às ' + d.lido_em;
+    var sv = lista.reduce(function (t, l) { return t + l.valor; }, 0);
+    var h = '<div class="cards">' +
+      card('CT-e no período', r.n, brl0(r.valor)) +
+      card('Com vencimento', r.com_fatura, 'já têm fatura no SSW', ' data-cfat="com"', S.fat === 'com') +
+      card('Sem fatura ainda', r.sem_fatura, 'saem sem a data de vencimento', ' data-cfat="sem"', S.fat === 'sem') +
+      r.por_cliente.map(function (p) { return card(esc(p.cliente), p.n + ' <small style="font-size:.7rem;color:var(--text-dim)">CT-e</small>', brl0(p.valor), ' data-ccli="' + p.raiz + '"', S.cli === p.raiz); }).join('') +
+      '</div>';
+    h += '<p class="resumo-linha"><b>' + lista.length + '</b> CT-e na tela · <b>' + brl(sv) + '</b> — é isso que vai para a planilha</p>';
+    if (!lista.length) {
+      h += '<div class="vazio">' + (d.linhas.length ? 'Nenhum CT-e com esse filtro.' : 'Nenhum CT-e desses clientes emitido no período.') + '</div>';
+    } else {
+      h += '<div class="tabela-box"><table class="dados"><thead><tr><th>CTRC</th><th>Emissão</th><th>CNPJ</th><th>Sacado</th><th>Nº documento</th>' +
+        '<th>Vencimento</th><th class="n">Valor</th><th>Fatura</th><th>Endereço</th><th>Bairro</th><th>Cidade</th><th>CEP</th><th>UF</th><th>Chave XML</th></tr></thead><tbody>' +
+        lista.map(function (l) {
+          var fat = l.fatura ? '<span class="mono">' + esc(l.fatura) + '</span> <span class="pill ' + l.situacao_fatura + '">' + esc(l.situacao_fatura) + '</span>' : '<span class="sem">sem fatura</span>';
+          return '<tr><td class="mono">' + esc(l.ctrc) + '</td><td class="mono">' + dma(l.emissao) + '</td><td class="mono">' + esc(l.cnpj) + '</td>' +
+            '<td class="txt" title="' + esc(l.sacado) + '">' + esc(l.sacado) + '</td><td class="mono">' + esc(l.cte) + '</td>' +
+            '<td class="mono">' + (l.vencimento ? dma(l.vencimento) : '<span class="sem">—</span>') + '</td><td class="n mono">' + brl(l.valor) + '</td><td>' + fat + '</td>' +
+            '<td class="txt" title="' + esc(l.endereco) + '">' + esc(l.endereco) + '</td><td class="txt">' + esc(l.bairro) + '</td><td>' + esc(l.cidade) + '</td>' +
+            '<td class="mono">' + (l.cep ? esc(l.cep) : '<span class="sem" title="' + esc(l.origem_end) + '">sem CEP</span>') + '</td><td>' + esc(l.uf) + '</td><td class="mono">' + esc(l.chave) + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+    }
+    var fora = {};
+    d.fora.forEach(function (f) { fora[f.motivo] = (fora[f.motivo] || 0) + 1; });
+    var foraTxt = Object.keys(fora).map(function (k) { return fora[k] + ' ' + k; }).join(' · ');
+    h += '<div class="rodape">A planilha sai no layout da antecipação: CNPJ, sacado (o tomador), nº do CT-e, vencimento da fatura (vazio no CT-e ainda sem fatura), ' +
+      'valor do CT-e, endereço de cobrança do cliente, chave do CT-e; e-mail e desconto vazios.' +
+      (foraTxt ? '<br>Fora da lista: ' + esc(foraTxt) + '.' : '') + '</div>';
+    $('vista').innerHTML = h;
+    $('btnPlanilha').disabled = !lista.length;
+    Array.prototype.forEach.call(document.querySelectorAll('[data-cfat]'), function (b) { b.onclick = function () { S.fat = S.fat === b.dataset.cfat ? '' : b.dataset.cfat; filtros(); desenhar(); }; });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-ccli]'), function (b) { b.onclick = function () { S.cli = S.cli === b.dataset.ccli ? '' : b.dataset.ccli; filtros(); desenhar(); }; });
+    if (window.TabelaLarga && TabelaLarga.atualizar) TabelaLarga.atualizar();
+  }
+
+  function planilha() {
+    var b = $('btnPlanilha');
+    if (!S.lista.length) return;
+    b.disabled = true;
+    fetch('/api/antecipacao/xlsx', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ de: S.d.de, ate: S.d.ate, ctrcs: S.lista.map(function (l) { return l.ctrc; }) }) })
+      .then(function (r) {
+        if (!r.ok) return r.json().catch(function () { return {}; }).then(function (j) { throw new Error(j.error || 'HTTP ' + r.status); });
+        var nome = (/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(r.headers.get('Content-Disposition') || '') || [])[1];
+        return r.blob().then(function (bl) { return { bl: bl, nome: nome ? decodeURIComponent(nome) : 'Antecipacao.xlsx' }; });
+      })
+      .then(function (x) {
+        var url = URL.createObjectURL(x.bl), a = document.createElement('a');
+        a.href = url; a.download = x.nome; document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+        toast('Planilha com ' + S.lista.length + ' CT-e');
+      })
+      .catch(function (e) { toast('Não consegui gerar a planilha: ' + e.message, true); })
+      .then(function () { b.disabled = !S.lista.length; });
+  }
+
+  $('btnAtualizar').onclick = function () { carregar(true); };
+  $('btnPlanilha').onclick = planilha;
+  $('de').onchange = function () { carregar(false); };
+  $('ate').onchange = function () { carregar(false); };
+  $('busca').oninput = function (e) { S.busca = e.target.value; if (S.d) desenhar(); };
+  carregar(false);
+})();
+</script>
+</body>
+</html>

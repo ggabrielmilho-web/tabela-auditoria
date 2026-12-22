@@ -182,6 +182,7 @@ PAGINAS_VALIDAS = {'auditoria', 'tarifas', 'embarques', 'reuniao', 'dre',
                    'contas_receber', 'comissoes', 'canhotos', 'fechamento_autonomos', 'pagamentos_ctrb',
                    'rh_admissoes', 'acompanhamento', 'consumo', 'cais', 'manutencao',
                    'conciliacao',               # 11/12/2026: conciliação bancária (OFX × 456)
+                   'antecipacao',               # 21/12/2026: antecipação de títulos (CT-e no layout da antecipação)
                    'pagamentos_ctrb_liberar',   # 08/12/2026: não é aba — a flag dos botões de liberar exceção / 7 dias
                    'pagamentos_ctrb_475',       # 09/12/2026: não é aba — a flag dos botões que rodam a 475 no SSW
                    'pagamentos_ctrb_calendario',  # 18/12/2026: não é aba — lançar/aprovar as datas do calendário de pagamento
@@ -2163,6 +2164,84 @@ def api_contas_receber_importar():
         return jsonify({'ok': True, 'lidos': lidos, 'previa': previa, 'gravadas': n, 'preservadas': preservadas})
     except Exception as e:
         return jsonify({'ok': False, 'error': str(e)}), 500
+
+
+# ── Antecipação de títulos — os CT-e de alguns clientes no layout da antecipação (21/12/2026) ──
+#
+# A lógica mora em antecipacao.py; aqui ficam a sessão e o Power BI. Só leitura: sem tabela no banco.
+_ANTEC_CACHE = {}           # (ini, fim) → (quando, linhas, fora)
+_ANTEC_CACHE_S = 180
+
+
+def _antec_linhas(ini, fim, forcar=False):
+    import antecipacao as ant
+    k = (ini.isoformat(), fim.isoformat())
+    c = _ANTEC_CACHE.get(k)
+    if c and not forcar and time.time() - c[0] < _ANTEC_CACHE_S:
+        return c[1], c[2], c[3]
+    dados = ant.buscar(_crm_dax_op, contabil_dax, ini, fim)
+    linhas, fora = ant.montar(dados)
+    lido = _dtm.datetime.now(_dtm.timezone(_dtm.timedelta(hours=-3))).strftime('%d/%m/%Y %H:%M')
+    if len(_ANTEC_CACHE) > 20:
+        _ANTEC_CACHE.clear()
+    _ANTEC_CACHE[k] = (time.time(), linhas, fora, lido)
+    return linhas, fora, lido
+
+
+def _antec_periodo(de, ate):
+    import antecipacao as ant
+    import contas_receber as cr
+    return ant.periodo(de, ate, cr.hoje_brt())
+
+
+@app.route('/antecipacao')
+@page_required('antecipacao')
+def antecipacao_page():
+    resp = send_from_directory('.', 'antecipacao.html')
+    resp.headers['Cache-Control'] = 'no-store'
+    return resp
+
+
+@app.route('/api/antecipacao')
+@page_required('antecipacao')
+def api_antecipacao():
+    import antecipacao as ant
+    try:
+        ini, fim = _antec_periodo(request.args.get('de'), request.args.get('ate'))
+    except ValueError as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+    try:
+        linhas, fora, lido = _antec_linhas(ini, fim, forcar=request.args.get('refresh') == '1')
+    except Exception as e:
+        return jsonify({'ok': False, 'error': f'Não consegui ler o SSW pelo Power BI: {e}'}), 500
+    return jsonify({'ok': True, 'de': ini.isoformat(), 'ate': fim.isoformat(), 'linhas': linhas, 'fora': fora,
+                    'resumo': ant.resumo(linhas), 'clientes': ant.CLIENTES, 'lido_em': lido,
+                    'desde_padrao': ant.DESDE_PADRAO.isoformat()})
+
+
+@app.route('/api/antecipacao/xlsx', methods=['POST'])
+@page_required('antecipacao')
+def api_antecipacao_xlsx():
+    """A planilha da antecipação com os CT-e que estão na tela (o filtro é da tela: vem a lista de CTRCs)."""
+    import antecipacao as ant
+    d = request.get_json(silent=True) or {}
+    ctrcs = d.get('ctrcs')
+    if not isinstance(ctrcs, list) or not ctrcs or len(ctrcs) > 5000:
+        return jsonify({'ok': False, 'error': 'Nenhum CT-e na tela para exportar.'}), 400
+    try:
+        ini, fim = _antec_periodo(d.get('de'), d.get('ate'))
+        linhas, _, _ = _antec_linhas(ini, fim)
+    except ValueError as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+    except Exception as e:
+        return jsonify({'ok': False, 'error': f'Não consegui ler o SSW pelo Power BI: {e}'}), 500
+    quero = {str(c) for c in ctrcs}
+    escolhidas = [l for l in linhas if l['ctrc'] in quero]
+    if not escolhidas:
+        return jsonify({'ok': False, 'error': 'Os CT-e da tela não estão mais no período — clique em Atualizar.'}), 400
+    nome = f"Antecipacao {ini.strftime('%d-%m')} a {fim.strftime('%d-%m-%Y')}.xlsx"
+    return send_file(io.BytesIO(ant.planilha(escolhidas)), as_attachment=True, download_name=nome,
+                     mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
 
 
 # ── Comissão de frete — a planilha do responsável conferida contra o SSW (30/10/2026) ──

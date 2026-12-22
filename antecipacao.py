@@ -1,0 +1,270 @@
+# -*- coding: utf-8 -*-
+"""ANTECIPAÇÃO DE TÍTULOS — os CT-e de alguns clientes no layout da planilha da antecipação (21/12/2026).
+
+Pedido do usuário: uma aba no Financeiro que entrega, para mandar à antecipação, os CT-e emitidos no período de
+clientes escolhidos, com ou sem fatura, numa planilha de 13 colunas:
+CNPJ · SACADO · NºDOCUMENTO · DATA VENCIMENTO · VALOR · ENDEREÇO · BAIRRO · CIDADE · CEP · UF · CHAVE XML · E-MAIL ·
+DESCONTO. "Só entregar os dados": sem controle de lote nem aviso. E-mail e desconto ficam vazios.
+
+De onde vem cada coluna (conferido no BI em 21/12/2026):
+- CNPJ, SACADO, VALOR, CHAVE: o CT-e no 455 (`conhecimentos_emitidos`, dataset principal). Sacado = tomador
+  (`cliente_pagador`, até 60 letras — no 441 o nome vem cortado em 30). Valor = `valor_frete` (o valor do CT-e).
+- NºDOCUMENTO: o nº do CT-e (não o CTRC), pelas posições 26–34 da chave (bateu com `serie_numero_cte` em 100%).
+- DATA VENCIMENTO: a fatura do CT-e no 441 — a em aberto (`faturas_441_abertas(_ctrcs)`, vale a data prorrogada)
+  ou a já paga (`faturas_441(_ctrcs)`). CT-e ainda sem fatura sai sem vencimento.
+- ENDEREÇO, BAIRRO, CIDADE, CEP, UF: o cadastro de cobrança do cliente no 441 (a fatura mais recente do mesmo
+  CNPJ); só o 441 tem o CEP. Cliente sem fatura nenhuma: o endereço do pagador no 455, sem CEP.
+Fica de fora: série UDS (serviço municipal, NFS-e — sem chave de CT-e), CT-e sem chave, valor zero (cortesia) e
+cancelado.
+"""
+import io
+import re
+from datetime import date, datetime, timedelta
+
+# Os clientes da antecipação, pela raiz do CNPJ do tomador (21/12/2026, print do usuário: "fini", "doce mineiro",
+# "jc macedo"). A FINI está no SSW como Sanchez Cano.
+CLIENTES = {
+    '03594123': 'Sanchez Cano (FINI)',
+    '22335392': 'Doce Mineiro',
+    '14998371': 'J Macedo',
+}
+DESDE_PADRAO = date(2026, 12, 17)     # "traz tudo a partir do dia 17/12" (o usuário muda o período na tela)
+MAX_DIAS = 366                        # teto do período numa consulta
+SERIES_FORA = ('UDS',)                # serviço municipal (NFS-e): não tem CT-e nem chave
+
+COLUNAS = ['CNPJ', 'SACADO', 'NºDOCUMENTO', 'DATA VENCIMENTO', 'VALOR', 'ENDEREÇO', 'BAIRRO', 'CIDADE', 'CEP', 'UF',
+           'CHAVE XML', 'E-MAIL', 'DESCONTO']
+_LARGURAS = [18.5, 33.1, 16.4, 19.1, 16.5, 27.6, 30.1, 13.5, 12.6, 9.1, 51.9, 30.6, 19.1]      # as do modelo
+_FMT_REAL = '_-"R$"\\ * #,##0.00_-;\\-"R$"\\ * #,##0.00_-;_-"R$"\\ * "-"??_-;_-@_-'
+
+
+# ── formatos ─────────────────────────────────────────────────────────────────────────────────────────────
+def so_digitos(v):
+    return re.sub(r'\D', '', str(v if v is not None else ''))
+
+
+def cnpj_fmt(v):
+    """00.000.000/0000-00 (CPF: 000.000.000-00). Sem dígitos suficientes, o que veio."""
+    d = so_digitos(v)
+    if len(d) <= 11 and len(d) >= 9:
+        d = d.zfill(11)
+        return f'{d[:3]}.{d[3:6]}.{d[6:9]}-{d[9:]}'
+    if 9 < len(d) <= 14:
+        d = d.zfill(14)
+        return f'{d[:2]}.{d[2:5]}.{d[5:8]}/{d[8:12]}-{d[12:]}'
+    return str(v or '').strip()
+
+
+def cep_fmt(v):
+    d = so_digitos(v)
+    return f'{d[:5]}-{d[5:]}' if len(d) == 8 else str(v or '').strip()
+
+
+def numero_cte(chave, serie_numero=None):
+    """O nº do CT-e: posições 26–34 da chave de 44 dígitos; sem chave, o `serie_numero_cte` (série × 10⁹ + nº)."""
+    c = so_digitos(chave)
+    if len(c) == 44:
+        return int(c[25:34])
+    try:
+        n = int(float(serie_numero)) % 10 ** 9
+        return n or None
+    except (TypeError, ValueError):
+        return None
+
+
+def _txt(v):
+    s = re.sub(r'\s+', ' ', str(v if v is not None else '').replace('\xa0', ' ')).strip()
+    return s
+
+
+def _dia(v):
+    s = str(v or '')[:10]
+    return s if re.match(r'\d{4}-\d{2}-\d{2}$', s) else None
+
+
+def _num(v):
+    try:
+        return round(float(v or 0), 2)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _fatura(v):
+    """O nº da fatura sem o dígito: a lista de CTRCs do 441 grava '1234567', a fatura '1234567-8'."""
+    return _txt(v).split('-')[0]
+
+
+def _ctrc(v):
+    return re.sub(r'\s+', '', _txt(v)).upper()
+
+
+def periodo(de=None, ate=None, hoje=None):
+    """(início, fim) das datas de emissão do CT-e; padrão DESDE_PADRAO até hoje. Levanta ValueError se inválido."""
+    hoje = hoje or date.today()
+    try:
+        ini = date.fromisoformat(de) if de else DESDE_PADRAO
+        fim = date.fromisoformat(ate) if ate else hoje
+    except ValueError:
+        raise ValueError('Data inválida.')
+    if fim < ini:
+        raise ValueError('A data final é antes da inicial.')
+    if (fim - ini).days > MAX_DIAS:
+        raise ValueError(f'Período de no máximo {MAX_DIAS} dias.')
+    return ini, fim
+
+
+# ── consultas ao BI (DAX) ────────────────────────────────────────────────────────────────────────────────
+_T455 = "'public conhecimentos_emitidos'"
+
+
+def _lista_dax(valores):
+    return '{' + ', '.join('"' + str(v).replace('"', '') + '"' for v in valores) + '}'
+
+
+def _dax_data(d):
+    return f'DATE({d.year},{d.month},{d.day})'
+
+
+def dax_ctes(ini, fim, raizes=None):
+    raizes = sorted(raizes or CLIENTES)
+    t = _T455
+    return (f'EVALUATE SELECTCOLUMNS(FILTER({t}, LEFT({t}[cnpj_pagador], 8) IN {_lista_dax(raizes)} && '
+            f'{t}[data_emissao] >= {_dax_data(ini)} && {t}[data_emissao] < {_dax_data(fim + timedelta(days=1))}), '
+            f'"ctrc", {t}[serie_numero_ctrc], "cte", {t}[serie_numero_cte], "chave", {t}[chave_cte], '
+            f'"emissao", {t}[data_emissao], "cnpj", {t}[cnpj_pagador], "sacado", {t}[cliente_pagador], '
+            f'"valor", {t}[valor_frete], "doc", {t}[tipo_documento], "baixa", {t}[tipo_baixa], '
+            f'"end", {t}[endereco_pagador], "bairro", {t}[bairro_pagador], "cidade", {t}[cidade_pagador], '
+            f'"uf", {t}[uf_pagador])')
+
+
+def dax_faturas(tabela, raizes=None):
+    """As faturas (em aberto: `faturas_441_abertas`; pagas: `faturas_441`) dos clientes — vencimento e endereço."""
+    t = f"'public {tabela}'"
+    return (f'EVALUATE SELECTCOLUMNS(FILTER({t}, LEFT({t}[cnpj_cpf], 8) IN {_lista_dax(sorted(raizes or CLIENTES))}), '
+            f'"fatura", {t}[fatura], "cnpj", {t}[cnpj_cpf], "emissao", {t}[emissao], "venc", {t}[vencimen], '
+            f'"end", {t}[endereco], "bairro", {t}[bairro], "cidade", {t}[cidade], "cep", {t}[cep], "uf", {t}[uf])')
+
+
+def dax_ctrcs(tabela, ctrcs):
+    """CTRC → fatura (`faturas_441_abertas_ctrcs` ou `faturas_441_ctrcs`), só dos CTRCs pedidos."""
+    t = f"'public {tabela}'"
+    return (f'EVALUATE SELECTCOLUMNS(FILTER({t}, {t}[ctrc] IN {_lista_dax(sorted(ctrcs))}), '
+            f'"ctrc", {t}[ctrc], "fatura", {t}[fatura])')
+
+
+def buscar(dax_op, dax_cont, ini, fim):
+    """Lê o BI: o 455 no dataset principal (`dax_op`) e o 441 no contábil (`dax_cont`). → dict cru."""
+    ctes = dax_op(dax_ctes(ini, fim))
+    lista = sorted({_ctrc(c.get('ctrc')) for c in ctes if c.get('ctrc')})
+    ab_ct = pg_ct = []
+    if lista:
+        ab_ct, pg_ct = [], []
+        for i in range(0, len(lista), 400):              # IN com lista grande: em fatias
+            parte = lista[i:i + 400]
+            ab_ct += dax_cont(dax_ctrcs('faturas_441_abertas_ctrcs', parte))
+            pg_ct += dax_cont(dax_ctrcs('faturas_441_ctrcs', parte))
+    return {'ctes': ctes, 'abertas_ctrcs': ab_ct, 'pagas_ctrcs': pg_ct,
+            'abertas': dax_cont(dax_faturas('faturas_441_abertas')), 'pagas': dax_cont(dax_faturas('faturas_441'))}
+
+
+# ── montagem ─────────────────────────────────────────────────────────────────────────────────────────────
+def fora_motivo(c):
+    """Por que o CT-e não entra (None = entra)."""
+    if _ctrc(c.get('ctrc'))[:3] in SERIES_FORA:
+        return 'serviço municipal (UDS)'
+    if 'CANCEL' in _txt(c.get('baixa')).upper() or 'CANCEL' in _txt(c.get('doc')).upper():
+        return 'cancelado'
+    if len(so_digitos(c.get('chave'))) != 44:
+        return 'sem chave de CT-e'
+    if _num(c.get('valor')) <= 0:
+        return 'valor zero'
+    return None
+
+
+def montar(dados):
+    """→ (linhas, fora). Uma linha por CT-e, na ordem: cliente, emissão, nº do CT-e."""
+    # fatura → (vencimento, situação); a em aberto vale sobre a paga (pode ter sido prorrogada)
+    fat = {}
+    for tipo, chave in (('paga', 'pagas'), ('aberta', 'abertas')):
+        for f in dados.get(chave) or []:
+            fat[_fatura(f.get('fatura'))] = {'venc': _dia(f.get('venc')), 'situacao': tipo,
+                                             'fatura': _txt(f.get('fatura'))}
+    ctrc_fat = {}
+    for tipo, chave in (('paga', 'pagas_ctrcs'), ('aberta', 'abertas_ctrcs')):
+        for r in dados.get(chave) or []:
+            ctrc_fat[_ctrc(r.get('ctrc'))] = _fatura(r.get('fatura'))
+    # endereço de cobrança por CNPJ: a fatura mais recente (em aberto ou paga)
+    end = {}
+    for f in sorted((dados.get('pagas') or []) + (dados.get('abertas') or []), key=lambda f: str(f.get('emissao') or '')):
+        cn = so_digitos(f.get('cnpj')).zfill(14)
+        if _txt(f.get('end')):
+            end[cn] = f
+    linhas, fora = [], []
+    for c in dados.get('ctes') or []:
+        mot = fora_motivo(c)
+        ctrc = _ctrc(c.get('ctrc'))
+        if mot:
+            fora.append({'ctrc': ctrc, 'motivo': mot, 'sacado': _txt(c.get('sacado')), 'emissao': _dia(c.get('emissao'))})
+            continue
+        cn = so_digitos(c.get('cnpj')).zfill(14)
+        nf = ctrc_fat.get(ctrc)
+        f = fat.get(nf) if nf else None
+        e = end.get(cn)
+        if e:
+            ender = {'endereco': _txt(e.get('end')), 'bairro': _txt(e.get('bairro')), 'cidade': _txt(e.get('cidade')),
+                     'cep': cep_fmt(e.get('cep')), 'uf': _txt(e.get('uf')).upper(), 'origem_end': 'cadastro de cobrança (441)'}
+        else:
+            ender = {'endereco': _txt(c.get('end')), 'bairro': _txt(c.get('bairro')), 'cidade': _txt(c.get('cidade')),
+                     'cep': '', 'uf': _txt(c.get('uf')).upper(), 'origem_end': 'CT-e (455) — sem CEP'}
+        linhas.append({
+            'ctrc': ctrc, 'emissao': _dia(c.get('emissao')), 'tipo': _txt(c.get('doc')), 'baixa': _txt(c.get('baixa')),
+            'raiz': cn[:8], 'cliente': CLIENTES.get(cn[:8], ''), 'cnpj': cnpj_fmt(cn), 'sacado': _txt(c.get('sacado')),
+            'cte': numero_cte(c.get('chave'), c.get('cte')), 'chave': so_digitos(c.get('chave')),
+            'valor': _num(c.get('valor')), 'fatura': (f or {}).get('fatura') or (nf or ''),
+            'situacao_fatura': (f or {}).get('situacao') or ('sem fatura' if not nf else 'fatura fora do 441'),
+            'vencimento': (f or {}).get('venc'), **ender})
+    linhas.sort(key=lambda l: (l['cliente'], l['emissao'] or '', l['cte'] or 0))
+    return linhas, fora
+
+
+def resumo(linhas):
+    por = {}
+    for l in linhas:
+        p = por.setdefault(l['raiz'], {'raiz': l['raiz'], 'cliente': l['cliente'], 'n': 0, 'valor': 0.0})
+        p['n'] += 1
+        p['valor'] = round(p['valor'] + l['valor'], 2)
+    return {'n': len(linhas), 'valor': round(sum(l['valor'] for l in linhas), 2),
+            'com_fatura': sum(1 for l in linhas if l['vencimento']),
+            'sem_fatura': sum(1 for l in linhas if not l['vencimento']),
+            'sem_cep': sum(1 for l in linhas if not l['cep']),
+            'por_cliente': sorted(por.values(), key=lambda p: -p['valor'])}
+
+
+# ── a planilha (layout da antecipação) ──────────────────────────────────────────────────────────────────
+def planilha(linhas):
+    """→ bytes do .xlsx no layout do modelo: aba Planilha1, as 13 colunas, cabeçalho em negrito centralizado.
+    CNPJ, nº, CEP e chave como TEXTO (número perde o zero à esquerda e a chave de 44 dígitos vira notação
+    científica); vencimento como data; valor em reais. E-mail e desconto vazios."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font
+    wb = Workbook()
+    ws = wb.active
+    ws.title = 'Planilha1'
+    ws.append(COLUNAS)
+    for i, c in enumerate(ws[1]):
+        c.font = Font(name='Aptos Narrow', size=10, bold=True)
+        c.alignment = Alignment(horizontal='center')
+        ws.column_dimensions[c.column_letter].width = _LARGURAS[i]
+    for l in linhas:
+        venc = datetime.strptime(l['vencimento'], '%Y-%m-%d') if l.get('vencimento') else None
+        ws.append([l['cnpj'], l['sacado'], str(l['cte'] or ''), venc, l['valor'], l['endereco'], l['bairro'],
+                   l['cidade'], l['cep'], l['uf'], l['chave'], None, None])
+        r = ws.max_row
+        for col in 'ABCFGHIJKL':
+            ws[f'{col}{r}'].number_format = '@'
+        ws[f'D{r}'].number_format = 'mm-dd-yy'          # o do modelo: o Excel mostra a data curta do Brasil
+        ws[f'E{r}'].number_format = _FMT_REAL
+        ws[f'M{r}'].number_format = _FMT_REAL
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()

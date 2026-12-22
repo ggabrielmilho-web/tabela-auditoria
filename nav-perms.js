@@ -84,6 +84,8 @@
     // O faturamento e a cobrança numa tela só: CT-e sem fatura, o que não será faturado e as faturas
     // vencidas — as três planilhas da Laura (29/10/26). 💵 é Emoji 1.0 (glifo no Windows 10).
     { id: 'contas_receber', page: 'contas_receber', href: '/contas-receber',  label: '💵 Contas a Receber' },
+    // Os CT-e de alguns clientes no layout da planilha da antecipação de títulos (21/12/26). 💸 é Emoji 1.0.
+    { id: 'antecipacao',   page: 'antecipacao',   href: '/antecipacao',       label: '💸 Antecipação' },
     // A planilha de comissão de quem contrata frete de terceiro, conferida pelo CTRB (30/10/26).
     // 💰 já é das Despesas; 🧮 é Emoji 9 (sem glifo no Windows 10) — ✅ é Emoji 1.0.
     { id: 'comissoes',     page: 'comissoes',     href: '/comissoes',         label: '✅ Comissões' },
@@ -123,7 +125,7 @@
     { nome: 'Operação',   abas: ['torre', 'acompanhamento', 'viagem', 'canhotos', 'embarques', 'ordens', 'semordem', 'sm', 'mapa', 'pgr', 'jornada', 'ciot', 'veiculos', 'consumo', 'cais', 'manutencao', 'verda'] },
     { nome: 'RH',         abas: ['rh_admissoes'] },
     { nome: 'Comercial',  abas: ['tarifas', 'faturamento', 'contratos'] },
-    { nome: 'Financeiro', abas: ['auditoria', 'dre', 'projecao', 'despesas', 'conhecimentos', 'contabil', 'conciliacao', 'contas_receber', 'comissoes', 'pagamentos_ctrb', 'fechamento_autonomos', 'crm_documentos', 'cte_nestle'] },
+    { nome: 'Financeiro', abas: ['auditoria', 'dre', 'projecao', 'despesas', 'conhecimentos', 'contabil', 'conciliacao', 'contas_receber', 'antecipacao', 'comissoes', 'pagamentos_ctrb', 'fechamento_autonomos', 'crm_documentos', 'cte_nestle'] },
     { nome: 'Sistema',    abas: ['reuniao', 'admin', 'uso', 'ssw_codigos'] }
   ];
 
