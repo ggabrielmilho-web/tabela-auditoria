@@ -629,9 +629,9 @@ const efetiva = x => x.tipo_pag === 'saldo' ? (x.lote || '0000') : (x.data || '9
 const parado = x => x.tipo_pag === 'saldo' && !x.lote;
 function adiadoHtml(x) {
   const s = x.adiado || 0, d = x.adiado_dias || 0, parts = [];
-  if (x.situacao !== 'pago' && parado(x)) parts.push(`<span class="tag adiado" title="Venceu na quinta ${dia(x.venc)}; a data marcada já passou e ninguém remarcou">parado ${s} sem.</span>`);
-  else if (s >= 1) parts.push(`<span class="tag adiado" title="Venceu na quinta ${dia(x.venc)} e foi passado ${s} quinta(s) para a frente">adiado ${s} sem.</span>`);
-  else if (d >= 1) parts.push(`<span class="tag adiado" title="Venceu na quinta ${dia(x.venc)} e foi remarcado ${d} dia(s) depois">remarcado +${d} d</span>`);
+  if (x.situacao !== 'pago' && parado(x)) parts.push(`<span class="tag adiado" title="Venceu em ${diaSem(x.venc)}; a data marcada já passou e ninguém remarcou">parado ${s} sem.</span>`);
+  else if (s >= 1) parts.push(`<span class="tag adiado" title="Venceu em ${diaSem(x.venc)} e foi passado ${s} semana(s) para a frente">adiado ${s} sem.</span>`);
+  else if (d >= 1) parts.push(`<span class="tag adiado" title="Venceu em ${diaSem(x.venc)} e foi remarcado ${d} dia(s) depois">remarcado +${d} d</span>`);
   if (x.aprov) parts.push(`<span class="tag aprovado" title="Aprovado para pagar em ${dia(x.aprov)}">aprovado ${dia(x.aprov)}</span>`);
   return parts.join(' ');
 }
@@ -1707,7 +1707,7 @@ function renderDossie(c) {
     : `<div class="motivo verde">Nada encontrado: nenhum outro CTRB cobre este trecho, a receita existe e o valor confere.</div>`;
   const pags = c.pagamentos.map(p => {
     const bk = p.banco ? (p.banco.como === 'individual' ? `saiu de ${esc(p.banco.conta || '')} em ${dia(p.banco.data)}` : (p.banco.como === 'lote' ? 'PIX no lote diário da Sicoob (sem detalhe)' : 'saída não encontrada no 456')) : 'ainda não saiu';
-    const prog = p.tipo === 'saldo' ? (p.situacao === 'pago' ? `venceu qui ${dia(p.venc)}${p.adiado ? ` · saiu ${p.adiado} sem. depois` : ''}` : (p.lote ? `venc. qui ${dia(p.venc)} → ${diaSem(p.lote)}` : `venc. qui ${dia(p.venc)} · data ${dia(p.data)} passou sem remarcar`)) : '';
+    const prog = p.tipo === 'saldo' ? (p.situacao === 'pago' ? `venceu ${diaSem(p.venc)}${p.adiado ? ` · saiu ${p.adiado} sem. depois` : ''}` : (p.lote ? `venc. ${diaSem(p.venc)} → ${diaSem(p.lote)}` : `venc. ${diaSem(p.venc)} · data ${dia(p.data)} passou sem remarcar`)) : '';
     return `<div class="pg-row"><span><b>${p.tipo === 'saldo' ? 'Saldo' : (p.tipo === 'adiantamento' ? 'Adiantamento' : 'Pagamento')}</b><br><span class="bk">${esc(p.lanc)}</span>${prog ? `<br><span class="bk">${prog}</span>` : ''}</span>
       <span><span class="tag ${p.situacao}">${p.situacao === 'pago' ? 'pago' : 'programado'}</span>${p.situacao === 'programado' && (p.adiado || p.aprov) ? ' ' + adiadoHtml(p) : ''}<br><span class="bk">${dia(p.data)}${p.quem ? ' · ' + esc(p.quem) : ''}</span></span>
       <span class="bk">${esc(p.favorecido || '')}<br>${bk}</span><span class="vl">${brl(p.valor)}</span></div>`;
