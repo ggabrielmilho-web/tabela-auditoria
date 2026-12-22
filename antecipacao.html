@@ -206,7 +206,7 @@
     var foraTxt = Object.keys(fora).map(function (k) { return fora[k] + ' ' + k; }).join(' · ');
     h += '<div class="rodape">Cada cliente entra a partir da data de início dele (aba Clientes da antecipação). ' +
       'A planilha sai no layout da antecipação: CNPJ, sacado (o tomador), nº do CT-e, vencimento pela regra do cliente (aba Clientes da antecipação), ' +
-      'valor do CT-e, endereço de cobrança do cliente, chave do CT-e; e-mail e desconto vazios.' +
+      'valor do CT-e, endereço de cobrança do cliente e chave do CT-e.' +
       (foraTxt ? '<br>Fora da lista: ' + esc(foraTxt) + '.' : '') + '</div>';
     $('vista').innerHTML = h;
     $('btnPlanilha').disabled = !lista.length;

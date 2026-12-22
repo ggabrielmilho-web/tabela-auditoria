@@ -2,9 +2,10 @@
 """ANTECIPAÇÃO DE TÍTULOS — os CT-e de alguns clientes no layout da planilha da antecipação (21/12/2026).
 
 Pedido do usuário: uma aba no Financeiro que entrega, para mandar à antecipação, os CT-e emitidos no período de
-clientes escolhidos, com ou sem fatura, numa planilha de 13 colunas:
-CNPJ · SACADO · NºDOCUMENTO · DATA VENCIMENTO · VALOR · ENDEREÇO · BAIRRO · CIDADE · CEP · UF · CHAVE XML · E-MAIL ·
-DESCONTO. "Só entregar os dados": sem controle de lote nem aviso. E-mail e desconto ficam vazios.
+clientes escolhidos, com ou sem fatura, numa planilha de 11 colunas:
+CNPJ · SACADO · NºDOCUMENTO · DATA VENCIMENTO · VALOR · ENDEREÇO · BAIRRO · CIDADE · CEP · UF · CHAVE XML.
+"Só entregar os dados": sem controle de lote nem aviso. (O modelo tinha E-MAIL e DESCONTO, sempre vazios: saíram em
+22/12/2026 a pedido do usuário.)
 
 De onde vem cada coluna (conferido no BI em 21/12/2026):
 - CNPJ, SACADO, VALOR, CHAVE: o CT-e no 455 (`conhecimentos_emitidos`, dataset principal). Sacado = tomador
@@ -45,8 +46,8 @@ MAX_DIAS = 366                        # teto do período numa consulta
 SERIES_FORA = ('UDS',)                # serviço municipal (NFS-e): não tem CT-e nem chave
 
 COLUNAS = ['CNPJ', 'SACADO', 'NºDOCUMENTO', 'DATA VENCIMENTO', 'VALOR', 'ENDEREÇO', 'BAIRRO', 'CIDADE', 'CEP', 'UF',
-           'CHAVE XML', 'E-MAIL', 'DESCONTO']
-_LARGURAS = [18.5, 33.1, 16.4, 19.1, 16.5, 27.6, 30.1, 13.5, 12.6, 9.1, 51.9, 30.6, 19.1]      # as do modelo
+           'CHAVE XML']
+_LARGURAS = [18.5, 33.1, 16.4, 19.1, 16.5, 27.6, 30.1, 13.5, 12.6, 9.1, 51.9]      # as do modelo
 _FMT_REAL = '_-"R$"\\ * #,##0.00_-;\\-"R$"\\ * #,##0.00_-;_-"R$"\\ * "-"??_-;_-@_-'
 
 
@@ -339,9 +340,9 @@ def resumo(linhas):
 
 # ── a planilha (layout da antecipação) ──────────────────────────────────────────────────────────────────
 def planilha(linhas):
-    """→ bytes do .xlsx no layout do modelo: aba Planilha1, as 13 colunas, cabeçalho em negrito centralizado.
+    """→ bytes do .xlsx no layout do modelo: aba Planilha1, as 11 colunas, cabeçalho em negrito centralizado.
     CNPJ, nº, CEP e chave como TEXTO (número perde o zero à esquerda e a chave de 44 dígitos vira notação
-    científica); vencimento como data; valor em reais. E-mail e desconto vazios."""
+    científica); vencimento como data; valor em reais."""
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font
     wb = Workbook()
@@ -355,13 +356,12 @@ def planilha(linhas):
     for l in linhas:
         venc = datetime.strptime(l['vencimento'], '%Y-%m-%d') if l.get('vencimento') else None
         ws.append([l['cnpj'], l['sacado'], str(l['cte'] or ''), venc, l['valor'], l['endereco'], l['bairro'],
-                   l['cidade'], l['cep'], l['uf'], l['chave'], None, None])
+                   l['cidade'], l['cep'], l['uf'], l['chave']])
         r = ws.max_row
-        for col in 'ABCFGHIJKL':
+        for col in 'ABCFGHIJK':
             ws[f'{col}{r}'].number_format = '@'
         ws[f'D{r}'].number_format = 'mm-dd-yy'          # o do modelo: o Excel mostra a data curta do Brasil
         ws[f'E{r}'].number_format = _FMT_REAL
-        ws[f'M{r}'].number_format = _FMT_REAL
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
