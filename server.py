@@ -2195,7 +2195,8 @@ def _antec_db(fn):
 
 def _antec_linhas(ini, fim, clientes, forcar=False):
     import antecipacao as ant
-    k = (ini.isoformat(), fim.isoformat(), tuple(sorted((r, c['desde']) for r, c in clientes.items())))
+    k = (ini.isoformat(), fim.isoformat(),
+         tuple(sorted((r, c['desde'], c.get('prazo'), c.get('prazo_tipo')) for r, c in clientes.items())))
     c = _ANTEC_CACHE.get(k)
     if c and not forcar and time.time() - c[0] < _ANTEC_CACHE_S:
         return c[1], c[2], c[3]
@@ -2277,7 +2278,8 @@ def api_antecipacao_clientes():
         por = session.get('nome') or session.get('username') or str(session.get('user_id') or '')
         try:
             if d.get('acao') == 'salvar':
-                r = _antec_db(lambda cur: ant.salvar_cliente(cur, d.get('raiz'), d.get('nome'), d.get('desde'), por))
+                r = _antec_db(lambda cur: ant.salvar_cliente(cur, d.get('raiz'), d.get('nome'), d.get('desde'), por,
+                                                             d.get('prazo'), d.get('prazo_tipo')))
             elif d.get('acao') == 'tirar':
                 r = _antec_db(lambda cur: ant.tirar_cliente(cur, d.get('raiz'), por))
             else:
@@ -2289,7 +2291,8 @@ def api_antecipacao_clientes():
         clientes, hist = _antec_db(lambda cur: (ant.ler_clientes(cur), ant.historico(cur)))
     except Exception as e:
         return jsonify({'ok': False, 'error': f'Não consegui ler a lista: {e}'}), 500
-    return jsonify({'ok': True, 'clientes': clientes, 'historico': hist})
+    return jsonify({'ok': True, 'clientes': clientes, 'historico': hist, 'prazo_tipos': ant.PRAZO_TIPOS,
+                    'prazo_padrao': {'prazo': ant.PRAZO_PADRAO[0], 'prazo_tipo': ant.PRAZO_PADRAO[1]}})
 
 
 @app.route('/api/antecipacao/tomadores')

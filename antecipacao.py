@@ -22,6 +22,7 @@ com a data de início — "a partir de amanhã vamos antecipar a Nestlé: marca 
 (`antecip_clientes`, com histórico em `antecip_clientes_hist`); o cliente é a raiz do CNPJ na régua do Faturamento
 (raiz + GRUPOS_ECONOMICOS). Cada CT-e só entra a partir da data de início do cliente dele.
 """
+import functools
 import io
 import re
 from datetime import date, datetime, timedelta
@@ -34,6 +35,12 @@ SEMENTE = {
     '14998371': ('J Macedo', date(2026, 12, 17)),
 }
 CLIENTES = {r: n for r, (n, _) in SEMENTE.items()}     # só para os testes e as funções puras: a tela lê o banco
+# A regra do vencimento (22/12/2026, usuário: "FINI, J Macedo, Doce Mineiro — 30 dias úteis"): prazo contado da
+# EMISSÃO do CT-e, em dias úteis ou corridos; 'fatura' = o vencimento da fatura no 441 (como era). Por cliente, na
+# aba Clientes da antecipação; cliente novo vem com o PADRÃO preenchido.
+PRAZO_TIPOS = {'uteis': 'dias úteis', 'corridos': 'dias corridos', 'fatura': 'o da fatura'}
+PRAZO_PADRAO = (30, 'uteis')
+PRAZO_SEMENTE = {'03594123': (30, 'uteis'), '22335392': (30, 'uteis'), '14998371': (30, 'uteis')}
 MAX_DIAS = 366                        # teto do período numa consulta
 SERIES_FORA = ('UDS',)                # serviço municipal (NFS-e): não tem CT-e nem chave
 
@@ -104,8 +111,47 @@ def _ctrc(v):
 
 
 def semente():
-    """A lista inicial no formato da tela: {raiz: {'nome', 'desde' (ISO)}}."""
-    return {r: {'nome': n, 'desde': d.isoformat()} for r, (n, d) in SEMENTE.items()}
+    """A lista inicial no formato da tela: {raiz: {'nome', 'desde' (ISO), 'prazo', 'prazo_tipo'}}."""
+    return {r: {'nome': n, 'desde': d.isoformat(), 'prazo': PRAZO_SEMENTE.get(r, (None, 'fatura'))[0],
+                'prazo_tipo': PRAZO_SEMENTE.get(r, (None, 'fatura'))[1]} for r, (n, d) in SEMENTE.items()}
+
+
+# ── o vencimento pela regra (22/12/2026) ─────────────────────────────────────────────────────────────────
+@functools.lru_cache(maxsize=32)
+def feriados(ano):
+    """Os feriados nacionais do ano (bancos fechados), os mesmos do calendário de pagamento (`calendario_pag.padrao`)
+    — sem as vésperas de Natal e Ano Novo, que lá são decisão de não PAGAR (dia útil para o vencimento)."""
+    import calendario_pag as cal
+    return frozenset(d for d, desc in cal.padrao(ano).items() if not desc.startswith('Véspera'))
+
+
+def dia_util(d):
+    return d.weekday() < 5 and d not in feriados(d.year)
+
+
+def somar_dias_uteis(d, n):
+    """`n` dias úteis depois de `d` (o dia seguinte é o 1º que conta)."""
+    while n > 0:
+        d += timedelta(days=1)
+        if dia_util(d):
+            n -= 1
+    return d
+
+
+def regra_texto(c):
+    c = c or {}
+    t = c.get('prazo_tipo') or 'fatura'
+    return PRAZO_TIPOS['fatura'] if t == 'fatura' or not c.get('prazo') else f"{c['prazo']} {PRAZO_TIPOS[t]} da emissão"
+
+
+def vencimento_regra(emissao, c):
+    """O vencimento pela regra do cliente (ISO) — None quando a regra é 'o da fatura' ou falta a emissão."""
+    t, n = (c or {}).get('prazo_tipo') or 'fatura', (c or {}).get('prazo')
+    e = _dia(emissao)
+    if t == 'fatura' or not n or not e:
+        return None
+    d = date.fromisoformat(e)
+    return (somar_dias_uteis(d, int(n)) if t == 'uteis' else d + timedelta(days=int(n))).isoformat()
 
 
 def _cli(clientes):
@@ -270,7 +316,9 @@ def montar(dados, clientes=None, grupos=None):
             'cte': numero_cte(c.get('chave'), c.get('cte')), 'chave': so_digitos(c.get('chave')),
             'valor': _num(c.get('valor')), 'fatura': (f or {}).get('fatura') or (nf or ''),
             'situacao_fatura': (f or {}).get('situacao') or ('sem fatura' if not nf else 'fatura fora do 441'),
-            'vencimento': (f or {}).get('venc'), **ender})
+            # 22/12/2026: o vencimento vem da regra do cliente (prazo da emissão); regra "o da fatura" = o do 441
+            'vencimento': vencimento_regra(c.get('emissao'), cli) or ((f or {}).get('venc') if (cli.get('prazo_tipo') or 'fatura') == 'fatura' else None),
+            'vencimento_fatura': (f or {}).get('venc'), 'regra': regra_texto(cli), **ender})
     linhas.sort(key=lambda l: (l['cliente'], l['emissao'] or '', l['cte'] or 0))
     return linhas, fora
 
@@ -282,8 +330,9 @@ def resumo(linhas):
         p['n'] += 1
         p['valor'] = round(p['valor'] + l['valor'], 2)
     return {'n': len(linhas), 'valor': round(sum(l['valor'] for l in linhas), 2),
-            'com_fatura': sum(1 for l in linhas if l['vencimento']),
-            'sem_fatura': sum(1 for l in linhas if not l['vencimento']),
+            'com_fatura': sum(1 for l in linhas if l['fatura']),
+            'sem_fatura': sum(1 for l in linhas if not l['fatura']),
+            'sem_vencimento': sum(1 for l in linhas if not l['vencimento']),
             'sem_cep': sum(1 for l in linhas if not l['cep']),
             'por_cliente': sorted(por.values(), key=lambda p: -p['valor'])}
 
@@ -319,8 +368,8 @@ def planilha(linhas):
 
 
 # ── a lista de clientes da antecipação (banco) — 22/12/2026 ──────────────────────────────────────────────
-# Uma linha por cliente (a raiz na régua do Faturamento), com a data de início; tirar da lista é ativo = false
-# (a linha fica, para o histórico). Toda mudança vai para o histórico com quem e quando.
+# Uma linha por cliente (a raiz na régua do Faturamento), com a data de início e a regra do vencimento; tirar da
+# lista é ativo = false (a linha fica, para o histórico). Toda mudança vai para o histórico com quem e quando.
 DDL = """
 CREATE TABLE IF NOT EXISTS antecip_clientes (
     raiz       VARCHAR(8) PRIMARY KEY,
@@ -341,34 +390,57 @@ CREATE TABLE IF NOT EXISTS antecip_clientes_hist (
 );
 CREATE INDEX IF NOT EXISTS ix_antecip_clientes_hist ON antecip_clientes_hist (em DESC);
 """
-ACOES = {'incluiu': 'incluiu', 'mudou': 'mudou a data', 'tirou': 'tirou da lista', 'semente': 'lista inicial'}
+# 22/12/2026: a regra do vencimento. Coluna nova (a tabela pode já existir sem ela): prazo NULL = "o da fatura".
+_COLS_REGRA = (('antecip_clientes', 'prazo', 'INTEGER'), ('antecip_clientes', 'prazo_tipo', 'VARCHAR(8)'),
+               ('antecip_clientes_hist', 'prazo', 'INTEGER'), ('antecip_clientes_hist', 'prazo_tipo', 'VARCHAR(8)'))
+ACOES = {'incluiu': 'incluiu', 'mudou': 'alterou', 'tirou': 'tirou da lista', 'semente': 'lista inicial'}
 
 
 def garantir(cur):
-    """Cria as tabelas e, na primeira vez (tabela e histórico vazios), grava a semente."""
+    """Cria as tabelas e, na primeira vez (tabela e histórico vazios), grava a semente. Tabela de antes da regra do
+    vencimento: cria as colunas e põe nos clientes da semente o prazo combinado (30 dias úteis)."""
     cur.execute(DDL)
+    cur.execute("SELECT column_name FROM information_schema.columns WHERE table_name = 'antecip_clientes' "
+                "AND column_name = 'prazo'")
+    sem_regra = cur.fetchone() is None
+    for tab, col, tipo in _COLS_REGRA:
+        cur.execute(f'ALTER TABLE {tab} ADD COLUMN IF NOT EXISTS {col} {tipo}')
+    if sem_regra:
+        for raiz, (n, t) in PRAZO_SEMENTE.items():
+            cur.execute("UPDATE antecip_clientes SET prazo = %s, prazo_tipo = %s WHERE raiz = %s AND prazo IS NULL",
+                        (n, t, raiz))
     cur.execute("SELECT (SELECT count(*) FROM antecip_clientes), (SELECT count(*) FROM antecip_clientes_hist)")
     n, h = cur.fetchone()
     if not n and not h:
         for raiz, (nome, desde) in SEMENTE.items():
-            cur.execute("INSERT INTO antecip_clientes (raiz, nome, desde, por) VALUES (%s, %s, %s, 'implantação')",
-                        (raiz, nome, desde))
-            cur.execute("INSERT INTO antecip_clientes_hist (raiz, nome, acao, desde, por) "
-                        "VALUES (%s, %s, 'semente', %s, 'implantação')", (raiz, nome, desde))
+            pz, pt = PRAZO_SEMENTE.get(raiz, (None, 'fatura'))
+            cur.execute("INSERT INTO antecip_clientes (raiz, nome, desde, prazo, prazo_tipo, por) "
+                        "VALUES (%s, %s, %s, %s, %s, 'implantação')", (raiz, nome, desde, pz, pt))
+            cur.execute("INSERT INTO antecip_clientes_hist (raiz, nome, acao, desde, prazo, prazo_tipo, por) "
+                        "VALUES (%s, %s, 'semente', %s, %s, %s, 'implantação')", (raiz, nome, desde, pz, pt))
 
 
 def ler_clientes(cur):
-    """{raiz: {'nome', 'desde' (ISO), 'por', 'em'}} — só os ativos."""
-    cur.execute("""SELECT raiz, nome, desde, por, to_char(em AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI')
+    """{raiz: {'nome', 'desde' (ISO), 'prazo', 'prazo_tipo', 'regra' (texto), 'por', 'em'}} — só os ativos."""
+    cur.execute("""SELECT raiz, nome, desde, prazo, prazo_tipo, por,
+                          to_char(em AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI')
                      FROM antecip_clientes WHERE ativo ORDER BY nome""")
-    return {r: {'nome': n, 'desde': d.isoformat(), 'por': p, 'em': e} for r, n, d, p, e in cur.fetchall()}
+    out = {}
+    for r, n, d, pz, pt, p, e in cur.fetchall():
+        c = {'nome': n, 'desde': d.isoformat(), 'prazo': pz, 'prazo_tipo': (pt or 'fatura') if pz else 'fatura',
+             'por': p, 'em': e}
+        c['regra'] = regra_texto(c)
+        out[r] = c
+    return out
 
 
 def historico(cur, limite=60):
-    cur.execute("""SELECT raiz, nome, acao, desde, por, to_char(em AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI')
+    cur.execute("""SELECT raiz, nome, acao, desde, prazo, prazo_tipo, por,
+                          to_char(em AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI')
                      FROM antecip_clientes_hist ORDER BY em DESC, id DESC LIMIT %s""", (limite,))
-    return [{'raiz': r, 'nome': n, 'acao': ACOES.get(a, a), 'desde': d.isoformat() if d else None, 'por': p, 'em': e}
-            for r, n, a, d, p, e in cur.fetchall()]
+    return [{'raiz': r, 'nome': n, 'acao': ACOES.get(a, a), 'desde': d.isoformat() if d else None,
+             'regra': regra_texto({'prazo': pz, 'prazo_tipo': pt}) if a != 'tirou' else None, 'por': p, 'em': e}
+            for r, n, a, d, pz, pt, p, e in cur.fetchall()]
 
 
 def _raiz_valida(raiz):
@@ -378,8 +450,25 @@ def _raiz_valida(raiz):
     return r
 
 
-def salvar_cliente(cur, raiz, nome, desde, por):
-    """Inclui o cliente na lista (ou volta com ele) ou muda a data de início. → 'incluiu' | 'mudou'."""
+def _regra_valida(prazo, prazo_tipo):
+    """→ (prazo, tipo); 'fatura' = (None, 'fatura')."""
+    t = prazo_tipo or PRAZO_PADRAO[1]
+    if t not in PRAZO_TIPOS:
+        raise ValueError('Escolha a regra do vencimento.')
+    if t == 'fatura':
+        return None, 'fatura'
+    try:
+        n = int(str(prazo).strip())
+    except (TypeError, ValueError):
+        raise ValueError('Informe o prazo do vencimento em dias.')
+    if not 1 <= n <= 365:
+        raise ValueError('O prazo do vencimento vai de 1 a 365 dias.')
+    return n, t
+
+
+def salvar_cliente(cur, raiz, nome, desde, por, prazo=PRAZO_PADRAO[0], prazo_tipo=PRAZO_PADRAO[1]):
+    """Inclui o cliente na lista (ou volta com ele) ou muda a data de início / a regra do vencimento.
+    → 'incluiu' | 'mudou' | 'igual'."""
     raiz = _raiz_valida(raiz)
     nome = _txt(nome)[:120]
     if not nome:
@@ -390,16 +479,20 @@ def salvar_cliente(cur, raiz, nome, desde, por):
         raise ValueError('Escolha a data de início.')
     if not date(2020, 1, 1) <= d <= date.today() + timedelta(days=366):
         raise ValueError('Data de início fora do razoável.')
-    cur.execute("SELECT ativo, desde, nome FROM antecip_clientes WHERE raiz = %s FOR UPDATE", (raiz,))
+    pz, pt = _regra_valida(prazo, prazo_tipo)
+    cur.execute("SELECT ativo, desde, nome, prazo, COALESCE(prazo_tipo, 'fatura') FROM antecip_clientes "
+                "WHERE raiz = %s FOR UPDATE", (raiz,))
     atual = cur.fetchone()
-    if atual and atual[0] and atual[1] == d and atual[2] == nome:
+    if atual and atual[0] and atual[1] == d and atual[2] == nome and atual[3] == pz and (atual[4] if atual[3] else 'fatura') == pt:
         return 'igual'
     acao = 'mudou' if atual and atual[0] else 'incluiu'
-    cur.execute("""INSERT INTO antecip_clientes (raiz, nome, desde, ativo, por, em) VALUES (%s, %s, %s, TRUE, %s, NOW())
-                   ON CONFLICT (raiz) DO UPDATE SET nome = EXCLUDED.nome, desde = EXCLUDED.desde, ativo = TRUE,
-                                                    por = EXCLUDED.por, em = NOW()""", (raiz, nome, d, por))
-    cur.execute("INSERT INTO antecip_clientes_hist (raiz, nome, acao, desde, por) VALUES (%s, %s, %s, %s, %s)",
-                (raiz, nome, acao, d, por))
+    cur.execute("""INSERT INTO antecip_clientes (raiz, nome, desde, prazo, prazo_tipo, ativo, por, em)
+                   VALUES (%s, %s, %s, %s, %s, TRUE, %s, NOW())
+                   ON CONFLICT (raiz) DO UPDATE SET nome = EXCLUDED.nome, desde = EXCLUDED.desde, prazo = EXCLUDED.prazo,
+                                                    prazo_tipo = EXCLUDED.prazo_tipo, ativo = TRUE,
+                                                    por = EXCLUDED.por, em = NOW()""", (raiz, nome, d, pz, pt, por))
+    cur.execute("INSERT INTO antecip_clientes_hist (raiz, nome, acao, desde, prazo, prazo_tipo, por) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s)", (raiz, nome, acao, d, pz, pt, por))
     return acao
 
 

@@ -117,7 +117,7 @@
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
   var S = { d: null, cli: '', fat: '', busca: '', lista: [] };
-  var FAT = [['', 'Todos'], ['com', 'Com vencimento'], ['sem', 'Sem fatura']];
+  var FAT = [['', 'Todos'], ['com', 'Com fatura'], ['sem', 'Sem fatura']];
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
     return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function dma(iso) { return iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4) : ''; }
@@ -159,8 +159,8 @@
     var q = S.busca.trim().toUpperCase(), q2 = q.replace(/[^A-Z0-9]/g, '');
     return S.d.linhas.filter(function (l) {
       if (S.cli && l.raiz !== S.cli) return false;
-      if (S.fat === 'com' && !l.vencimento) return false;
-      if (S.fat === 'sem' && l.vencimento) return false;
+      if (S.fat === 'com' && !l.fatura) return false;
+      if (S.fat === 'sem' && l.fatura) return false;
       if (!q) return true;
       if ([l.sacado, l.cidade, l.bairro, l.endereco, l.fatura].join(' ').toUpperCase().indexOf(q) >= 0) return true;
       return !!q2 && [String(l.cte || ''), l.ctrc.replace(/[^A-Z0-9]/g, ''), l.chave, String(l.fatura || '').replace(/\D/g, '')]
@@ -180,8 +180,8 @@
     var sv = lista.reduce(function (t, l) { return t + l.valor; }, 0);
     var h = '<div class="cards">' +
       card('CT-e no período', r.n, brl0(r.valor)) +
-      card('Com vencimento', r.com_fatura, 'já têm fatura no SSW', ' data-cfat="com"', S.fat === 'com') +
-      card('Sem fatura ainda', r.sem_fatura, 'saem sem a data de vencimento', ' data-cfat="sem"', S.fat === 'sem') +
+      card('Com fatura', r.com_fatura, 'já faturados no SSW', ' data-cfat="com"', S.fat === 'com') +
+      card('Sem fatura ainda', r.sem_fatura, r.sem_vencimento ? r.sem_vencimento + ' sem vencimento (regra "o da fatura")' : 'o vencimento vem da regra do cliente', ' data-cfat="sem"', S.fat === 'sem') +
       r.por_cliente.map(function (p) { var cl = d.clientes[p.raiz] || {}; return card(esc(p.cliente), p.n + ' <small style="font-size:.7rem;color:var(--text-dim)">CT-e</small>', brl0(p.valor) + (cl.desde ? ' · desde ' + dma(cl.desde) : ''), ' data-ccli="' + p.raiz + '"', S.cli === p.raiz); }).join('') +
       '</div>';
     h += '<p class="resumo-linha"><b>' + lista.length + '</b> CT-e na tela · <b>' + brl(sv) + '</b> — é isso que vai para a planilha</p>';
@@ -196,7 +196,7 @@
           var fat = l.fatura ? '<span class="mono">' + esc(l.fatura) + '</span> <span class="pill ' + l.situacao_fatura + '">' + esc(l.situacao_fatura) + '</span>' : '<span class="sem">sem fatura</span>';
           return '<tr><td class="mono">' + esc(l.ctrc) + '</td><td class="mono">' + dma(l.emissao) + '</td><td class="mono">' + esc(l.cnpj) + '</td>' +
             '<td class="txt" title="' + esc(l.sacado) + '">' + esc(l.sacado) + '</td><td class="mono">' + esc(l.cte) + '</td>' +
-            '<td class="mono">' + (l.vencimento ? dma(l.vencimento) : '<span class="sem">—</span>') + '</td><td class="n mono">' + brl(l.valor) + '</td><td>' + fat + '</td>' +
+            '<td class="mono" title="' + esc('Regra: ' + l.regra + (l.vencimento_fatura ? ' · vencimento da fatura: ' + dma(l.vencimento_fatura) : '')) + '">' + (l.vencimento ? dma(l.vencimento) : '<span class="sem">—</span>') + '<small style="display:block;font-size:.66rem;color:var(--text-dim);font-family:DM Sans">' + esc(l.regra) + '</small></td><td class="n mono">' + brl(l.valor) + '</td><td>' + fat + '</td>' +
             '<td class="txt" title="' + esc(l.endereco) + '">' + esc(l.endereco) + '</td><td class="txt">' + esc(l.bairro) + '</td><td>' + esc(l.cidade) + '</td>' +
             '<td class="mono">' + (l.cep ? esc(l.cep) : '<span class="sem" title="' + esc(l.origem_end) + '">sem CEP</span>') + '</td><td>' + esc(l.uf) + '</td><td class="mono">' + esc(l.chave) + '</td></tr>';
         }).join('') + '</tbody></table></div>';
@@ -205,7 +205,7 @@
     d.fora.forEach(function (f) { fora[f.motivo] = (fora[f.motivo] || 0) + 1; });
     var foraTxt = Object.keys(fora).map(function (k) { return fora[k] + ' ' + k; }).join(' · ');
     h += '<div class="rodape">Cada cliente entra a partir da data de início dele (aba Clientes da antecipação). ' +
-      'A planilha sai no layout da antecipação: CNPJ, sacado (o tomador), nº do CT-e, vencimento da fatura (vazio no CT-e ainda sem fatura), ' +
+      'A planilha sai no layout da antecipação: CNPJ, sacado (o tomador), nº do CT-e, vencimento pela regra do cliente (aba Clientes da antecipação), ' +
       'valor do CT-e, endereço de cobrança do cliente, chave do CT-e; e-mail e desconto vazios.' +
       (foraTxt ? '<br>Fora da lista: ' + esc(foraTxt) + '.' : '') + '</div>';
     $('vista').innerHTML = h;
@@ -242,6 +242,13 @@
   function isoLocal(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
   function amanha() { var d = new Date(); d.setDate(d.getDate() + 1); return isoLocal(d); }
   function tomRot(t) { return t.nome + ' — ' + raizFmt(t.raiz) + ' · ' + t.n + ' CT-e'; }
+  // a regra do vencimento: o prazo (dias) e o tipo (dias úteis · dias corridos · o da fatura)
+  function regraCampos(idP, idT, v) {
+    var tipos = C.d.prazo_tipos, t = (v && v.prazo_tipo) || 'fatura';
+    return '<input type="number" min="1" max="365" class="campo" style="width:70px" id="' + idP + '" value="' + (v && v.prazo ? v.prazo : '') + '"' + (t === 'fatura' ? ' disabled' : '') + '> ' +
+      '<select class="campo" id="' + idT + '" onchange="document.getElementById(\'' + idP + '\').disabled = this.value === \'fatura\'">' +
+      Object.keys(tipos).map(function (k) { return '<option value="' + k + '"' + (k === t ? ' selected' : '') + '>' + esc(tipos[k]) + (k === 'fatura' ? '' : ' da emissão') + '</option>'; }).join('') + '</select>';
+  }
   function aba(x) {
     C.aba = x;
     Array.prototype.forEach.call(document.querySelectorAll('[data-aba]'), function (b) { b.classList.toggle('on', b.dataset.aba === x); });
@@ -270,30 +277,31 @@
       '<div class="form-add"><input class="campo busca-cli" id="cliBusca" list="tomList" placeholder="' + (C.tom ? 'Buscar tomador pelo nome ou CNPJ' : 'Carregando os tomadores do SSW…') + '" autocomplete="off">' +
       '<datalist id="tomList">' + opts + '</datalist>' +
       '<label class="faint" style="font-size:.76rem;color:var(--text-dim)">a partir de <input type="date" class="campo" id="cliDesde" value="' + amanha() + '"></label>' +
+      '<label style="font-size:.76rem;color:var(--text-dim)">vencimento ' + regraCampos('cliPrazo', 'cliTipo', C.d.prazo_padrao) + '</label>' +
       '<button class="btn-sm primary" id="cliIncluir">Incluir</button><span class="erro-f" id="cliErro"></span></div></div>';
     h += '<div class="bloco"><h2>Na lista (' + rz.length + ')</h2>';
-    h += rz.length ? '<div class="tabela-box" style="max-height:none"><table class="dados"><thead><tr><th>Cliente</th><th>Raiz do CNPJ</th><th>A partir de</th><th>Última mudança</th><th></th></tr></thead><tbody>' +
+    h += rz.length ? '<div class="tabela-box" style="max-height:none"><table class="dados"><thead><tr><th>Cliente</th><th>Raiz do CNPJ</th><th>A partir de</th><th>Vencimento</th><th>Última mudança</th><th></th></tr></thead><tbody>' +
       rz.map(function (r) {
         var c = cl[r], ed = C.edit === r;
-        var acoes = ed ? '<span class="acoes"><input type="date" class="campo" id="cliNova" value="' + c.desde + '"><button class="btn-sm primary" data-cli-salvar="' + r + '">Salvar</button><button class="btn-sm" data-cli-cancelar>Cancelar</button></span>'
-          : '<span class="acoes"><button class="btn-sm" data-cli-editar="' + r + '">Mudar a data</button><button class="btn-sm" data-cli-tirar="' + r + '">Tirar da lista</button></span>';
-        return '<tr><td>' + esc(c.nome) + '</td><td class="mono">' + raizFmt(r) + '</td><td class="mono">' + dma(c.desde) + '</td>' +
+        var acoes = ed ? '<span class="acoes"><input type="date" class="campo" id="cliNova" value="' + c.desde + '">' + regraCampos('cliNovoPrazo', 'cliNovoTipo', c) + '<button class="btn-sm primary" data-cli-salvar="' + r + '">Salvar</button><button class="btn-sm" data-cli-cancelar>Cancelar</button></span>'
+          : '<span class="acoes"><button class="btn-sm" data-cli-editar="' + r + '">Alterar</button><button class="btn-sm" data-cli-tirar="' + r + '">Tirar da lista</button></span>';
+        return '<tr><td>' + esc(c.nome) + '</td><td class="mono">' + raizFmt(r) + '</td><td class="mono">' + dma(c.desde) + '</td><td>' + esc(c.regra) + '</td>' +
           '<td>' + esc(c.por || '—') + ' · ' + esc(c.em || '') + '</td><td>' + acoes + '</td></tr>';
       }).join('') + '</tbody></table></div>' : '<div class="vazio">Nenhum cliente na lista — a aba CT-e fica vazia até alguém incluir.</div>';
     h += '</div><div class="bloco"><h2>Histórico</h2><div class="hist">' + (C.d.historico.length ? C.d.historico.map(function (x) {
-      return esc(x.em) + ' · <b>' + esc(x.por || '?') + '</b> ' + esc(x.acao) + ': ' + esc(x.nome || raizFmt(x.raiz)) + (x.desde && x.acao !== 'tirou da lista' ? ' a partir de ' + dma(x.desde) : '');
+      return esc(x.em) + ' · <b>' + esc(x.por || '?') + '</b> ' + esc(x.acao) + ': ' + esc(x.nome || raizFmt(x.raiz)) + (x.desde && x.acao !== 'tirou da lista' ? ' a partir de ' + dma(x.desde) : '') + (x.regra ? ' · vencimento: ' + esc(x.regra) : '');
     }).join('<br>') : 'Sem mudanças ainda.') + '</div></div>';
     $('vClientes').innerHTML = h;
     $('cliIncluir').onclick = function () {
       var v = $('cliBusca').value.trim(), t = (C.tom || []).find(function (x) { return tomRot(x) === v; });
       if (!t) { $('cliErro').textContent = 'Escolha o tomador na lista que aparece ao digitar.'; return; }
-      salvarCliente({ acao: 'salvar', raiz: t.raiz, nome: t.nome, desde: $('cliDesde').value }, 'cliErro', t.nome + ' incluído a partir de ' + dma($('cliDesde').value));
+      salvarCliente({ acao: 'salvar', raiz: t.raiz, nome: t.nome, desde: $('cliDesde').value, prazo: $('cliPrazo').value, prazo_tipo: $('cliTipo').value }, 'cliErro', t.nome + ' incluído a partir de ' + dma($('cliDesde').value));
     };
     Array.prototype.forEach.call(document.querySelectorAll('[data-cli-editar]'), function (b) { b.onclick = function () { C.edit = b.dataset.cliEditar; desenharClientes(); }; });
     Array.prototype.forEach.call(document.querySelectorAll('[data-cli-cancelar]'), function (b) { b.onclick = function () { C.edit = null; desenharClientes(); }; });
     Array.prototype.forEach.call(document.querySelectorAll('[data-cli-salvar]'), function (b) { b.onclick = function () {
       var r = b.dataset.cliSalvar, c = cl[r];
-      salvarCliente({ acao: 'salvar', raiz: r, nome: c.nome, desde: $('cliNova').value }, null, c.nome + ': a partir de ' + dma($('cliNova').value));
+      salvarCliente({ acao: 'salvar', raiz: r, nome: c.nome, desde: $('cliNova').value, prazo: $('cliNovoPrazo').value, prazo_tipo: $('cliNovoTipo').value }, null, c.nome + ': alterado');
     }; });
     Array.prototype.forEach.call(document.querySelectorAll('[data-cli-tirar]'), function (b) { b.onclick = function () {
       var r = b.dataset.cliTirar;
