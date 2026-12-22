@@ -2194,14 +2194,18 @@ def _antec_db(fn):
 
 
 def _antec_linhas(ini, fim, clientes, forcar=False):
+    """As linhas do período + os CT-e importados da planilha (remendo de 22/12/2026), que entram em qualquer período."""
     import antecipacao as ant
+    avulsos = _antec_db(ant.ler_avulsos)
     k = (ini.isoformat(), fim.isoformat(),
-         tuple(sorted((r, c['desde'], c.get('prazo'), c.get('prazo_tipo')) for r, c in clientes.items())))
+         tuple(sorted((r, c['desde'], c.get('prazo'), c.get('prazo_tipo')) for r, c in clientes.items())),
+         tuple(sorted(avulsos.items())))
     c = _ANTEC_CACHE.get(k)
     if c and not forcar and time.time() - c[0] < _ANTEC_CACHE_S:
         return c[1], c[2], c[3]
-    dados = ant.buscar(_crm_dax_op, contabil_dax, ini, fim, clientes, GRUPOS_ECONOMICOS)     # a régua do Faturamento
-    linhas, fora = ant.montar(dados, clientes, GRUPOS_ECONOMICOS)
+    dados = ant.buscar(_crm_dax_op, contabil_dax, ini, fim, clientes, GRUPOS_ECONOMICOS,     # a régua do Faturamento
+                       extras=list(avulsos))
+    linhas, fora = ant.montar(dados, clientes, GRUPOS_ECONOMICOS, avulsos)
     lido = _dtm.datetime.now(_dtm.timezone(_dtm.timedelta(hours=-3))).strftime('%d/%m/%Y %H:%M')
     if len(_ANTEC_CACHE) > 20:
         _ANTEC_CACHE.clear()
@@ -2236,9 +2240,70 @@ def api_antecipacao():
         linhas, fora, lido = _antec_linhas(ini, fim, clientes, forcar=request.args.get('refresh') == '1')
     except Exception as e:
         return jsonify({'ok': False, 'error': f'Não consegui ler o SSW pelo Power BI: {e}'}), 500
+    st = _antec_db(ant.ler_status)          # 22/12/2026: Pendente / Enviado (cópia: as linhas do cache não mudam)
+    linhas = [dict(l, enviado=st.get(l['ctrc'], {}).get('enviado', False), status_por=st.get(l['ctrc'], {}).get('por'),
+                   status_em=st.get(l['ctrc'], {}).get('em')) for l in linhas]
     return jsonify({'ok': True, 'de': ini.isoformat(), 'ate': fim.isoformat(), 'linhas': linhas, 'fora': fora,
                     'resumo': ant.resumo(linhas), 'clientes': clientes, 'lido_em': lido,
-                    'desde_padrao': ant.inicio_padrao(clientes, fim).isoformat()})
+                    'desde_padrao': ant.inicio_padrao(clientes, fim).isoformat(),
+                    'admin': session.get('role') == 'admin'})
+
+
+def _antec_por():
+    return session.get('nome') or session.get('username') or str(session.get('user_id') or '')
+
+
+@app.route('/api/antecipacao/status', methods=['POST'])
+@page_required('antecipacao')
+def api_antecipacao_status():
+    """POST {ctrcs: [...], enviado: true|false} — o controle de quem manda para a antecipação (22/12/2026).
+    Não entra na planilha."""
+    import antecipacao as ant
+    d = request.get_json(silent=True) or {}
+    por = _antec_por()
+    try:
+        n = _antec_db(lambda cur: ant.marcar_status(cur, d.get('ctrcs'), d.get('enviado'), por))
+    except ValueError as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+    em = _dtm.datetime.now(_dtm.timezone(_dtm.timedelta(hours=-3))).strftime('%d/%m/%Y %H:%M')
+    return jsonify({'ok': True, 'mudou': n, 'por': por, 'em': em})
+
+
+@app.route('/api/antecipacao/importar', methods=['POST'])
+@admin_required
+def api_antecipacao_importar():
+    """O remendo de 22/12/2026 (só admin): sobe a planilha da antecipação montada à mão; cada CT-e é achado no 455
+    pelo CNPJ + nº e passa a aparecer no painel em qualquer período, com o vencimento da planilha (sem data: a regra).
+    Subir de novo não duplica (a chave é o CTRC)."""
+    import antecipacao as ant
+    f = request.files.get('arquivo')
+    if not f or not f.filename:
+        return jsonify({'ok': False, 'error': 'Escolha a planilha (.xlsx).'}), 400
+    conteudo = f.read(10 * 1024 * 1024 + 1)
+    if len(conteudo) > 10 * 1024 * 1024:
+        return jsonify({'ok': False, 'error': 'Arquivo grande demais (máximo 10 MB).'}), 400
+    try:
+        plan, erros = ant.ler_planilha(conteudo)
+        clientes = _antec_db(ant.ler_clientes)
+    except ValueError as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+    if not plan:
+        return jsonify({'ok': False, 'error': 'Nenhuma linha com CNPJ e nº do CT-e na planilha.', 'problemas': erros}), 400
+    raizes = sorted({r for p in plan for r in ant.raizes_dos_clientes({ant.cliente_da_raiz(p['raiz'], GRUPOS_ECONOMICOS): {}},
+                                                                       GRUPOS_ECONOMICOS)})
+    nums = sorted({p['cte'] for p in plan})
+    try:
+        achados = []
+        for i in range(0, len(nums), 300):
+            achados += _crm_dax_op(ant.dax_por_numero(raizes, nums[i:i + 300]))
+    except Exception as e:
+        return jsonify({'ok': False, 'error': f'Não consegui ler o SSW pelo Power BI: {e}'}), 500
+    casados, prob = ant.casar(plan, achados, GRUPOS_ECONOMICOS)
+    por, arquivo = _antec_por(), (f.filename or '')[:160]
+    cont, fora = _antec_db(lambda cur: ant.importar(cur, casados, clientes, por, arquivo))
+    _ANTEC_CACHE.clear()
+    return jsonify({'ok': True, 'linhas': len(plan), 'contagem': cont, 'problemas': erros + prob,
+                    'fora_lista': fora})
 
 
 @app.route('/api/antecipacao/xlsx', methods=['POST'])
@@ -2275,7 +2340,7 @@ def api_antecipacao_clientes():
     import antecipacao as ant
     if request.method == 'POST':
         d = request.get_json(silent=True) or {}
-        por = session.get('nome') or session.get('username') or str(session.get('user_id') or '')
+        por = _antec_por()
         try:
             if d.get('acao') == 'salvar':
                 r = _antec_db(lambda cur: ant.salvar_cliente(cur, d.get('raiz'), d.get('nome'), d.get('desde'), por,

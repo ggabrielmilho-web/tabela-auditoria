@@ -234,13 +234,40 @@ def dax_ctrcs(tabela, ctrcs):
             f'"ctrc", {t}[ctrc], "fatura", {t}[fatura])')
 
 
-def buscar(dax_op, dax_cont, ini, fim, clientes=None, grupos=None):
+def _sel_455(t):
+    return (f'"ctrc", {t}[serie_numero_ctrc], "cte", {t}[serie_numero_cte], "chave", {t}[chave_cte], '
+            f'"emissao", {t}[data_emissao], "cnpj", {t}[cnpj_pagador], "sacado", {t}[cliente_pagador], '
+            f'"valor", {t}[valor_frete], "doc", {t}[tipo_documento], "baixa", {t}[tipo_baixa], '
+            f'"end", {t}[endereco_pagador], "bairro", {t}[bairro_pagador], "cidade", {t}[cidade_pagador], '
+            f'"uf", {t}[uf_pagador]')
+
+
+def dax_por_ctrc(ctrcs):
+    """Os CT-e do 455 pelos CTRCs, sem olhar a data — os importados da planilha (remendo de 22/12/2026)."""
+    t = _T455
+    return f'EVALUATE SELECTCOLUMNS(FILTER({t}, {t}[serie_numero_ctrc] IN {_lista_dax(sorted(ctrcs))}), {_sel_455(t)})'
+
+
+def dax_por_numero(raizes, numeros):
+    """Os CT-e do 455 dos clientes pelo nº do CT-e (posições 26–34 da chave), sem olhar a data."""
+    t = _T455
+    nums = sorted({str(int(n)).zfill(9) for n in numeros})
+    return (f'EVALUATE SELECTCOLUMNS(FILTER({t}, LEFT({t}[cnpj_pagador], 8) IN {_lista_dax(sorted(raizes))} && '
+            f'MID({t}[chave_cte], 26, 9) IN {_lista_dax(nums)}), {_sel_455(t)})')
+
+
+def buscar(dax_op, dax_cont, ini, fim, clientes=None, grupos=None, extras=None):
     """Lê o BI: o 455 no dataset principal (`dax_op`) e o 441 no contábil (`dax_cont`). → dict cru.
-    `grupos` = GRUPOS_ECONOMICOS (raiz → raiz do grupo), a régua do Faturamento. Lista vazia: nada a ler."""
+    `grupos` = GRUPOS_ECONOMICOS (raiz → raiz do grupo), a régua do Faturamento. Lista vazia: nada a ler.
+    `extras` = CTRCs que entram fora do período (os importados da planilha: `antecip_avulsos`)."""
     raizes = raizes_dos_clientes(clientes, grupos)
     if not raizes:
         return {'ctes': [], 'abertas_ctrcs': [], 'pagas_ctrcs': [], 'abertas': [], 'pagas': []}
     ctes = dax_op(dax_ctes(ini, fim, raizes))
+    tem = {_ctrc(c.get('ctrc')) for c in ctes}
+    falta = sorted({_ctrc(x) for x in (extras or [])} - tem)
+    for i in range(0, len(falta), 400):
+        ctes += dax_op(dax_por_ctrc(falta[i:i + 400]))
     lista = sorted({_ctrc(c.get('ctrc')) for c in ctes if c.get('ctrc')})
     ab_ct = pg_ct = []
     if lista:
@@ -268,11 +295,15 @@ def fora_motivo(c):
     return None
 
 
-def montar(dados, clientes=None, grupos=None):
+def montar(dados, clientes=None, grupos=None, avulsos=None):
     """→ (linhas, fora). Uma linha por CT-e, na ordem: cliente, emissão, nº do CT-e. O cliente é o da régua
     do Faturamento (raiz + `grupos`); o CNPJ e o endereço são os da filial do CT-e. CT-e emitido antes da data de
-    início do cliente dele, ou de cliente que saiu da lista, não entra (nem na lista de fora)."""
+    início do cliente dele, ou de cliente que saiu da lista, não entra (nem na lista de fora).
+    `avulsos` = {ctrc: vencimento ISO ou None}, os importados da planilha: entram mesmo antes da data de início, e
+    o vencimento da planilha (quando tem) vale sobre a regra."""
     cl = _cli(clientes)
+    avulsos = avulsos or {}
+    vistos = set()
     # fatura → (vencimento, situação); a em aberto vale sobre a paga (pode ter sido prorrogada)
     fat = {}
     for tipo, chave in (('paga', 'pagas'), ('aberta', 'abertas')):
@@ -293,10 +324,14 @@ def montar(dados, clientes=None, grupos=None):
     for c in dados.get('ctes') or []:
         raiz_cli = cliente_da_raiz(so_digitos(c.get('cnpj')).zfill(14)[:8], grupos)
         cli = cl.get(raiz_cli)
-        if not cli or (cli.get('desde') and (_dia(c.get('emissao')) or '') < cli['desde']):
-            continue                      # cliente fora da lista, ou CT-e antes da data de início dele
-        mot = fora_motivo(c)
         ctrc = _ctrc(c.get('ctrc'))
+        if ctrc in vistos:
+            continue
+        av = ctrc in avulsos
+        if not cli or (not av and cli.get('desde') and (_dia(c.get('emissao')) or '') < cli['desde']):
+            continue                      # cliente fora da lista, ou CT-e antes da data de início dele
+        vistos.add(ctrc)
+        mot = fora_motivo(c)
         if mot:
             fora.append({'ctrc': ctrc, 'motivo': mot, 'sacado': _txt(c.get('sacado')), 'emissao': _dia(c.get('emissao'))})
             continue
@@ -319,7 +354,9 @@ def montar(dados, clientes=None, grupos=None):
             'situacao_fatura': (f or {}).get('situacao') or ('sem fatura' if not nf else 'fatura fora do 441'),
             # 22/12/2026: o vencimento vem da regra do cliente (prazo da emissão); regra "o da fatura" = o do 441
             'vencimento': vencimento_regra(c.get('emissao'), cli) or ((f or {}).get('venc') if (cli.get('prazo_tipo') or 'fatura') == 'fatura' else None),
-            'vencimento_fatura': (f or {}).get('venc'), 'regra': regra_texto(cli), **ender})
+            'vencimento_fatura': (f or {}).get('venc'), 'regra': regra_texto(cli), 'importado': av, **ender})
+        if av and avulsos[ctrc]:                         # remendo de 22/12/2026: a data da planilha manda
+            linhas[-1]['vencimento'], linhas[-1]['regra'] = avulsos[ctrc], 'da planilha importada'
     linhas.sort(key=lambda l: (l['cliente'], l['emissao'] or '', l['cte'] or 0))
     return linhas, fora
 
@@ -402,6 +439,7 @@ def garantir(cur):
     """Cria as tabelas e, na primeira vez (tabela e histórico vazios), grava a semente. Tabela de antes da regra do
     vencimento: cria as colunas e põe nos clientes da semente o prazo combinado (30 dias úteis)."""
     cur.execute(DDL)
+    cur.execute(DDL_REMENDO)                       # 22/12/2026: o remendo (CT-e importados) e o status
     cur.execute("SELECT column_name FROM information_schema.columns WHERE table_name = 'antecip_clientes' "
                 "AND column_name = 'prazo'")
     sem_regra = cur.fetchone() is None
@@ -507,6 +545,201 @@ def tirar_cliente(cur, raiz, por):
         raise ValueError('Esse cliente não está na lista.')
     cur.execute("INSERT INTO antecip_clientes_hist (raiz, nome, acao, desde, por) VALUES (%s, %s, 'tirou', %s, %s)",
                 (raiz, r[0], r[1], por))
+
+
+# ── o remendo: CT-e importados de uma planilha (22/12/2026) ──────────────────────────────────────────────
+# Pedido do usuário: no começo da antecipação já tinha uma planilha montada à mão, com CT-e emitidos antes da data
+# de início e vencimentos digitados. "Todos esses precisam estar no painel, e o que tiver data vai a data que está
+# ali, não a da regra — é só agora de início, depois segue normal." O admin sobe a planilha (o mesmo layout de 11
+# colunas); cada linha é achada no 455 pelo CNPJ (raiz) + nº do CT-e e guardada pelo CTRC — subir de novo não
+# duplica. Sem data na planilha: a regra do cliente. Os números ficam no banco (o repositório é público).
+#
+# O status (22/12/2026): Pendente (vermelho) / Enviado (verde), por CT-e, só para o controle de quem manda — não
+# sai na planilha. Guarda quem marcou e quando.
+DDL_REMENDO = """
+CREATE TABLE IF NOT EXISTS antecip_avulsos (
+    ctrc       VARCHAR(20) PRIMARY KEY,
+    raiz       VARCHAR(8) NOT NULL,
+    cte        INTEGER,
+    vencimento DATE,
+    arquivo    VARCHAR(160),
+    por        VARCHAR(80),
+    em         TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS antecip_status (
+    ctrc       VARCHAR(20) PRIMARY KEY,
+    enviado    BOOLEAN NOT NULL,
+    por        VARCHAR(80),
+    em         TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+"""
+_RE_CTRC = re.compile(r'^[A-Z0-9]{2,4}\d{6}-\d$')
+MAX_IMPORTAR = 3000
+
+
+def ler_avulsos(cur):
+    """{ctrc: vencimento ISO ou None} — os CT-e importados da planilha."""
+    cur.execute("SELECT ctrc, vencimento FROM antecip_avulsos")
+    return {c: (v.isoformat() if v else None) for c, v in cur.fetchall()}
+
+
+def ler_status(cur):
+    """{ctrc: {'enviado', 'por', 'em'}} — só quem já foi marcado; sem linha = pendente."""
+    cur.execute("""SELECT ctrc, enviado, por, to_char(em AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI')
+                     FROM antecip_status""")
+    return {c: {'enviado': bool(e), 'por': p, 'em': w} for c, e, p, w in cur.fetchall()}
+
+
+def marcar_status(cur, ctrcs, enviado, por):
+    """Marca os CT-e como enviados (True) ou pendentes (False). → quantos mudaram."""
+    if not isinstance(ctrcs, list) or not ctrcs or len(ctrcs) > 5000:
+        raise ValueError('Nenhum CT-e para marcar.')
+    lista = sorted({_ctrc(c) for c in ctrcs})
+    if any(not _RE_CTRC.match(c) for c in lista):
+        raise ValueError('CTRC inválido.')
+    if not isinstance(enviado, bool):
+        raise ValueError('Status inválido.')
+    n = 0
+    for c in lista:
+        cur.execute("""INSERT INTO antecip_status (ctrc, enviado, por, em) VALUES (%s, %s, %s, NOW())
+                       ON CONFLICT (ctrc) DO UPDATE SET enviado = EXCLUDED.enviado, por = EXCLUDED.por, em = NOW()
+                       WHERE antecip_status.enviado IS DISTINCT FROM EXCLUDED.enviado""", (c, enviado, por))
+        n += cur.rowcount
+    return n
+
+
+def _sem_acento(s):
+    import unicodedata
+    return ''.join(ch for ch in unicodedata.normalize('NFD', str(s or '')) if unicodedata.category(ch) != 'Mn').upper()
+
+
+def _data_planilha(v):
+    """A data da coluna DATA VENCIMENTO: data do Excel ou texto (dd/mm/aaaa, aaaa-mm-dd). Vazio → None."""
+    if v is None or str(v).strip() == '':
+        return None
+    if isinstance(v, datetime):
+        return v.date()
+    if isinstance(v, date):
+        return v
+    s = str(v).strip()
+    for fmt in ('%d/%m/%Y', '%d/%m/%y', '%Y-%m-%d', '%d-%m-%Y', '%m-%d-%y'):
+        try:
+            return datetime.strptime(s[:10], fmt).date()
+        except ValueError:
+            pass
+    raise ValueError(f'data "{s}" não reconhecida')
+
+
+def ler_planilha(conteudo):
+    """O .xlsx no layout da antecipação → [{'linha', 'cnpj', 'raiz', 'cte', 'venc' (date|None), 'valor'}], erros.
+    Acha as colunas pelo cabeçalho (CNPJ, NºDOCUMENTO, DATA VENCIMENTO, VALOR), em qualquer aba que as tenha."""
+    from openpyxl import load_workbook
+    try:
+        wb = load_workbook(io.BytesIO(conteudo), read_only=True, data_only=True)
+    except Exception:
+        raise ValueError('Não consegui abrir o arquivo — mande o .xlsx da planilha da antecipação.')
+    for ws in wb.worksheets:
+        linhas = ws.iter_rows(values_only=True)
+        cab = next(linhas, None) or ()
+        nomes = [re.sub(r'[^A-Z]', '', _sem_acento(c)) for c in cab]
+        col = {}
+        for i, n in enumerate(nomes):
+            if n == 'CNPJ':
+                col['cnpj'] = i
+            elif 'DOCUMENTO' in n:
+                col['cte'] = i
+            elif 'VENCIMENTO' in n:
+                col['venc'] = i
+            elif n == 'VALOR':
+                col['valor'] = i
+        if {'cnpj', 'cte'} <= set(col):
+            break
+    else:
+        raise ValueError('A planilha precisa das colunas CNPJ e NºDOCUMENTO (o layout da antecipação).')
+    out, erros = [], []
+    for k, r in enumerate(linhas, start=2):
+        pega = lambda c: r[col[c]] if c in col and col[c] < len(r) else None
+        if not any(v not in (None, '') for v in r):
+            continue
+        cn, doc = so_digitos(pega('cnpj')), so_digitos(str(pega('cte') or '').split('.')[0])
+        if len(cn) < 12 or not doc:
+            erros.append({'linha': k, 'motivo': 'sem CNPJ ou sem nº do CT-e'})
+            continue
+        try:
+            venc = _data_planilha(pega('venc'))
+        except ValueError as e:
+            erros.append({'linha': k, 'cte': int(doc), 'motivo': str(e)})
+            continue
+        out.append({'linha': k, 'cnpj': cn.zfill(14), 'raiz': cn.zfill(14)[:8], 'cte': int(doc), 'venc': venc,
+                    'valor': _num(pega('valor')) if pega('valor') not in (None, '') else None})
+        if len(out) > MAX_IMPORTAR:
+            raise ValueError(f'Planilha grande demais (máximo {MAX_IMPORTAR} linhas).')
+    return out, erros
+
+
+def casar(plan, achados, grupos=None):
+    """Cada linha da planilha → o CT-e do 455 (mesmo cliente na régua do Faturamento e mesmo nº). Mais de um
+    (séries diferentes): desempata pelo CNPJ da filial e pelo valor. → (casados, problemas)."""
+    por_num = {}
+    for c in achados:
+        n = numero_cte(c.get('chave'), c.get('cte'))
+        if n:
+            por_num.setdefault(n, []).append(c)
+    casados, prob = [], []
+    for p in plan:
+        cs = [c for c in por_num.get(p['cte'], [])
+              if cliente_da_raiz(so_digitos(c.get('cnpj')).zfill(14)[:8], grupos) == cliente_da_raiz(p['raiz'], grupos)]
+        if len(cs) > 1:
+            cs = [c for c in cs if so_digitos(c.get('cnpj')).zfill(14) == p['cnpj']] or cs
+        if len(cs) > 1 and p['valor'] is not None:
+            cs = [c for c in cs if abs(_num(c.get('valor')) - p['valor']) < 0.01] or cs
+        if not cs:
+            prob.append({'linha': p['linha'], 'cte': p['cte'], 'motivo': 'não achei esse CT-e no SSW para esse CNPJ'})
+        elif len(cs) > 1:
+            prob.append({'linha': p['linha'], 'cte': p['cte'],
+                         'motivo': 'mais de um CT-e com esse nº: ' + ', '.join(sorted(_ctrc(c.get('ctrc')) for c in cs))})
+        else:
+            c = cs[0]
+            casados.append({**p, 'ctrc': _ctrc(c.get('ctrc')), 'emissao': _dia(c.get('emissao')),
+                            'raiz_cli': cliente_da_raiz(p['raiz'], grupos)})
+    return casados, prob
+
+
+def importar(cur, casados, clientes, por, arquivo):
+    """Grava os CT-e casados em `antecip_avulsos` sem duplicar (a chave é o CTRC). → contagem por resultado:
+    'incluiu' · 'atualizou' (vencimento mudou) · 'ja_tinha' (já importado igual) · 'ja_no_painel' (o painel já
+    traz e o vencimento já é o mesmo) · 'fora_lista' (cliente não está na lista da antecipação)."""
+    cur.execute("SELECT ctrc, vencimento FROM antecip_avulsos")
+    atuais = dict(cur.fetchall())
+    cont = {'incluiu': 0, 'atualizou': 0, 'ja_tinha': 0, 'ja_no_painel': 0, 'fora_lista': 0}
+    fora, feitos = [], set()
+    for c in casados:
+        if c['ctrc'] in feitos:                 # a mesma linha duas vezes na planilha
+            cont['ja_tinha'] += 1
+            continue
+        feitos.add(c['ctrc'])
+        cli = clientes.get(c['raiz_cli'])
+        if not cli:
+            cont['fora_lista'] += 1
+            fora.append(c['cte'])
+            continue
+        venc = c['venc']
+        if c['ctrc'] in atuais:
+            if venc is None or atuais[c['ctrc']] == venc:
+                cont['ja_tinha'] += 1           # sem data na planilha não apaga a data que já estava
+                continue
+            cur.execute("UPDATE antecip_avulsos SET vencimento = %s, arquivo = %s, por = %s, em = NOW() WHERE ctrc = %s",
+                        (venc, arquivo, por, c['ctrc']))
+            cont['atualizou'] += 1
+            continue
+        no_painel = (c['emissao'] or '') >= (cli.get('desde') or '9')
+        if no_painel and (venc is None or venc.isoformat() == vencimento_regra(c['emissao'], cli)):
+            cont['ja_no_painel'] += 1
+            continue
+        cur.execute("INSERT INTO antecip_avulsos (ctrc, raiz, cte, vencimento, arquivo, por) VALUES (%s, %s, %s, %s, %s, %s)",
+                    (c['ctrc'], c['raiz_cli'], c['cte'], venc, arquivo, por))
+        cont['incluiu'] += 1
+    return cont, fora
 
 
 # ── os tomadores para a busca da aba Clientes ────────────────────────────────────────────────────────────

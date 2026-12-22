@@ -76,6 +76,15 @@
   .hist { font-size: .76rem; color: var(--text-dim); line-height: 1.7; }
   .hist b { color: var(--text); font-weight: 600; }
   table.dados td .acoes { display: inline-flex; gap: 6px; align-items: center; }
+  /* status Pendente / Enviado (22/12/2026) */
+  .st { padding: 3px 10px; border-radius: 999px; font: 700 .7rem 'DM Sans', sans-serif; cursor: pointer; border: 1px solid; min-width: 78px; }
+  .st.pend { color: var(--red-txt2); border-color: rgba(var(--red-rgb),.45); background: rgba(var(--red-rgb),.12); }
+  .st.env { color: var(--green-txt); border-color: rgba(var(--green-rgb),.45); background: rgba(var(--green-rgb),.12); }
+  .st:disabled { opacity: .5; cursor: default; }
+  .card.pend .v { color: var(--red-txt2); } .card.env .v { color: var(--green-txt); }
+  .pill.imp { color: var(--accent-txt); border-color: rgba(var(--accent-rgb),.4); margin-left: 5px; }
+  .aviso { padding: 12px 14px; border-radius: 10px; font-size: 0.8rem; margin-bottom: 14px; background: rgba(var(--accent-rgb),0.07); border: 1px solid rgba(var(--accent-rgb),0.3); line-height: 1.6; }
+  .aviso .fechar { float: right; background: none; border: 0; color: var(--text-dim); cursor: pointer; font-size: 1rem; }
 </style>
 </head>
 <body>
@@ -87,11 +96,14 @@
     </div>
     <div class="acoes-topo">
       <button class="btn-sm" id="btnAtualizar" title="Lê o SSW de novo pelo Power BI">↻ Atualizar</button>
+      <button class="btn-sm" id="btnImportar" hidden title="Só admin: sobe uma planilha da antecipação montada à mão — os CT-e dela passam a aparecer aqui, com o vencimento da planilha. Subir de novo não duplica.">⬆ Importar planilha</button>
+      <input type="file" id="arqImportar" accept=".xlsx" hidden>
       <button class="btn-sm primary" id="btnPlanilha" disabled title="Baixa a planilha da antecipação com os CT-e que estão na tela">⬇ Planilha da antecipação</button>
       <span data-nav-menu data-nav-style="btn-anchor" data-nav-active="antecipacao"></span>
     </div>
   </div>
   <div id="erro" class="erro" hidden></div>
+  <div id="avisoImp" class="aviso" hidden></div>
   <nav class="abas" role="tablist">
     <button class="on" data-aba="ctes" role="tab">CT-e <span id="nCtes">·</span></button>
     <button data-aba="clientes" role="tab" title="Quem antecipa e a partir de quando">Clientes da antecipação <span id="nCli">·</span></button>
@@ -103,6 +115,8 @@
     <label>até <input type="date" class="campo" id="ate"></label>
     <span class="sep"></span>
     <span id="filtrosCli"></span>
+    <span class="sep"></span>
+    <span id="filtrosSt"></span>
     <input class="campo busca" id="busca" type="search" placeholder="Buscar CT-e, CTRC, fatura, cidade ou chave">
   </div>
   <div id="vista"><div class="carregando"><div class="spinner"></div></div></div>
@@ -114,7 +128,8 @@
 (function () {
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
-  var S = { d: null, cli: '', busca: '', lista: [] };
+  var S = { d: null, cli: '', st: '', busca: '', lista: [] };
+  var ST = { '': 'Todos', pend: 'Pendentes', env: 'Enviados' };
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
     return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function dma(iso) { return iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4) : ''; }
@@ -137,6 +152,7 @@
         if (!j.ok) { erro(j.error || 'Não deu para carregar.'); $('vista').innerHTML = ''; return; }
         S.d = j; $('de').value = j.de; $('ate').value = j.ate;
         if (S.cli && !j.clientes[S.cli]) S.cli = '';
+        $('btnImportar').hidden = !j.admin;
         filtros(); desenhar();
       })
       .catch(function (e) { erro('Não deu para carregar: ' + e.message); $('vista').innerHTML = ''; });
@@ -148,12 +164,15 @@
       h += ' <button class="filtro' + (S.cli === r ? ' on' : '') + '" data-cli="' + r + '" title="A partir de ' + dma(c[r].desde) + '">' + esc(c[r].nome) + '</button>'; });
     $('filtrosCli').innerHTML = h;
     Array.prototype.forEach.call(document.querySelectorAll('[data-cli]'), function (b) { b.onclick = function () { S.cli = b.dataset.cli; filtros(); desenhar(); }; });
+    $('filtrosSt').innerHTML = Object.keys(ST).map(function (k) { return '<button class="filtro' + (S.st === k ? ' on' : '') + '" data-st="' + k + '">' + ST[k] + '</button>'; }).join(' ');
+    Array.prototype.forEach.call(document.querySelectorAll('[data-st]'), function (b) { b.onclick = function () { S.st = b.dataset.st; filtros(); desenhar(); }; });
   }
 
   function filtrar() {
     var q = S.busca.trim().toUpperCase(), q2 = q.replace(/[^A-Z0-9]/g, '');
     return S.d.linhas.filter(function (l) {
       if (S.cli && l.raiz !== S.cli) return false;
+      if (S.st && (S.st === 'env') !== !!l.enviado) return false;
       if (!q) return true;
       if ([l.sacado, l.cidade, l.bairro, l.endereco, l.fatura].join(' ').toUpperCase().indexOf(q) >= 0) return true;
       return !!q2 && [String(l.cte || ''), l.ctrc.replace(/[^A-Z0-9]/g, ''), l.chave, String(l.fatura || '').replace(/\D/g, '')]
@@ -168,23 +187,35 @@
   function desenhar() {
     var d = S.d, r = d.resumo, lista = filtrar();
     S.lista = lista;
-    $('meta').textContent = 'CT-e emitidos de ' + dma(d.de) + ' a ' + dma(d.ate) + ' · lido do SSW (Power BI) às ' + d.lido_em;
+    var nImp0 = d.linhas.filter(function (l) { return l.importado; }).length;
+    $('meta').textContent = 'CT-e emitidos de ' + dma(d.de) + ' a ' + dma(d.ate) + (nImp0 ? ' + ' + nImp0 + ' da planilha importada (em qualquer período)' : '') + ' · lido do SSW (Power BI) às ' + d.lido_em;
     $('nCtes').textContent = r.n; $('nCli').textContent = Object.keys(d.clientes).length;
     var sv = lista.reduce(function (t, l) { return t + l.valor; }, 0);
+    // pendentes × enviados: do cliente escolhido (ou de todos), sem olhar o filtro de status
+    var base = d.linhas.filter(function (l) { return !S.cli || l.raiz === S.cli; }), pe = { n: 0, v: 0 }, en = { n: 0, v: 0 };
+    base.forEach(function (l) { var x = l.enviado ? en : pe; x.n++; x.v += l.valor; });
+    var nImp = d.linhas.filter(function (l) { return l.importado; }).length;
     var h = '<div class="cards">' +
-      card('CT-e no período', r.n, brl0(r.valor)) +
+      card('CT-e no painel', r.n, brl0(r.valor) + (nImp ? ' · ' + nImp + ' da planilha importada' : '')) +
+      card('Pendentes', pe.n, brl0(pe.v) + ' a enviar', ' data-cst="pend"', S.st === 'pend').replace('class="card', 'class="card pend') +
+      card('Enviados', en.n, brl0(en.v), ' data-cst="env"', S.st === 'env').replace('class="card', 'class="card env') +
       r.por_cliente.map(function (p) { var cl = d.clientes[p.raiz] || {}; return card(esc(p.cliente), p.n + ' <small style="font-size:.7rem;color:var(--text-dim)">CT-e</small>', brl0(p.valor) + (cl.desde ? ' · desde ' + dma(cl.desde) : ''), ' data-ccli="' + p.raiz + '"', S.cli === p.raiz); }).join('') +
       '</div>';
-    h += '<p class="resumo-linha"><b>' + lista.length + '</b> CT-e na tela · <b>' + brl(sv) + '</b> — é isso que vai para a planilha</p>';
+    var nPend = lista.filter(function (l) { return !l.enviado; }).length;
+    h += '<p class="resumo-linha"><b>' + lista.length + '</b> CT-e na tela · <b>' + brl(sv) + '</b> — é isso que vai para a planilha' +
+      (nPend ? ' · <button class="btn-sm" id="btnMarcarTela" style="padding:3px 10px;font-size:.74rem" title="Marca como Enviado todos os CT-e que estão na tela agora">✓ Marcar os ' + nPend + ' pendentes da tela como enviados</button>' : '') + '</p>';
     if (!lista.length) {
       h += '<div class="vazio">' + (d.linhas.length ? 'Nenhum CT-e com esse filtro.'
         : (Object.keys(d.clientes).length ? 'Nenhum CT-e dos clientes da antecipação emitido no período (cada cliente entra a partir da data de início dele).'
           : 'A lista de clientes da antecipação está vazia — inclua na aba Clientes da antecipação.')) + '</div>';
     } else {
-      h += '<div class="tabela-box"><table class="dados"><thead><tr><th>CTRC</th><th>Emissão</th><th>CNPJ</th><th>Sacado</th><th>Nº documento</th>' +
+      h += '<div class="tabela-box"><table class="dados"><thead><tr><th title="Só para o controle de quem manda — não vai na planilha">Status</th><th>CTRC</th><th>Emissão</th><th>CNPJ</th><th>Sacado</th><th>Nº documento</th>' +
         '<th>Vencimento</th><th class="n">Valor</th><th>Endereço</th><th>Bairro</th><th>Cidade</th><th>CEP</th><th>UF</th><th>Chave XML</th></tr></thead><tbody>' +
         lista.map(function (l) {
-          return '<tr><td class="mono">' + esc(l.ctrc) + '</td><td class="mono">' + dma(l.emissao) + '</td><td class="mono">' + esc(l.cnpj) + '</td>' +
+          var stTit = l.enviado ? 'Enviado' + (l.status_por ? ' — marcado por ' + l.status_por + ' em ' + l.status_em : '') + '. Clique para voltar a Pendente.'
+            : 'Pendente' + (l.status_por ? ' — voltou por ' + l.status_por + ' em ' + l.status_em : '') + '. Clique quando enviar.';
+          return '<tr><td><button class="st ' + (l.enviado ? 'env' : 'pend') + '" data-stc="' + esc(l.ctrc) + '" title="' + esc(stTit) + '">' + (l.enviado ? 'Enviado' : 'Pendente') + '</button></td>' +
+            '<td class="mono">' + esc(l.ctrc) + (l.importado ? '<span class="pill imp" title="Veio da planilha importada (entra fora do período)">planilha</span>' : '') + '</td><td class="mono">' + dma(l.emissao) + '</td><td class="mono">' + esc(l.cnpj) + '</td>' +
             '<td class="txt" title="' + esc(l.sacado) + '">' + esc(l.sacado) + '</td><td class="mono">' + esc(l.cte) + '</td>' +
             '<td class="mono" title="' + esc('Regra: ' + l.regra + (l.fatura ? ' · fatura ' + l.fatura + ' (' + l.situacao_fatura + ')' + (l.vencimento_fatura ? ', vence ' + dma(l.vencimento_fatura) : '') : ' · sem fatura')) + '">' + (l.vencimento ? dma(l.vencimento) : '<span class="sem">—</span>') + '<small style="display:block;font-size:.66rem;color:var(--text-dim);font-family:DM Sans">' + esc(l.regra) + '</small></td><td class="n mono">' + brl(l.valor) + '</td>' +
             '<td class="txt" title="' + esc(l.endereco) + '">' + esc(l.endereco) + '</td><td class="txt">' + esc(l.bairro) + '</td><td>' + esc(l.cidade) + '</td>' +
@@ -201,6 +232,16 @@
     $('vista').innerHTML = h;
     $('btnPlanilha').disabled = !lista.length;
     Array.prototype.forEach.call(document.querySelectorAll('[data-ccli]'), function (b) { b.onclick = function () { S.cli = S.cli === b.dataset.ccli ? '' : b.dataset.ccli; filtros(); desenhar(); }; });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-cst]'), function (b) { b.onclick = function () { S.st = S.st === b.dataset.cst ? '' : b.dataset.cst; filtros(); desenhar(); }; });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-stc]'), function (b) { b.onclick = function () {
+      var l = S.d.linhas.find(function (x) { return x.ctrc === b.dataset.stc; });
+      if (l) marcar([l.ctrc], !l.enviado, b);
+    }; });
+    if ($('btnMarcarTela')) $('btnMarcarTela').onclick = function () {
+      var p = S.lista.filter(function (l) { return !l.enviado; });
+      if (p.length && confirm('Marcar ' + p.length + ' CT-e (' + brl(p.reduce(function (t, l) { return t + l.valor; }, 0)) + ') como ENVIADOS?'))
+        marcar(p.map(function (l) { return l.ctrc; }), true, $('btnMarcarTela'));
+    };
     if (window.TabelaLarga && TabelaLarga.atualizar) TabelaLarga.atualizar();
   }
 
@@ -225,6 +266,48 @@
       .then(function () { b.disabled = !S.lista.length; });
   }
 
+  // ── status Pendente / Enviado (22/12/2026): só controle, não vai na planilha ──
+  function marcar(ctrcs, enviado, botao) {
+    if (botao) botao.disabled = true;
+    fetch('/api/antecipacao/status', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ctrcs: ctrcs, enviado: enviado }) })
+      .then(function (r) { return r.json().catch(function () { return { ok: false, error: 'HTTP ' + r.status }; }); })
+      .then(function (j) {
+        if (!j.ok) { toast(j.error || 'Não deu para gravar o status.', true); if (botao) botao.disabled = false; return; }
+        var set = {}; ctrcs.forEach(function (c) { set[c] = 1; });
+        S.d.linhas.forEach(function (l) { if (set[l.ctrc]) { l.enviado = enviado; l.status_por = j.por; l.status_em = j.em; } });
+        desenhar();
+        if (ctrcs.length > 1) toast(ctrcs.length + ' CT-e marcados como ' + (enviado ? 'enviados' : 'pendentes'));
+      })
+      .catch(function (e) { toast('Não deu para gravar o status: ' + e.message, true); if (botao) botao.disabled = false; });
+  }
+
+  // ── importar planilha (remendo de 22/12/2026, só admin) ──
+  function importar(arq) {
+    var b = $('btnImportar'), fd = new FormData();
+    fd.append('arquivo', arq);
+    b.disabled = true; b.textContent = 'Importando…';
+    fetch('/api/antecipacao/importar', { method: 'POST', credentials: 'same-origin', body: fd })
+      .then(function (r) { return r.json().catch(function () { return { ok: false, error: 'HTTP ' + r.status }; }); })
+      .then(function (j) {
+        var c = j.contagem || {}, pr = j.problemas || [];
+        var h = '<button class="fechar" title="Fechar">×</button><b>' + (j.ok ? 'Planilha importada: ' + esc(arq.name) : 'Não importei: ' + esc(j.error || '')) + '</b>';
+        if (j.ok) h += '<br>' + j.linhas + ' linhas · <b>' + c.incluiu + '</b> CT-e novos no painel' +
+          (c.atualizou ? ' · ' + c.atualizou + ' com o vencimento atualizado' : '') +
+          (c.ja_tinha ? ' · ' + c.ja_tinha + ' já tinham sido importados (não duplicou)' : '') +
+          (c.ja_no_painel ? ' · ' + c.ja_no_painel + ' já estavam no painel com o mesmo vencimento' : '') +
+          (c.fora_lista ? ' · ' + c.fora_lista + ' de cliente fora da lista da antecipação (não entraram)' : '');
+        if (pr.length) h += '<br>Não entraram (' + pr.length + '): ' + pr.slice(0, 40).map(function (p) { return 'linha ' + p.linha + (p.cte ? ' (CT-e ' + p.cte + ')' : '') + ' — ' + esc(p.motivo); }).join(' · ') + (pr.length > 40 ? ' …' : '');
+        $('avisoImp').innerHTML = h; $('avisoImp').hidden = false;
+        $('avisoImp').querySelector('.fechar').onclick = function () { $('avisoImp').hidden = true; };
+        if (j.ok) carregar(true);
+      })
+      .catch(function (e) { toast('Não deu para importar: ' + e.message, true); })
+      .then(function () { b.disabled = false; b.textContent = '⬆ Importar planilha'; $('arqImportar').value = ''; });
+  }
+  $('btnImportar').onclick = function () { $('arqImportar').click(); };
+  $('arqImportar').onchange = function () { if (this.files[0]) importar(this.files[0]); };
+
   // ── aba Clientes da antecipação (22/12/2026): quem antecipa e a partir de quando ──
   var C = { d: null, tom: null, edit: null, aba: 'ctes' };
   function raizFmt(r) { return r ? r.slice(0, 2) + '.' + r.slice(2, 5) + '.' + r.slice(5, 8) : ''; }
@@ -243,6 +326,7 @@
     Array.prototype.forEach.call(document.querySelectorAll('[data-aba]'), function (b) { b.classList.toggle('on', b.dataset.aba === x); });
     $('vCtes').hidden = x !== 'ctes'; $('vClientes').hidden = x !== 'clientes';
     $('btnPlanilha').hidden = x !== 'ctes';
+    $('btnImportar').hidden = x !== 'ctes' || !(S.d && S.d.admin);
     if (x === 'clientes') carregarClientes();
     else if (window.TabelaLarga && TabelaLarga.atualizar) TabelaLarga.atualizar();
   }
