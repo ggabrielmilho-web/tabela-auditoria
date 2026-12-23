@@ -7774,6 +7774,17 @@ def _custo_frota_por_cavalo(token, meses_set, cadastro, fat_por_placa=None):
     for p, lst in _fills.items():
         lst.sort()
         km_hod[p] = _km_hodometro([h for _, h in lst])
+    # Km/L pela conta da aba Consumo (23/12/2026): trecho a trecho, km e litros do MESMO trecho (CAIS + cartão).
+    # A conta acima soma só o km que tem hodômetro e divide por TODO o diesel — o lote da bomba quase não tem
+    # hodômetro, então saía ~1,4 km/L contra ~2,4 real. Frota fica com o km e os litros do consumo; placa
+    # fora da frota mantém o KM Abast antigo e fica sem Km/L.
+    try:
+        kml_consumo = _consumo.km_litros(set(fat_por_placa), meses_l)
+    except Exception as e:
+        kml_consumo = {}
+        print(f'⚠️  Veículos: km/L do consumo indisponível ({e})')
+    for p, (km_c, _lt) in kml_consumo.items():
+        km_hod[p] = km_c
 
     pessoal_por_placa, pessoal_diag = _pessoal_por_cavalo(token, meses_set, cadastro, fat_por_placa)
     pessoal_total = pessoal_diag.get('pessoal_total', 0.0)
@@ -7795,6 +7806,7 @@ def _custo_frota_por_cavalo(token, meses_set, cadastro, fat_por_placa=None):
             'combustivel': round(c.get('diesel', 0.0), 2),
             'litros': round(c.get('litros', 0.0), 1),
             'km_hodometro': round(km_hod.get(p, 0.0), 0),
+            'litros_kml': round(kml_consumo.get(p, (0, 0))[1], 1),   # litros dos trechos do km/L (aba Consumo)
             'arla': round(c.get('arla', 0.0), 2),
             'litros_arla': round(c.get('litros_arla', 0.0), 1),
             'pessoal': pessoal_por_placa.get(p, 0.0),
@@ -8589,11 +8601,20 @@ def api_veiculos_detalhe():
             out['abastecimentos'] = ab
             # consumo real pelo km do hodômetro (mesmo método do 1º nível)
             litros_diesel = sum(float(r.get('litros') or 0) for r in ab if 'ARLA' not in str(r.get('produto') or '').upper())
-            km_hod = _km_hodometro([float(r.get('hodometro') or 0) for r in ab])
+            # km/L pela conta da aba Consumo (23/12/2026) — ver _custo_frota_por_cavalo. Fora da frota: sem km/L.
+            try:
+                if dim == 'cavalo':
+                    _kl = _consumo.km_litros(grafias, meses_comp).values()
+                    km_hod, lt_kml = sum(k for k, _ in _kl), sum(l for _, l in _kl)
+                else:
+                    km_hod, lt_kml = _consumo.km_litros_motorista(valor, meses_comp)
+            except Exception as e:
+                km_hod, lt_kml = 0.0, 0.0
+                print(f'⚠️  Veículos: km/L do consumo indisponível ({e})')
             out['consumo'] = {
                 'km_hodometro': round(km_hod, 0),
                 'litros_diesel': round(litros_diesel, 1),
-                'km_por_litro': round(km_hod / litros_diesel, 2) if litros_diesel and km_hod else 0,
+                'km_por_litro': round(km_hod / lt_kml, 2) if lt_kml and km_hod else 0,
                 'gasto': round(sum(float(r.get('valor') or 0) for r in ab), 2),
             }
 

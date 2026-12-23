@@ -379,7 +379,7 @@ def montar(vc_rows, cais_rows, cad_rows, hoje=None, agrupar_nomes=None):
         'regra': {'limite_salto_km': LIMITE_SALTO_KM, 'atencao_pct': int(100 * ATENCAO_PCT),
                   'alerta_pct': int(100 * ALERTA_PCT), 'alerta_min_l': ALERTA_MIN_L, 'min_trechos_motorista': MIN_TRECHOS_MOTORISTA},
         '_interno': {'trechos': todos, 'cais': [dict(a, p=p) for p, abs_ in por_placa.items() for a in abs_ if a['fonte'] == 'cais'],
-                     'placas': list(frota)},
+                     'placas': list(frota), 'rep': rep},
     }
 
 
@@ -514,16 +514,48 @@ def _cache(chave, gerar):
     return v
 
 
+_FONTE = {}
+
+
+def dados():
+    """O resultado da aba (cache de `_TTL`). Precisa do `registrar` antes: é ele que diz de onde ler."""
+    dax_rows, agrupar_nomes = _FONTE['dax_rows'], _FONTE.get('agrupar_nomes')
+
+    def gerar():
+        q = consultas(INICIO_DADOS)
+        return montar(dax_rows(q['vc']), dax_rows(q['cais']), dax_rows(q['cad']), agrupar_nomes=agrupar_nomes)
+    return _cache('dados', gerar)
+
+
+def km_litros(placas, meses):
+    """{placa Mercosul: (km, litros)} dos trechos que FECHAM nos `meses` ('AAAA-MM') — a conta da aba, para a aba
+    Veículos (23/12/2026). Placa fora da frota (carreteiro, agregado) não entra: não tem km/L medido aqui."""
+    alvo, ms, out = {pl.mercosul(p) for p in placas}, set(meses), {}
+    for t in dados()['_interno']['trechos']:
+        if t['p'] in alvo and _mes(t['t1']) in ms:
+            km, lt = out.get(t['p'], (0.0, 0.0))
+            out[t['p']] = (km + t['km'], lt + t['litros'])
+    return out
+
+
+def km_litros_motorista(nome, meses):
+    """(km, litros) dos trechos fechados nos `meses` pelo motorista — com o mesmo agrupamento de grafias da aba
+    (o nome do cartão e o da bomba vêm escritos de jeitos diferentes). (0, 0) se não achar."""
+    d = dados()['_interno']
+    n = _nome(nome)
+    alvo = d['rep'].get(n, n)
+    km = lt = 0.0
+    for t in d['trechos']:
+        if t['mot'] == alvo and _mes(t['t1']) in set(meses):
+            km += t['km']; lt += t['litros']
+    return km, lt
+
+
 def registrar(app, page_required, dax_rows, get_db, agrupar_nomes=None):
     """Liga /consumo, /api/consumo e /api/consumo/gps. `dax_rows(q)` devolve as linhas limpas do dataset principal;
     `agrupar_nomes` junta as grafias do motorista (o da Jornada)."""
     from flask import jsonify, request, send_from_directory
-
-    def dados():
-        def gerar():
-            q = consultas(INICIO_DADOS)
-            return montar(dax_rows(q['vc']), dax_rows(q['cais']), dax_rows(q['cad']), agrupar_nomes=agrupar_nomes)
-        return _cache('dados', gerar)
+    _FONTE.update(dax_rows=dax_rows, agrupar_nomes=agrupar_nomes)
 
     @app.route('/consumo')
     @page_required('consumo')

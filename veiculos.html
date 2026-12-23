@@ -408,7 +408,7 @@ async function carregar() {
       r.resultado_frota = (r.faturamento || 0) - r.custo_frota;
       r.margem_frota = r.faturamento ? r.resultado_frota / r.faturamento : 0;
       r.rsl = r.litros ? r.combustivel / r.litros : 0;          // R$/L (diesel)
-      r.kml = r.litros ? (r.km_hodometro || 0) / r.litros : 0;  // Km/L pelo km do abastecimento (hodômetro)
+      r.kml = r.litros_kml ? (r.km_hodometro || 0) / r.litros_kml : 0;  // Km/L da aba Consumo (trecho a trecho); fora da frota, sem
     });
     // derivadas da carreta (manutenção carreta)
     if (DADOS.custos_carreta) (DADOS.rows || []).forEach(r => {
@@ -471,7 +471,7 @@ const ccTot = t => CC_COMP.map(c => `<td>${fmtBRL(t[c.k])}</td>`).join('');
 
 function totais(arr) {
   const t = { faturamento: 0, pagamento: 0, km: 0, viagens: 0, vale_pedagio: 0, retencao: 0, pedagio: 0, combustivel: 0, litros: 0, arla: 0,
-              pessoal: 0, manut_cavalo: 0, seguro: 0, rastreador: 0, pneu: 0, manut_carreta: 0, tres_s: 0, km_hodometro: 0, financiamento: 0,
+              pessoal: 0, manut_cavalo: 0, seguro: 0, rastreador: 0, pneu: 0, manut_carreta: 0, tres_s: 0, km_hodometro: 0, km_kml: 0, litros_kml: 0, financiamento: 0,
               custo_cavalo: 0, custo_carreta: 0, frete_terceiros: 0, rec_frota: 0, rec_agregado: 0, rec_carreteiro: 0,
               km_vazio: 0, pernas_vazias: 0 };
   arr.forEach(r => {
@@ -480,6 +480,7 @@ function totais(arr) {
     t.pedagio += r.pedagio || 0; t.combustivel += r.combustivel || 0; t.litros += r.litros || 0; t.arla += r.arla || 0;
     t.pessoal += r.pessoal || 0; t.manut_cavalo += r.manut_cavalo || 0; t.seguro += r.seguro || 0; t.rastreador += r.rastreador || 0; t.pneu += r.pneu || 0; t.manut_carreta += r.manut_carreta || 0; t.tres_s += r.tres_s || 0;
     t.km_hodometro += r.km_hodometro || 0; t.financiamento += r.financiamento || 0;
+    if (r.litros_kml) { t.km_kml += r.km_hodometro || 0; t.litros_kml += r.litros_kml; }
     t.km_vazio += r.km_vazio || 0; t.pernas_vazias += r.pernas_vazias || 0;
     t.custo_cavalo += r.custo_cavalo || 0; t.custo_carreta += r.custo_carreta || 0; t.frete_terceiros += r.frete_terceiros || 0;
     t.rec_frota += r.rec_frota || 0; t.rec_agregado += r.rec_agregado || 0; t.rec_carreteiro += r.rec_carreteiro || 0;
@@ -497,7 +498,7 @@ function totais(arr) {
   t.resultado_frota = t.faturamento - t.custo_frota;
   t.margem_frota = t.faturamento ? t.resultado_frota / t.faturamento : 0;
   t.rsl = t.litros ? t.combustivel / t.litros : 0;
-  t.kml = t.litros ? t.km_hodometro / t.litros : 0;   // km/L pelo km do abastecimento (hodômetro)
+  t.kml = t.litros_kml ? t.km_kml / t.litros_kml : 0;   // Σ km ÷ Σ litros dos trechos (aba Consumo), só quem tem km/L
   t.resultado_carreta = t.faturamento - t.frete_total - t.manut_carreta - t.pneu - t.financiamento - t.tres_s;
   t.margem_carreta = t.faturamento ? t.resultado_carreta / t.faturamento : 0;
   // Cliente: custo de frota total (cavalo+carreta) e resultado/margem
