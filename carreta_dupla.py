@@ -12,9 +12,10 @@ calar o alerta):
     24 h uma da outra, MENOS quando
       * um dos dois está CANCELADO no SSW (80 dos 129 pares de 25/10–22/12 eram cancelamento/reemissão), ou
       * o 1º já tinha CHEGADA (encerrado) antes de o 2º sair (35 dos 129).
-    Mesmo cavalo também alerta ("qualquer carreta"), com o rótulo, para o Luiz separar rápido.
-    Simulado em 25/10–22/12 (1.232 manifestos): 14 alertas em 8,3 semanas, 5 com cavalo diferente
-    (inclui os dois pares de 24 h do print do Luiz).
+      * os dois manifestos têm o MESMO cavalo (23/12/2026: o Luiz recebeu um par de mesmo cavalo e lembrou
+        que o combinado era só a carreta — cavalo igual é manifesto da mesma viagem ou local, não placa errada).
+    Simulado em 25/10–22/12 (1.232 manifestos): 5 alertas em 8,3 semanas (inclui os dois pares de 24 h do
+    print do Luiz).
 
 DE ONDE VEM. O relatório 200 do SSW (`'public manifestos_200'`, mesma rodada do 916), que traz saída,
 chegada, situação (CHEGOU / EM TRANSITO / CANCELADO) e as duas carretas. Horários do SSW = Brasília.
@@ -145,10 +146,12 @@ def detectar(mans, janela_h=JANELA_H):
                     continue
                 if a['chegada'] is not None and a['chegada'] <= b['saida']:
                     continue
+                if pl.mercosul(a['cavalo']) == pl.mercosul(b['cavalo']):
+                    continue                       # mesmo cavalo: não é placa de carreta errada (Luiz, 23/12)
                 carreta = next((c for c in b['carretas'] if pl.mercosul(c) == chave), chave)
                 pares.append({'chave': f"{_norm(a['manifesto'])}|{_norm(b['manifesto'])}|{chave}",
                               'carreta': carreta, 'a': a, 'b': b, 'horas': horas,
-                              'mesmo_cavalo': pl.mercosul(a['cavalo']) == pl.mercosul(b['cavalo'])})
+                              'mesmo_cavalo': False})
     pares.sort(key=lambda p: p['b']['saida'])
     return pares
 
@@ -180,7 +183,7 @@ def _linha_manifesto(n, m, outro_saida=None):
 
 
 def texto_par(p):
-    cab = f"*{p['carreta']}* · {'mesmo cavalo' if p['mesmo_cavalo'] else 'CAVALO DIFERENTE'} · {p['horas']:.0f} h entre as saídas"
+    cab = f"*{p['carreta']}* · {p['horas']:.0f} h entre as saídas"
     return '\n'.join([cab, _linha_manifesto(1, p['a'], p['b']['saida']), _linha_manifesto(2, p['b'])])
 
 
@@ -188,7 +191,8 @@ def mensagem_de(textos):
     """A mensagem do WhatsApp a partir dos textos de cada par (`texto_par`, guardado na tabela)."""
     n = len(textos)
     cab = (f"🚛 *Carreta em dois manifestos* — {n} caso{'s' if n > 1 else ''}\n"
-           f"Mesma carreta em manifestos com até {JANELA_H:.0f} h de diferença, sem cancelamento e sem chegada do 1º. "
+           f"Mesma carreta com cavalos diferentes em manifestos com até {JANELA_H:.0f} h de diferença, "
+           "sem cancelamento e sem chegada do 1º. "
            "Confira se a placa está certa.")
     corpo = list(textos[:MAX_PARES_MSG])
     if n > MAX_PARES_MSG:
@@ -359,8 +363,7 @@ def _dry_run(dias):
     from server import get_token
     mans, desde = ler(get_token(), dias)
     pares = detectar(mans)
-    print(f'{len(mans)} manifestos desde {desde:%d/%m} · {len(pares)} par(es) · '
-          f'{sum(not p["mesmo_cavalo"] for p in pares)} com cavalo diferente\n')
+    print(f'{len(mans)} manifestos desde {desde:%d/%m} · {len(pares)} par(es)\n')
     if pares:
         print(mensagem(pares))
 
