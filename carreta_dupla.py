@@ -170,9 +170,14 @@ def _cidade(s):
     return f'{cidade.title()}/{uf.upper()}' if cidade else s.title()
 
 
-def _linha_manifesto(n, m, outro_saida=None):
+def _linha_manifesto(n, m, chave, outro_saida=None):
+    """Cavalo e carreta por extenso: a placa do cavalo muda entre os dois manifestos e, sem o rótulo, parecia
+    que era a carreta que não batia (Gabriel, 23/12). A carreta sai como está NESTE manifesto (a grafia pode
+    ser a antiga num e a Mercosul no outro)."""
+    carreta = next((c for c in m['carretas'] if pl.mercosul(c) == chave), chave)
     txt = (f"{n}º {m['manifesto']} · saída {_f(m['saida'])}\n"
-           f"   {m['cavalo'] or '—'} · {m['motorista'] or '—'}\n"
+           f"   Carreta {carreta} · Cavalo {m['cavalo'] or '—'}\n"
+           f"   {m['motorista'] or '—'}\n"
            f"   {_cidade(m['origem'])} → {_cidade(m['destino'])}")
     if outro_saida is not None:
         if m['chegada'] is None:
@@ -183,8 +188,9 @@ def _linha_manifesto(n, m, outro_saida=None):
 
 
 def texto_par(p):
-    cab = f"*{p['carreta']}* · {p['horas']:.0f} h entre as saídas"
-    return '\n'.join([cab, _linha_manifesto(1, p['a'], p['b']['saida']), _linha_manifesto(2, p['b'])])
+    chave = p['chave'].rsplit('|', 1)[1]
+    cab = f"*Carreta {p['carreta']}* · {p['horas']:.0f} h entre as saídas"
+    return '\n'.join([cab, _linha_manifesto(1, p['a'], chave, p['b']['saida']), _linha_manifesto(2, p['b'], chave)])
 
 
 def mensagem_de(textos):
