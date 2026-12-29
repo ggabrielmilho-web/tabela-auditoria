@@ -354,6 +354,7 @@
         if (t) {
           var resumo = a.resumo[s.id];
           if (resumo) h += '<div class="msg">' + esc(resumo) + (s.id === 'rhid' && a.beneficios.rhid && a.beneficios.rhid.horario ? ' · ' + esc(a.beneficios.rhid.horario) : '') + (s.id === 'rhid' && a.beneficios.rhid && a.beneficios.rhid.gestor ? ' · gestor ' + esc(a.beneficios.rhid.gestor) : '') + '</div>';
+          if (t.gestor_pendente) h += '<div class="msg">Gestor do ponto ' + esc(t.gestor_pendente) + ': esperando o robô do servidor gravar (leva alguns segundos com ele online).</div>';
           if (t.mensagem) h += '<div class="msg' + (t.estado === 'erro' ? ' ruim' : '') + '">' + esc(t.mensagem) + '</div>';
           if (t.estado === 'conferir') h += '<div class="msg">O robô clicou no botão final, mas a tela não confirmou do jeito esperado. Confira no portal e marque como conferido.</div>';
           var dv = (t.detalhe && t.detalhe.divergencias) || [];
@@ -534,10 +535,11 @@
         var ls = (S.geral && S.geral.lideres_rhid) || [], gv = b.gestor || '';
         if (gv && ls.indexOf(gv) < 0) ls = ls.concat([gv]);
         h += '<div style="margin-top:6px">' + (ls.length
-          ? '<select data-gestor' + dis + '><option value="">Gestor do ponto (quem recebe as ocorrências)…</option>' +
+          ? '<select data-gestor><option value="">Gestor do ponto (quem recebe as ocorrências)…</option>' +
             ls.map(function (x) { return '<option value="' + esc(x) + '"' + (x === gv ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('') + '</select>'
-          : '<input data-gestor placeholder="Gestor do ponto (nome como está na lista de líderes)" value="' + esc(gv) + '"' + dis + '>' +
-            '<div class="ajuda">A lista dos gestores aparece aqui quando o robô do servidor conectar.</div>') + '</div>';
+          : '<input data-gestor placeholder="Gestor do ponto (nome como está na lista de líderes)" value="' + esc(gv) + '">' +
+            '<div class="ajuda">A lista dos gestores aparece aqui quando o robô do servidor conectar.</div>') +
+          (travado ? '<div class="ajuda">O gestor pode ser escolhido ou trocado mesmo com o ponto já feito.</div>' : '') + '</div>';
       }
       return h + '</div></label>';
     }).join('') + (r.inclusao ? '<div class="ajuda" style="margin-top:8px">Data de inclusão nos planos hoje: <b class="mono">' + esc(r.inclusao) + '</b> (até o dia 19 entra no mês seguinte; depois, no outro).</div>' : '');
@@ -593,23 +595,28 @@
           });
         });
         $('btnEnviar').disabled = !!j.pendencias.length;
-        $('btnEnviar').textContent = e.enviado ? 'Salvar e mandar o que falta aos robôs' : 'Enviar para os robôs';
+        $('btnEnviar').textContent = e.enviado && !faltaRobo().length ? 'Salvar' : e.enviado ? 'Salvar e mandar o que falta aos robôs' : 'Enviar para os robôs';
         if (ja === true) desenharBens();
       });
     }, ja === true ? 0 : 350);
   }
+  // benefícios marcados que ainda não estão no portal = o que os robôs vão mesmo fazer
+  function faltaRobo() {
+    var por = {}; (S.ed.tarefas || []).forEach(function (t) { por[t.sistema] = t.estado; });
+    return S.sistemas.filter(function (s) { return S.ed.beneficios[s.id].adere && por[s.id] !== 'feito' && por[s.id] !== 'conferir'; });
+  }
   function gravar(enviar) {
     var e = S.ed, b1 = $('btnEnviar'), b2 = $('btnRascunho');
     if (enviar) {
-      var marc = S.sistemas.filter(function (s) { return e.beneficios[s.id].adere; }).map(function (s) { return s.nome; });
-      if (!confirm('Mandar ' + (e.dados.nome || 'o funcionário') + ' para os robôs?\n\nVão cadastrar e enviar em: ' + marc.join(', ') + '.')) return;
+      var marc = faltaRobo().map(function (s) { return s.nome; });
+      if (marc.length && !confirm('Mandar ' + (e.dados.nome || 'o funcionário') + ' para os robôs?\n\nVão cadastrar e enviar em: ' + marc.join(', ') + '.')) return;
     }
     b1.disabled = b2.disabled = true;
     postJson('/api/rh/admissoes', { id: e.id, dados: e.dados, onvio: e.onvio, beneficios: e.beneficios, arquivo: e.arquivo, enviar: enviar }).then(function (j) {
       b2.disabled = false;
       if (j.id) e.id = j.id;
       if (!j.ok) { toast(j.error || 'Não deu para salvar.', true); conferir(); return; }
-      toast(enviar ? 'Enviado. Acompanhe na lista.' : 'Rascunho salvo.');
+      toast(enviar ? (marc.length ? 'Enviado. Acompanhe na lista.' : 'Salvo.') : 'Rascunho salvo.');
       var id = e.id; sairEditor(); carregarLista().then(function () { abrir(id); });
     });
   }

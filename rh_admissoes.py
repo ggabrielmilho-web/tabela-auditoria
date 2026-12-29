@@ -122,6 +122,12 @@ CREATE TABLE IF NOT EXISTS rh_tarefa_log (
     mensagem    TEXT,
     quem        TEXT
 );
+CREATE TABLE IF NOT EXISTS rh_gestor_pendente (   -- 29/12/2026: gestor escolhido/trocado com o Ponto já feito
+    tarefa_id   INTEGER PRIMARY KEY REFERENCES rh_tarefa (id) ON DELETE CASCADE,
+    gestor      TEXT NOT NULL,
+    anterior    TEXT NOT NULL DEFAULT '',    -- de quem a matrícula sai ('' = não tinha gestor)
+    em          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 CREATE TABLE IF NOT EXISTS rh_config (
     chave       TEXT PRIMARY KEY,            -- worker_visto | horarios_rhid
     valor       JSONB,
@@ -397,8 +403,13 @@ def obter(cur, aid: int, hoje: date):
         for t in cur.fetchall():
             hist.setdefault(t[0], []).append({"em": _iso(t[1]), "estado": t[2], "estado_nome": ESTADOS.get(t[2], t[2]),
                                               "mensagem": t[3], "quem": t[4]})
+    pend = {}
+    if ids:
+        cur.execute("SELECT tarefa_id, gestor FROM rh_gestor_pendente WHERE tarefa_id = ANY(%s)", (ids,))
+        pend = dict(cur.fetchall())
     for t in tar:
         t["historico"] = hist.get(t["id"], [])
+        t["gestor_pendente"] = pend.get(t["id"], "")
     dados, ben = r[3] or {}, r[5] or {}
     return {"id": r[0], "cpf": r[1], "nome": r[2], "dados": dados, "onvio": r[4], "beneficios": ben,
             "arquivo": r[6], "criado_em": _iso(r[7]), "criado_por": r[8], "atualizado_em": _iso(r[9]),
@@ -421,14 +432,20 @@ def salvar(cur, aid, dados, onvio, beneficios, arquivo, usuario, enviar: bool):
     import json
     dados, beneficios = limpar_dados(dados), limpar_beneficios(beneficios)
     if aid:
-        cur.execute("SELECT 1 FROM rh_admissao WHERE id = %s FOR UPDATE", (aid,))
-        if not cur.fetchone():
+        cur.execute("SELECT beneficios FROM rh_admissao WHERE id = %s FOR UPDATE", (aid,))
+        r = cur.fetchone()
+        if not r:
             return None, "Admissão não encontrada."
+        gestor_antes = ((r[0] or {}).get("rhid") or {}).get("gestor") or ""
         cur.execute("SELECT sistema, estado FROM rh_tarefa WHERE admissao_id = %s", (aid,))
         tar = dict(cur.fetchall())
         ocupado = [NOME_SISTEMA[s] for s, e in tar.items() if e in ("rodando", "aguardando_codigo")]
         if ocupado:
             return None, f"O robô está trabalhando nesta admissão ({', '.join(ocupado)}). Espere terminar."
+        if tar.get("rhid") in ("feito", "conferir"):
+            erro = _pedir_gestor(cur, aid, dados, beneficios["rhid"], gestor_antes, usuario)
+            if erro:
+                return None, erro
         cur.execute("""UPDATE rh_admissao SET cpf=%s, nome=%s, dados=%s, beneficios=%s,
                          onvio=COALESCE(%s, onvio), arquivo=COALESCE(%s, arquivo),
                          atualizado_em=NOW(), atualizado_por=%s WHERE id=%s""",
@@ -466,6 +483,25 @@ def salvar(cur, aid, dados, onvio, beneficios, arquivo, usuario, enviar: bool):
     cur.execute("UPDATE rh_admissao SET enviado_em=COALESCE(enviado_em, NOW()), enviado_por=COALESCE(enviado_por, %s) "
                 "WHERE id=%s", (usuario, aid))
     return aid, None
+
+
+def _pedir_gestor(cur, aid, dados, rhid, antes, usuario):
+    """O Ponto já foi feito e a RH escolheu (ou trocou) o gestor: o worker só mexe no lideres.json, sem abrir o
+    RHID — repetir a tarefa poderia cadastrar a pessoa duas vezes. Devolve o motivo quando não dá."""
+    gestor = rhid.get("gestor") or ""
+    if gestor == antes:
+        return None
+    if not gestor:
+        return "O Ponto já está feito: escolha outro gestor em vez de deixar em branco."
+    if not dados.get("matricula"):
+        return "Preencha a matrícula (bloco Contrato): é por ela que o gestor recebe as ocorrências."
+    cur.execute("SELECT id, estado FROM rh_tarefa WHERE admissao_id=%s AND sistema='rhid'", (aid,))
+    tid, estado = cur.fetchone()
+    # trocou de novo antes de o robô gravar: o 'anterior' que vale é o primeiro (o que está no servidor)
+    cur.execute("""INSERT INTO rh_gestor_pendente (tarefa_id, gestor, anterior) VALUES (%s,%s,%s)
+                   ON CONFLICT (tarefa_id) DO UPDATE SET gestor=EXCLUDED.gestor, em=NOW()""", (tid, gestor, antes))
+    log_tarefa(cur, tid, estado, f"gestor do ponto: {gestor}" + (f" (era {antes})" if antes else ""), usuario)
+    return None
 
 
 def excluir(cur, aid):
@@ -603,7 +639,36 @@ def gravar_lideres(cur, nomes) -> bool:
 def robo_proxima(cur, corpo: dict) -> dict:
     """Rota do worker: grava a lista de líderes, se veio, e entrega a próxima tarefa."""
     ok = gravar_lideres(cur, (corpo or {}).get("lideres_rhid"))
-    return {"tarefa": proxima(cur), "lideres_ok": ok}
+    for g in (corpo or {}).get("gestores_feitos") or []:
+        _gestor_gravado(cur, g)
+    tarefa = proxima(cur)
+    cur.execute("""SELECT p.tarefa_id, p.gestor, p.anterior, a.dados->>'matricula' FROM rh_gestor_pendente p
+                   JOIN rh_tarefa t ON t.id = p.tarefa_id JOIN rh_admissao a ON a.id = t.admissao_id
+                   ORDER BY p.em""")
+    gestores = [{"tarefa_id": r[0], "gestor": r[1], "anterior": r[2], "matricula": r[3] or ""} for r in cur.fetchall()]
+    return {"tarefa": tarefa, "lideres_ok": ok, "gestores": gestores}
+
+
+def _gestor_gravado(cur, g):
+    """O worker respondeu um pedido de rh_gestor_pendente: {tarefa_id, gestor, ok, mensagem}."""
+    import json
+    tid, gestor, deu = int(g.get("tarefa_id") or 0), str(g.get("gestor") or ""), bool(g.get("ok"))
+    cur.execute("SELECT gestor, anterior FROM rh_gestor_pendente WHERE tarefa_id=%s FOR UPDATE", (tid,))
+    r = cur.fetchone()
+    if not r:
+        return  # resposta repetida
+    if r[0] != gestor:  # a RH trocou de novo enquanto o robô gravava: o pedido novo continua na fila
+        if deu:
+            cur.execute("UPDATE rh_gestor_pendente SET anterior=%s WHERE tarefa_id=%s", (gestor, tid))
+        return
+    cur.execute("DELETE FROM rh_gestor_pendente WHERE tarefa_id=%s", (tid,))
+    msg = str(g.get("mensagem") or "")[:500]
+    cur.execute("UPDATE rh_tarefa SET mensagem=%s, atualizado_em=NOW() WHERE id=%s RETURNING admissao_id, estado", (msg, tid))
+    aid, estado = cur.fetchone()
+    log_tarefa(cur, tid, estado, msg, "robô")
+    if not deu:  # volta ao que está no servidor, para a tela não mostrar um gestor que não recebe
+        cur.execute("UPDATE rh_admissao SET beneficios=jsonb_set(beneficios, '{rhid,gestor}', %s::jsonb) WHERE id=%s",
+                    (json.dumps(r[1]), aid))
 
 
 def proxima(cur):
