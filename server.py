@@ -3549,7 +3549,8 @@ def api_rh_robo_proxima():
     neg = _rh_robo_autorizado()
     if neg:
         return neg
-    return jsonify({'ok': True, 'tarefa': _rh_db(rh.proxima)})
+    corpo = request.get_json(silent=True) or {}  # 21/12/2026: o worker manda os nomes dos líderes do ponto
+    return jsonify({'ok': True, **_rh_db(lambda cur: rh.robo_proxima(cur, corpo))})
 
 
 @app.route('/api/rh/robo/estado', methods=['POST'])

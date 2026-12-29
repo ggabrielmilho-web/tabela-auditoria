@@ -244,6 +244,7 @@ def limpar_beneficios(b: dict) -> dict:
         out[k] = {"adere": bool(v.get("adere"))}
         if k == "rhid":
             out[k]["horario"] = str(v.get("horario") or "").strip()
+            out[k]["gestor"] = str(v.get("gestor") or "").strip()[:120]  # 21/12/2026: quem recebe as ocorrências do ponto
     return out
 
 
@@ -273,6 +274,8 @@ def pendencias(d: dict, b: dict) -> list:
         falta("data_admissao", "Admissão em branco", ["rhid", "hapvida", "odonto"])
     if not (b.get("rhid") or {}).get("horario"):
         falta("horario", "Escolha o horário do ponto", ["rhid"])
+    if not (b.get("rhid") or {}).get("gestor"):
+        falta("gestor", "Escolha o gestor do ponto (quem recebe as ocorrências)", ["rhid"])
     for k, rot in (("data_nascimento", "Nascimento"), ("sexo", "Sexo"), ("nome_mae", "Nome da mãe"),
                    ("cep", "CEP"), ("logradouro", "Logradouro"), ("cidade", "Cidade"), ("uf", "UF")):
         if not d.get(k):
@@ -333,6 +336,7 @@ def para_robo(d: dict, b: dict, sistema: str) -> dict:
     f["dependentes"] = [dict(x) for x in d.get("dependentes") or []]
     if sistema == "rhid":
         f["horario"] = (b.get("rhid") or {}).get("horario", "")
+        f["gestor"] = (b.get("rhid") or {}).get("gestor", "")
     if sistema == "flash" and f.get("email"):
         f["celular"] = ""  # RH: com e-mail, o celular fica vazio
     return f
@@ -534,6 +538,7 @@ def situacao_geral(cur) -> dict:
     """Para o topo da tela: o worker está vivo? há código esperando? horários do RHID."""
     _, visto = config(cur, "worker_visto")
     horarios, _ = config(cur, "horarios_rhid")
+    lideres, _ = config(cur, "lideres_rhid")
     cur.execute("""SELECT t.id, a.nome, t.codigo_pedido_em, t.codigo IS NOT NULL FROM rh_tarefa t
                    JOIN rh_admissao a ON a.id = t.admissao_id WHERE t.estado = 'aguardando_codigo'
                    ORDER BY t.codigo_pedido_em""")
@@ -542,7 +547,8 @@ def situacao_geral(cur) -> dict:
     cont = dict(cur.fetchall())
     seg = int((_agora() - visto).total_seconds()) if visto else None
     return {"worker_visto_s": seg, "worker_online": seg is not None and seg < 120, "codigos": cods,
-            "contagem": cont, "horarios_rhid": horarios or []}
+            "contagem": cont, "horarios_rhid": horarios or [],
+            "lideres_rhid": lideres or []}
 
 
 # ─────────────────────────────────────────────────────────────── robô (worker do SLTBL-10)
@@ -583,6 +589,21 @@ def soltar_abandonadas(cur):
                    RETURNING id""", (RODANDO_MAX, CODIGO_MAX))
     for (tid,) in cur.fetchall():
         log_tarefa(cur, tid, "erro", "robô parou sem responder", "sistema")
+
+
+def gravar_lideres(cur, nomes) -> bool:
+    """Nomes dos líderes do lideres.json do SLTBL-10 (21/12/2026): a lista do 'Gestor do ponto' na admissão.
+    Só os nomes: telefone e e-mail ficam no servidor da Rizza."""
+    if not isinstance(nomes, list):
+        return False
+    gravar_config(cur, "lideres_rhid", [str(x).strip()[:120] for x in nomes if str(x).strip()][:100])
+    return True
+
+
+def robo_proxima(cur, corpo: dict) -> dict:
+    """Rota do worker: grava a lista de líderes, se veio, e entrega a próxima tarefa."""
+    ok = gravar_lideres(cur, (corpo or {}).get("lideres_rhid"))
+    return {"tarefa": proxima(cur), "lideres_ok": ok}
 
 
 def proxima(cur):
@@ -648,6 +669,7 @@ def atualizar_pelo_robo(cur, d: dict):
         log_tarefa(cur, tid, estado, msg[:500], "robô")
     if isinstance(d.get("horarios_rhid"), list) and d["horarios_rhid"]:
         gravar_config(cur, "horarios_rhid", [str(x)[:120] for x in d["horarios_rhid"]][:200])
+    gravar_lideres(cur, d.get("lideres_rhid"))
     return {"estado": estado}
 
 

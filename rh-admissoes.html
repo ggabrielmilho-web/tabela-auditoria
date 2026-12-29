@@ -353,7 +353,7 @@
         h += '<div class="sis"><div class="cab"><b>' + esc(s.nome) + '</b>' + (t ? pill(t) : '<span class="pill nada">' + (adere ? 'vai aderir (não enviado)' : 'não adere') + '</span>') + '</div>';
         if (t) {
           var resumo = a.resumo[s.id];
-          if (resumo) h += '<div class="msg">' + esc(resumo) + (s.id === 'rhid' && a.beneficios.rhid && a.beneficios.rhid.horario ? ' · ' + esc(a.beneficios.rhid.horario) : '') + '</div>';
+          if (resumo) h += '<div class="msg">' + esc(resumo) + (s.id === 'rhid' && a.beneficios.rhid && a.beneficios.rhid.horario ? ' · ' + esc(a.beneficios.rhid.horario) : '') + (s.id === 'rhid' && a.beneficios.rhid && a.beneficios.rhid.gestor ? ' · gestor ' + esc(a.beneficios.rhid.gestor) : '') + '</div>';
           if (t.mensagem) h += '<div class="msg' + (t.estado === 'erro' ? ' ruim' : '') + '">' + esc(t.mensagem) + '</div>';
           if (t.estado === 'conferir') h += '<div class="msg">O robô clicou no botão final, mas a tela não confirmou do jeito esperado. Confira no portal e marque como conferido.</div>';
           var dv = (t.detalhe && t.detalhe.divergencias) || [];
@@ -409,7 +409,7 @@
   function editar(a) {
     fechar();
     var ben = {}; S.sistemas.forEach(function (s) { ben[s.id] = { adere: false }; });
-    ben.rhid.horario = '';
+    ben.rhid.horario = ''; ben.rhid.gestor = '';
     S.horarioOutro = false;
     S.ed = a ? { id: a.id, dados: JSON.parse(JSON.stringify(a.dados)), onvio: a.onvio, beneficios: Object.assign(ben, JSON.parse(JSON.stringify(a.beneficios || {}))),
                  arquivo: a.arquivo, tarefas: a.tarefas, enviado: !!a.enviado_em, nome: a.nome }
@@ -529,6 +529,15 @@
           ' style="margin-top:6px;' + (outro ? '' : 'display:none') + '"' + (hs.length ? '' : ' data-horario') + '>' +
           (hs.length ? (outro ? '<div class="ajuda">Precisa existir no RHID com esse nome. Horário novo: crie antes no RHID; depois da próxima rodada do robô ele entra nesta lista.</div>' : '')
             : '<div class="ajuda">A lista dos horários aparece aqui depois da 1ª rodada do robô do ponto.</div>') + '</div>';
+        // 21/12/2026: gestor do ponto = líder do lideres.json do SLTBL-10 que recebe as ocorrências desta pessoa;
+        // depois de salvar no ponto o robô põe a matrícula na equipe dele.
+        var ls = (S.geral && S.geral.lideres_rhid) || [], gv = b.gestor || '';
+        if (gv && ls.indexOf(gv) < 0) ls = ls.concat([gv]);
+        h += '<div style="margin-top:6px">' + (ls.length
+          ? '<select data-gestor' + dis + '><option value="">Gestor do ponto (quem recebe as ocorrências)…</option>' +
+            ls.map(function (x) { return '<option value="' + esc(x) + '"' + (x === gv ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('') + '</select>'
+          : '<input data-gestor placeholder="Gestor do ponto (nome como está na lista de líderes)" value="' + esc(gv) + '"' + dis + '>' +
+            '<div class="ajuda">A lista dos gestores aparece aqui quando o robô do servidor conectar.</div>') + '</div>';
       }
       return h + '</div></label>';
     }).join('') + (r.inclusao ? '<div class="ajuda" style="margin-top:8px">Data de inclusão nos planos hoje: <b class="mono">' + esc(r.inclusao) + '</b> (até o dia 19 entra no mês seguinte; depois, no outro).</div>' : '');
@@ -543,6 +552,8 @@
       if (S.horarioOutro) { var o = $('bens').querySelector('[data-horario-outro]'); if (o) o.focus(); }
     });
     if (hout) hout.addEventListener('input', function () { e.beneficios.rhid.horario = hout.value.trim(); conferir(); });
+    var gsel = $('bens').querySelector('[data-gestor]');
+    if (gsel) gsel.addEventListener(gsel.tagName === 'SELECT' ? 'change' : 'input', function () { e.beneficios.rhid.gestor = gsel.value.trim(); conferir(); });
   }
   function conferir(ja) {
     clearTimeout(conferir._t);
@@ -577,7 +588,7 @@
         Array.prototype.forEach.call($('pend').querySelectorAll('[data-ir]'), function (p) {
           p.addEventListener('click', function () {
             var c = p.dataset.ir, m = /^dep(\d+)/.exec(c);
-            var alvo = m ? document.querySelector('[data-dep="' + m[1] + '"]') : c === 'horario' ? document.querySelector('[data-horario]') : document.querySelector('[data-campo="' + c + '"]');
+            var alvo = m ? document.querySelector('[data-dep="' + m[1] + '"]') : c === 'horario' ? document.querySelector('[data-horario]') : c === 'gestor' ? document.querySelector('[data-gestor]') : document.querySelector('[data-campo="' + c + '"]');
             if (alvo) { var det = alvo.closest('details'); if (det) det.open = true; alvo.scrollIntoView({ behavior: 'smooth', block: 'center' }); var i = alvo.querySelector ? (alvo.querySelector('input,select') || alvo) : alvo; if (i.focus) i.focus(); }
           });
         });
