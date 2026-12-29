@@ -125,6 +125,10 @@
   --violet-rgb: 167, 139, 250;
   --pink-rgb: 244, 114, 182;
   --amarelo-vivo-rgb: 250, 204, 21;
+  /* Consumo › Preço do diesel: escala do mapa, barato → caro (cor de ponto, não de texto) */
+  --preco-baixo-rgb: 52, 211, 153;
+  --preco-meio-rgb: 251, 191, 36;
+  --preco-alto-rgb: 248, 113, 113;
   --sombra-rgb: 0, 0, 0;          /* sombras */
   --realce-rgb: 255, 255, 255;    /* zebra/hover: um véu branco sobre o escuro */
   --veu-rgb: 2, 6, 15;            /* fundo de modal, sombra da barra e da coluna congelada */
@@ -291,6 +295,9 @@
   --violet-rgb: 124, 58, 237;
   --pink-rgb: 190, 24, 93;
   --amarelo-vivo-rgb: 133, 77, 14;
+  --preco-baixo-rgb: 22, 163, 74;
+  --preco-meio-rgb: 234, 179, 8;
+  --preco-alto-rgb: 220, 38, 38;
   /* no claro sombra, zebra e véu são ardósia, não preto/branco */
   --sombra-rgb: 15, 23, 42;
   --realce-rgb: 15, 23, 42;

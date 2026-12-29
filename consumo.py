@@ -4,8 +4,13 @@
 DE ONDE VEM. Dois hodômetros: o da bomba interna (CAIS, `public vw_cais_abastecimentos`, carregada pelo
 robô do SGA/siga.br.com.br no SLTBL-10) e o do cartão ValeCard (`public abastecimentos_valecard`, só as
 linhas COM cartão). As linhas SEM cartão da abastecimentos_valecard são o lote manual da bomba — o mesmo
-diesel do CAIS, com R$ mas quase sem hodômetro — e ficam fora do km/L (contariam duas vezes). O R$ por
-litro do mês vem da abastecimentos_valecard inteira (cartão + lote), que é o custo da aba Veículos.
+diesel do CAIS, com R$ mas quase sem hodômetro — e ficam fora do km/L (contariam duas vezes).
+
+PREÇO DO DIESEL (29/12/2026, pedido da Rizza; `precos`). R$/L = Σ R$ ÷ Σ litros. Até out/26 = a
+abastecimentos_valecard inteira (cartão + lote manual). A partir de nov/26 (`cais_custo.NF_DESDE`) o CAIS
+entra pelo preço da NOTA e o lote sai — a mesma virada da aba Veículos. A visão "Preço do diesel" lista os
+postos por estado e no mapa: a média do ESTADO é só dos postos (cartão); o CAIS aparece à parte, por ser
+bomba própria. Só há preço de posto onde a frota abasteceu — não é pesquisa de mercado.
 
 REGRA (estudo de 01/12/2026; números e casos no README local, que não vai para o repositório). Trecho = de um abastecimento com hodômetro ao
 seguinte: km = diferença das leituras; litros = tudo o que entrou depois do 1º até o que fecha, inclusive.
@@ -47,6 +52,7 @@ import time
 import unicodedata
 from datetime import date, datetime, timedelta
 
+import cais_custo as cc
 import placas as pl
 
 LIMITE_SALTO_KM = 3000
@@ -167,12 +173,14 @@ def consultas(desde):
     return {
         'vc': (f"EVALUATE SELECTCOLUMNS(FILTER({VC}, {VC}[dch_data] >= {d}), "
                f"\"placa\",{VC}[placa],\"dt\",{VC}[dch_data],\"hod\",{VC}[nsd_hodometro],\"lt\",{VC}[ncd_quantidade],"
-               f"\"prod\",{VC}[produto],\"cartao\",{VC}[numero_cartao],\"rs\",{VC}[mcd_valor_total],\"mot\",{VC}[motorista])"),
+               f"\"prod\",{VC}[produto],\"cartao\",{VC}[numero_cartao],\"rs\",{VC}[mcd_valor_total],\"mot\",{VC}[motorista],"
+               f"\"posto\",{VC}[estabelecimento],\"cidade\",{VC}[cidade],\"uf\",{VC}[uf])"),
         'cais': (f"EVALUATE SELECTCOLUMNS(FILTER({CA}, {CA}[data_ocorrencia] >= {d}), "
                  f"\"placa\",{CA}[placa],\"dt\",{CA}[data_ocorrencia],\"hod\",{CA}[hodometro],\"lt\",{CA}[litros],"
                  f"\"prod\",{CA}[produto],\"ponto\",{CA}[ponto],\"mot\",{CA}[motorista])"),
         'cad': (f"EVALUATE SELECTCOLUMNS({V45}, \"placa\",{V45}[placa],\"tipo\",{V45}[tipo],"
                 f"\"rel\",{V45}[relacionamento],\"modelo\",{V45}[modelo])"),
+        'notas': cc.consultas(desde)['notas'],     # notas de diesel do CAIS no 477: o preço da bomba própria
     }
 
 
@@ -189,42 +197,100 @@ def frota_do_cadastro(cad_rows):
     return out
 
 
-def _abastecimentos(vc_rows, cais_rows, frota):
-    """Normaliza as duas fontes. Devolve (por placa: lista de abastecimentos de diesel, duplicados, preço/mês, mínimos)."""
-    preco_rs, preco_lt = {}, {}
-    vistos, dup = set(), {}
-    por_placa = {p: [] for p in frota}
+def _sem_repeticao(vc_rows):
+    """Linhas da abastecimentos_valecard com data, sem a repetição do cartão. Devolve ([(linha, data, cartão)], duplicados)."""
+    vistos, dup, out = set(), {}, []
     for r in vc_rows:
         d = _dt(r.get('dt'))
         if not d:
             continue
         cartao = _txt(r.get('cartao'))
-        lt, rs = _f(r.get('lt')), _f(r.get('rs'))
-        chave = (pl.limpar(r.get('placa')), d.date(), _f(r.get('hod')), round(lt, 2), _txt(r.get('prod')), cartao)
         if cartao:
+            chave = (pl.limpar(r.get('placa')), d.date(), _f(r.get('hod')), round(_f(r.get('lt')), 2), _txt(r.get('prod')), cartao)
             if chave in vistos:                          # a mesma linha do cartão duas vezes: ignora em silêncio
                 m = dup.setdefault(_mes(d), {'linhas': 0, 'valor': 0.0})
-                m['linhas'] += 1; m['valor'] += rs
+                m['linhas'] += 1; m['valor'] += _f(r.get('rs'))
                 continue
             vistos.add(chave)
-        if not _arla(r.get('prod')) and lt > 0:
-            preco_rs[_mes(d)] = preco_rs.get(_mes(d), 0.0) + rs
-            preco_lt[_mes(d)] = preco_lt.get(_mes(d), 0.0) + lt
+        out.append((r, d, cartao))
+    return out, {m: {'linhas': v['linhas'], 'valor': round(v['valor'], 2)} for m, v in dup.items()}
+
+
+def _abastecimentos(linhas_vc, cais_rows, frota):
+    """Normaliza as duas fontes: {placa: abastecimentos de diesel em ordem}."""
+    por_placa = {p: [] for p in frota}
+    for r, d, cartao in linhas_vc:
         p = pl.mercosul(r.get('placa'))
         if not cartao or p not in por_placa or _arla(r.get('prod')):
             continue                                     # lote manual da bomba fica fora: o CAIS é a mesma bomba
         por_placa[p].append({'dt': d + timedelta(hours=12),   # cartão só tem a data: meio-dia
-                             'hod': _f(r.get('hod')), 'lt': lt, 'fonte': 'cartao', 'mot': _nome(r.get('mot')) or None})
+                             'hod': _f(r.get('hod')), 'lt': _f(r.get('lt')), 'fonte': 'cartao', 'mot': _nome(r.get('mot')) or None})
     for r in cais_rows:
         d = _dt(r.get('dt')); p = pl.mercosul(r.get('placa'))
         if not d or p not in por_placa or _arla(r.get('prod')):
             continue
         por_placa[p].append({'dt': d, 'hod': _f(r.get('hod')), 'lt': _f(r.get('lt')), 'fonte': 'cais',
                              'mot': _nome(r.get('mot')) or None, 'ponto': _txt(r.get('ponto'))})
-    preco = {m: round(preco_rs[m] / preco_lt[m], 2) for m in preco_lt if preco_lt[m] > 0 and preco_rs.get(m)}
     for p in por_placa:
         por_placa[p].sort(key=lambda a: (a['dt'], a['hod']))
-    return por_placa, {m: {'linhas': v['linhas'], 'valor': round(v['valor'], 2)} for m, v in dup.items()}, preco
+    return por_placa
+
+
+CIDADE_CAIS = {'CALAN': ('UBERLANDIA', 'MG'), 'CAVAP': ('SAO JOSE DOS CAMPOS', 'SP')}
+
+
+def precos(linhas_vc, cais_rows, frota, tab_nf=None):
+    """Preço do diesel por mês e os abastecimentos com preço, para a visão "Preço do diesel".
+
+    Devolve ({mês: {'geral', 'postos', 'cais', 'fonte_cais'}}, [registro]). Cada parte = {rl, litros, n}.
+    `tab_nf` = tabela de preços pela nota (cais_custo.tabela_precos); vazia ou None → o CAIS fica no lote manual em
+    qualquer mês (fonte_cais 'lote'). Antes de NF_DESDE o registro do CAIS leva o R$/L médio do lote no mês: é o
+    único preço que esses meses têm na conta, e o lote só diz de qual bomba saiu a partir de ago/26."""
+    soma, regs = {}, []
+    lote_ponto = {}                                      # (mês, ponto ou None) -> [R$, litros] do lote manual
+
+    def add(m, parte, rs, lt):
+        x = soma.setdefault(m, {}).setdefault(parte, [0.0, 0.0, 0])
+        x[0] += rs; x[1] += lt; x[2] += 1
+    pela_nota = lambda m: bool(tab_nf) and m >= cc.NF_DESDE
+    for r, d, cartao in linhas_vc:
+        lt, rs, m = _f(r.get('lt')), _f(r.get('rs')), _mes(d)
+        if _arla(r.get('prod')) or lt <= 0:
+            continue
+        if cartao:
+            add(m, 'postos', rs, lt)
+            if rs > 0:
+                regs.append({'d': f'{d:%Y-%m-%d}', 'uf': (_txt(r.get('uf')) or '?').upper(), 'cidade': _nome(r.get('cidade')),
+                             'posto': _txt(r.get('posto')) or '—', 'lt': round(lt, 2), 'rs': round(rs, 2)})
+        elif not pela_nota(m):
+            add(m, 'cais', rs, lt)
+            for k in {None, _txt(r.get('posto'))}:
+                x = lote_ponto.setdefault((m, k), [0.0, 0.0]); x[0] += rs; x[1] += lt
+    for r in cais_rows:
+        d = _dt(r.get('dt')); lt = _f(r.get('lt')); ponto = _txt(r.get('ponto'))
+        if not d or lt <= 0 or _arla(r.get('prod')) or pl.mercosul(r.get('placa')) not in frota:
+            continue
+        m = _mes(d)
+        if pela_nota(m):
+            rl, _ = cc.preco(tab_nf, ponto, d.date(), r.get('prod'))
+            if rl is None:
+                continue
+            add(m, 'cais', rl * lt, lt)
+        else:
+            x = lote_ponto.get((m, ponto)) or lote_ponto.get((m, None))
+            if not x or not x[0] or not x[1]:
+                continue
+            rl = x[0] / x[1]
+        cidade, uf = CIDADE_CAIS.get(ponto, (None, None))
+        regs.append({'d': f'{d:%Y-%m-%d}', 'uf': uf, 'cidade': cidade, 'cais': ponto, 'lt': round(lt, 2), 'rs': round(rl * lt, 2)})
+    mes = {}
+    for m, partes in soma.items():
+        g = [sum(x[i] for x in partes.values()) for i in range(3)]
+        junta = lambda x: {'rl': round(x[0] / x[1], 2), 'litros': round(x[1]), 'n': x[2]} if x and x[0] > 0 and x[1] > 0 else None
+        mes[m] = {'geral': junta(g), 'postos': junta(partes.get('postos')), 'cais': junta(partes.get('cais')),
+                  'fonte_cais': ('nota' if pela_nota(m) else 'lote') if partes.get('cais') else None}
+    regs.sort(key=lambda x: x['d'])
+    return mes, regs
 
 
 def _limpar_leituras(abs_):
@@ -294,7 +360,7 @@ def _saldo_e_alertas(trs):
     return alertas
 
 
-def montar(vc_rows, cais_rows, cad_rows, hoje=None, agrupar_nomes=None):
+def montar(vc_rows, cais_rows, cad_rows, hoje=None, agrupar_nomes=None, tab_nf=None):
     """Tudo o que a tela precisa, menos o GPS (ver `gps_painel`). Também devolve `_interno` para o GPS.
 
     agrupar_nomes(lista) -> {nome: representante}: o MESMO agrupamento da Jornada (jornada.agrupar_nomes
@@ -302,7 +368,10 @@ def montar(vc_rows, cais_rows, cad_rows, hoje=None, agrupar_nomes=None):
     abreviado × por extenso, letra trocada); sem juntar, a mesma pessoa vira duas com índices opostos."""
     hoje = hoje or date.today()
     frota = frota_do_cadastro(cad_rows)
-    por_placa, dup, preco = _abastecimentos(vc_rows, cais_rows, frota)
+    linhas_vc, dup = _sem_repeticao(vc_rows)
+    por_placa = _abastecimentos(linhas_vc, cais_rows, frota)
+    precos_mes, precos_regs = precos(linhas_vc, cais_rows, frota, tab_nf)
+    preco = {m: x['geral']['rl'] for m, x in precos_mes.items() if x['geral']}
     nomes = sorted({a['mot'] for abs_ in por_placa.values() for a in abs_ if a['mot']})
     rep = agrupar_nomes(nomes) if agrupar_nomes and nomes else {}
     for abs_ in por_placa.values():
@@ -374,12 +443,13 @@ def montar(vc_rows, cais_rows, cad_rows, hoje=None, agrupar_nomes=None):
 
     return {
         'ok': True, 'gerado_em': datetime.now().strftime('%Y-%m-%d %H:%M'), 'meses': meses, 'preco': preco_mes,
+        'precos': precos_mes, 'preco_nota': bool(tab_nf), 'nf_desde': cc.NF_DESDE,
         'frota': frota_mes, 'kml_ano': _kml(km_ano, lt_ano), 'cavalos': cavalos, 'motoristas': motoristas,
         'conferencias': {'digitacao': descartes_mes, 'minimos': minimos, 'duplicado': dup},
         'regra': {'limite_salto_km': LIMITE_SALTO_KM, 'atencao_pct': int(100 * ATENCAO_PCT),
                   'alerta_pct': int(100 * ALERTA_PCT), 'alerta_min_l': ALERTA_MIN_L, 'min_trechos_motorista': MIN_TRECHOS_MOTORISTA},
         '_interno': {'trechos': todos, 'cais': [dict(a, p=p) for p, abs_ in por_placa.items() for a in abs_ if a['fonte'] == 'cais'],
-                     'placas': list(frota), 'rep': rep},
+                     'placas': list(frota), 'rep': rep, 'precos': precos_regs},
     }
 
 
@@ -523,7 +593,12 @@ def dados():
 
     def gerar():
         q = consultas(INICIO_DADOS)
-        return montar(dax_rows(q['vc']), dax_rows(q['cais']), dax_rows(q['cad']), agrupar_nomes=agrupar_nomes)
+        try:
+            tab_nf, _, _ = cc.tabela_precos(cc.ler_notas(dax_rows(q['notas'])), None)
+        except Exception as e:                           # sem as notas o km/L continua; só o preço do CAIS cai no lote
+            tab_nf = None
+            print(f'⚠️  Consumo: notas do CAIS indisponíveis ({e})')
+        return montar(dax_rows(q['vc']), dax_rows(q['cais']), dax_rows(q['cad']), agrupar_nomes=agrupar_nomes, tab_nf=tab_nf)
     return _cache('dados', gerar)
 
 
@@ -551,8 +626,17 @@ def km_litros_motorista(nome, meses):
     return km, lt
 
 
+def coordenadas(cur, cidades):
+    """{'CIDADE|UF': [lat, lng]} do centro do município (municipios_ibge)."""
+    cur.execute("""SELECT m.cidade_normalizada, m.uf, m.latitude, m.longitude FROM municipios_ibge m
+                     JOIN unnest(%s::text[], %s::text[]) AS c(cidade, uf)
+                       ON m.cidade_normalizada = c.cidade AND m.uf = c.uf""",
+                ([c for c, _ in cidades], [u for _, u in cidades]))
+    return {f'{c}|{u.strip()}': [float(la), float(lo)] for c, u, la, lo in cur.fetchall()}
+
+
 def registrar(app, page_required, dax_rows, get_db, agrupar_nomes=None):
-    """Liga /consumo, /api/consumo e /api/consumo/gps. `dax_rows(q)` devolve as linhas limpas do dataset principal;
+    """Liga /consumo, /api/consumo, /api/consumo/precos e /api/consumo/gps. `dax_rows(q)` devolve as linhas limpas do dataset principal;
     `agrupar_nomes` junta as grafias do motorista (o da Jornada)."""
     from flask import jsonify, request, send_from_directory
     _FONTE.update(dax_rows=dax_rows, agrupar_nomes=agrupar_nomes)
@@ -568,6 +652,24 @@ def registrar(app, page_required, dax_rows, get_db, agrupar_nomes=None):
         try:
             d = dados()
             return jsonify({k: v for k, v in d.items() if k != '_interno'})
+        except Exception as e:
+            return jsonify({'ok': False, 'error': str(e)}), 500
+
+    @app.route('/api/consumo/precos')
+    @page_required('consumo')
+    def api_consumo_precos():
+        def gerar():
+            regs = dados()['_interno']['precos']
+            cidades = sorted({(r['cidade'], r['uf']) for r in regs if r['cidade'] and r['uf']})
+            conn = get_db()
+            try:
+                with conn.cursor() as cur:
+                    coords = coordenadas(cur, cidades)
+            finally:
+                conn.close()
+            return {'ok': True, 'registros': regs, 'coords': coords}
+        try:
+            return jsonify(_cache('precos', gerar))
         except Exception as e:
             return jsonify({'ok': False, 'error': str(e)}), 500
 

@@ -6,6 +6,7 @@
 <title>Consumo — Rizza Log</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%2338bdf8'/%3E%3Ctext x='50' y='72' font-family='Arial,sans-serif' font-size='68' font-weight='900' text-anchor='middle' fill='%230a0e17'%3ER%3C/text%3E%3C/svg%3E">
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <link rel="stylesheet" href="/tema.css">
 <script>try{if(localStorage.getItem("rizza:tema")==="claro")document.documentElement.dataset.tema="claro"}catch(e){}</script>
 <script src="/tema.js"></script>
@@ -121,6 +122,31 @@
   .pt.cais { background: rgba(var(--accent-rgb),0.15); color: var(--accent-txt); }
   .pt.cartao { background: rgba(var(--violet-rgb),0.15); color: var(--violet-txt); }
   .emprestimo { color: var(--text-faint); }
+
+  /* visão "Preço do diesel" */
+  .visoes { display: inline-flex; background: var(--surface2); border: 1px solid var(--border); border-radius: 9px; overflow: hidden; }
+  .visoes button { background: none; border: none; color: var(--text-dim); font: 600 0.78rem 'DM Sans'; padding: 8px 16px; cursor: pointer; }
+  .visoes button.on { background: var(--accent); color: var(--sobre-accent); }
+  .visoes button:hover:not(.on) { color: var(--text); }
+  #visoes { margin-bottom: 14px; }
+  .pfiltros { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+  .pfiltros select { background: var(--surface2); border: 1px solid var(--border); border-radius: 9px; color: var(--text); padding: 7px 12px; font: 0.8rem 'DM Sans'; }
+  .pgrade { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+  .pgrade .card + .card { margin-top: 0; }
+  @media (max-width: 1250px) { .pgrade { grid-template-columns: minmax(0, 1fr); } }
+  #tabPreco tr.uf { cursor: pointer; }
+  #tabPreco tr.uf:hover, #tabPreco tr.uf.aberta { background: rgba(var(--accent-rgb),0.06); }
+  #tabPreco tr.uf td:first-child { font-weight: 700; }
+  #tabPreco tr.posto td:first-child { padding-left: 26px; white-space: normal; min-width: 190px; }
+  .seta { display: inline-block; width: 14px; color: var(--text-dim); }
+  #mapaPreco { height: min(620px, 70vh); border-radius: 10px; background: var(--surface2); z-index: 0; }
+  .leaflet-labels-bright { filter: brightness(2.8) contrast(1.15); }
+  :root[data-tema="claro"] .leaflet-labels-bright { filter: none; }
+  .leaflet-popup-content-wrapper, .leaflet-popup-tip { background: var(--surface); color: var(--text); }
+  .leaflet-popup-content { font-family: 'DM Sans'; font-size: .78rem; line-height: 1.5; max-height: 220px; overflow-y: auto; }
+  .legenda { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 0.7rem; color: var(--text-dim); margin-top: 8px; }
+  .legenda .grad { width: 110px; height: 8px; border-radius: 4px; background: linear-gradient(90deg, rgb(var(--preco-baixo-rgb)), rgb(var(--preco-meio-rgb)), rgb(var(--preco-alto-rgb))); }
+  .cais-pino { background: var(--accent); color: var(--sobre-accent); border: 2px solid var(--surface); border-radius: 6px; font: 700 10px 'DM Sans'; display: grid; place-items: center; }
 </style>
 </head>
 <body>
@@ -141,7 +167,30 @@
 
   <div class="kpis" id="kpis"></div>
 
-  <div class="grade">
+  <div class="visoes" id="visoes"><button data-v="veiculos" class="on">Veículos</button><button data-v="preco">Preço do diesel</button></div>
+
+  <div id="vPreco" style="display:none">
+    <div class="pfiltros">
+      <div class="visoes" id="pPeriodo"><button data-p="mes" class="on">Mês</button><button data-p="90">90 dias</button></div>
+      <select id="pUf" aria-label="Estado"></select>
+      <span class="dim" style="font-size:.74rem" id="pJanela"></span>
+    </div>
+    <div class="kpis" id="pResumo"></div>
+    <div class="pgrade">
+      <div class="card">
+        <h3>Preço por estado <small id="pSub"></small></h3>
+        <div class="expl">Só postos (cartão ValeCard) onde a frota abasteceu. Clique no estado para abrir os postos, do menor para o maior último preço. A bomba própria (CAIS) aparece no estado dela, mas não entra na média.</div>
+        <div class="caixa"><table id="tabPreco"></table></div>
+      </div>
+      <div class="card">
+        <h3>Mapa <small>um ponto por cidade</small></h3>
+        <div id="mapaPreco"></div>
+        <div class="legenda" id="pLegenda"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="grade" id="vVeiculos">
     <div>
       <div class="card">
         <h3>Veículos <small id="tabsub"></small></h3>
@@ -176,6 +225,8 @@
   <div class="drawer-body" id="dBody"></div>
 </aside>
 
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="/mapa-config.js"></script>
 <script src="/nav-perms.js"></script>
 <script>
 let DADOS = null, GPS = {}, MES = null, ORD = 'desvio', BUSCA = '';
@@ -226,6 +277,20 @@ function desenhaMeses() {
   document.getElementById('meses').innerHTML = DADOS.meses.slice(-12).map(m => `<button class="${m === MES ? 'on' : ''}" data-m="${m}">${nm(m)}</button>`).join('');
   document.querySelectorAll('#meses button').forEach(b => b.onclick = () => { MES = b.dataset.m; tudo(); });
 }
+const rl = v => v == null ? '—' : 'R$ ' + f2(v);
+function kpiPreco() {
+  const x = DADOS.precos[MES] || {}, i = DADOS.meses.indexOf(MES), ma = DADOS.meses[i - 1], a = i > 0 ? DADOS.precos[ma] : null;
+  if (!x.geral) return `<div class="kpi"><div class="l">Preço médio do diesel</div><div class="v">—</div><div class="s">sem abastecimento com valor em ${nm(MES)}</div></div>`;
+  let comp = '';
+  if (a && a.geral) {
+    // o CAIS mudou de régua (lote manual → nota): a diferença entre os dois meses não é só preço
+    if (x.fonte_cais && a.fonte_cais && x.fonte_cais !== a.fonte_cais) comp = ` · sem comparação com ${nm(ma)}: o CAIS passou a ser pela nota`;
+    else { const d = x.geral.rl - a.geral.rl; comp = ` · <span class="${d > 0 ? 'down' : 'up'}" style="white-space:nowrap">${d > 0 ? '+' : '−'}R$ ${f2(Math.abs(d))}</span> vs ${nm(ma)}`; }
+  }
+  const falta = MES >= DADOS.nf_desde && !DADOS.preco_nota ? ' · <span class="warn">nota do CAIS indisponível agora</span>' : '';
+  return `<div class="kpi"><div class="l">Preço médio do diesel</div><div class="v">${rl(x.geral.rl)} <small>/L</small></div>
+    <div class="s">postos ${rl(x.postos && x.postos.rl)} · CAIS ${rl(x.cais && x.cais.rl)}${comp}${falta}</div></div>`;
+}
 function desenhaKpis() {
   const fr = DADOS.frota[MES] || {}, i = DADOS.meses.indexOf(MES), ant = i > 0 ? DADOS.frota[DADOS.meses[i - 1]] : null;
   const ls = linhas(), acima = ls.filter(r => r.x.saldo > 0).reduce((s, r) => s + r.x.saldo, 0);
@@ -235,6 +300,7 @@ function desenhaKpis() {
   document.getElementById('kpis').innerHTML = `
     <div class="kpi destaque"><div class="l">km/L da frota</div><div class="v">${f2(fr.kml)}</div>
       <div class="s">${var_ != null ? `<span class="${var_ < 0 ? 'down' : 'up'}">${pct(var_)}</span> vs ${nm(DADOS.meses[i - 1])} (${f2(ant.kml)}) · ` : ''}período ${f2(DADOS.kml_ano)}</div></div>
+    ${kpiPreco()}
     <div class="kpi"><div class="l">Diesel acima do normal</div><div class="v ${acima > 0 ? 'down' : ''}">${f0(acima)} <small>L</small></div>
       <div class="s">≈ ${brl(acima * preco())} · soma dos veículos que gastaram mais que o próprio normal</div></div>
     <div class="kpi"><div class="l">Diesel por km</div><div class="v">${fr.km ? 'R$ ' + (fr.litros * preco() / fr.km).toFixed(2).replace('.', ',') : '—'}</div>
@@ -317,10 +383,141 @@ function desenhaMetodo() {
     <b>Limpeza.</b> Leitura isolada fora da sequência é digitação e é pulada (o trecho liga na leitura seguinte). Leitura igual = mesma parada. Salto acima de ${f0(r.limite_salto_km)} km, ou hodômetro voltando sem voltar depois, = novo patamar (troca de painel): o trecho daquele ponto se perde.<br>
     <b>Validação.</b> Conferido placa a placa contra o relatório de faturamento analítico (km e litros por carregamento). A conta antiga da aba Veículos saía bem abaixo do real porque o lote manual da bomba quase não tinha hodômetro: o km sumia e os litros ficavam.<br>
     <b>Faixa.</b> Um trecho sozinho é ruidoso (o abastecimento parcial de estrada "empresta" diesel do trecho seguinte); por isso a régua mostra a faixa de 90% do mês, reamostrando os trechos — mais larga quando o mês tem poucos trechos.<br>
-    <b>Diesel acima do normal.</b> Cada trecho contra a média dos 20 trechos anteriores do próprio veículo; o saldo acumulado cancela o empréstimo entre trechos. Atenção = subiu ≥ ${r.atencao_pct}% e ≥ ${r.alerta_min_l} L em 8 trechos (6 de 9 acima do esperado); alerta = ≥ ${r.alerta_pct}%. R$ pelo preço médio do diesel no ValeCard do mês.<br>
+    <b>Diesel acima do normal.</b> Cada trecho contra a média dos 20 trechos anteriores do próprio veículo; o saldo acumulado cancela o empréstimo entre trechos. Atenção = subiu ≥ ${r.atencao_pct}% e ≥ ${r.alerta_min_l} L em 8 trechos (6 de 9 acima do esperado); alerta = ≥ ${r.alerta_pct}%. R$ pelo preço médio do diesel no mês.<br>
+    <b>Preço do diesel.</b> R$ ÷ litros de tudo o que a frota abasteceu, sem ARLA: postos (cartão ValeCard) + CAIS. Desde ${nm(DADOS.nf_desde)} o CAIS entra pelo preço da nota de compra (como na aba Veículos); antes, pelo lote manual da bomba. A nota não inclui o custo de manter a bomba.<br>
     <b>GPS.</b> O Embarques grava em UTC; o relógio vai −3 h para casar com o CAIS. Trecho só entra no painel quando o km do GPS bate com o do hodômetro (±25%). A ignição do rastreador não vem, então marcha lenta não é medida.`;
   document.getElementById('rodape').textContent = `Atualizado ${DADOS.gerado_em.split(' ')[0].split('-').reverse().join('/')} ${DADOS.gerado_em.split(' ')[1]} (cache de 10 min) · CAIS = robô do SGA no SLTBL-10 · ValeCard = BI Operacional.`;
 }
+// ───────── Preço do diesel: geral, por estado e no mapa ─────────
+const PRECO = { d: null, per: 'mes', uf: '', mapa: null, camada: null, enquadrou: '' };
+const NOME_CAIS = { CALAN: 'CAIS Uberlândia', CAVAP: 'CAIS São José dos Campos' };
+const POUCOS = 3;      // abaixo disso a média do estado é só o preço de 1 ou 2 paradas
+const titulo = s => String(s || '').toLowerCase().replace(/(^|[\s.\-/])([a-zà-ú])/g, (_, a, b) => a + b.toUpperCase());
+const nomePosto = r => r.cais ? (NOME_CAIS[r.cais] || 'CAIS ' + r.cais) : titulo(r.posto.replace(/^\d+\s*-\s*/, ''));
+const media = rs => { const l = rs.reduce((s, r) => s + r.lt, 0); return l > 0 ? rs.reduce((s, r) => s + r.rs, 0) / l : null; };
+const agrupa = (rs, f) => { const g = new Map(); rs.forEach(r => { const k = f(r); g.has(k) ? g.get(k).push(r) : g.set(k, [r]); }); return g; };
+const difs = v => `<span class="${v > 0.005 ? 'down' : v < -0.005 ? 'up' : 'dim'}">${v > 0.005 ? '+' : v < -0.005 ? '−' : ''}${f2(Math.abs(v))}</span>`;
+function janelaPreco() {
+  const [a, m] = MES.split('-').map(Number), iso = d => d.toISOString().slice(0, 10);
+  const fim = new Date(Date.UTC(a, m, 1));                       // 1º dia do mês seguinte (fora da janela)
+  const ini = PRECO.per === '90' ? new Date(fim - 90 * 864e5) : new Date(Date.UTC(a, m - 1, 1));
+  return { ini: iso(ini), fim: iso(fim), ult: iso(new Date(fim - 864e5)) };
+}
+function resumePosto(rs) {
+  const u = rs[rs.length - 1];                                   // os registros já vêm em ordem de data
+  return { nome: nomePosto(u), cais: !!u.cais, cidade: u.cidade, uf: u.uf, rl: media(rs), ult: u.rs / u.lt, quando: u.d, n: rs.length, lt: rs.reduce((s, r) => s + r.lt, 0) };
+}
+const postosDe = rs => [...agrupa(rs, r => r.cais || r.posto + '|' + r.cidade).values()].map(resumePosto).sort((a, b) => a.ult - b.ult);
+function desenhaPreco() {
+  if (document.getElementById('vPreco').style.display === 'none') return;
+  const corpo = document.getElementById('tabPreco');
+  if (!PRECO.d) { corpo.innerHTML = `<tbody><tr><td>${Carregando.html('Carregando os preços…')}</td></tr></tbody>`; carregaPrecos(); return; }
+  if (!PRECO.d.ok) { corpo.innerHTML = `<tbody><tr><td class="dim">Não foi possível ler os preços: ${esc(PRECO.d.error || '')}</td></tr></tbody>`; return; }
+  const j = janelaPreco(), rs = PRECO.d.registros.filter(r => r.d >= j.ini && r.d < j.fim);
+  const cartao = rs.filter(r => !r.cais), cais = rs.filter(r => r.cais), geralPostos = media(cartao);
+  const ufs = [...agrupa(cartao, r => r.uf)].map(([uf, x]) => ({ uf, rs: x, rl: media(x), postos: postosDe(x) })).sort((a, b) => a.rl - b.rl);
+  if (PRECO.uf && !ufs.some(u => u.uf === PRECO.uf)) PRECO.uf = '';       // o estado escolhido não tem posto nesta janela
+  document.getElementById('pJanela').textContent = `${j.ini.split('-').reverse().join('/')} a ${j.ult.split('-').reverse().join('/')}` + (PRECO.per === '90' ? ' · mais abastecimentos, mas mistura preços antigos: olhe o último preço' : '');
+  document.getElementById('pUf').innerHTML = '<option value="">Todos os estados</option>' + ufs.map(u => u.uf).sort().map(u => `<option ${u === PRECO.uf ? 'selected' : ''}>${esc(u)}</option>`).join('');
+  document.getElementById('pSub').textContent = `${ufs.length} estados · ${cartao.length} abastecimentos em posto`;
+  resumoPreco(rs, cartao, cais, ufs, geralPostos);
+  corpo.innerHTML = `<thead><tr><th>Estado / posto</th><th class="n">R$/L médio</th><th class="n" title="contra a média de todos os postos no período">Dif. da média</th><th class="n">Último preço</th><th>Data</th><th class="n">Abast.</th><th class="n">Litros</th></tr></thead><tbody>` +
+    (ufs.map(u => linhaUf(u, geralPostos, cais)).join('') || `<tr><td colspan="7" class="dim">Nenhum abastecimento em posto no período.</td></tr>`) + '</tbody>';
+  corpo.querySelectorAll('tr.uf').forEach(tr => tr.onclick = () => { PRECO.uf = PRECO.uf === tr.dataset.uf ? '' : tr.dataset.uf; desenhaPreco(); });
+  desenhaMapa(rs);
+  if (window.TabelaLarga && TabelaLarga.atualizar) TabelaLarga.atualizar();
+}
+function linhaUf(u, geral, cais) {
+  const ab = u.uf === PRECO.uf, ult = u.rs[u.rs.length - 1], poucos = u.rs.length < POUCOS;
+  const linha = (cls, attr, nome, x, dif) => `<tr class="${cls}" ${attr}><td>${nome}</td><td class="n mono"><b>${f2(x.rl)}</b></td><td class="n mono">${dif}</td>
+    <td class="n mono">${f2(x.ult)}</td><td class="mono dim">${dBR(x.quando)}</td><td class="n mono">${x.n}</td><td class="n mono">${f0(x.lt)}</td></tr>`;
+  let h = linha('uf' + (ab ? ' aberta' : ''), `data-uf="${esc(u.uf)}" style="${poucos && !ab ? 'opacity:.6' : ''}"`,
+    `<span class="seta">${ab ? '▾' : '▸'}</span>${esc(u.uf)} <span class="dim" style="font-weight:500;font-size:.68rem">${u.postos.length} posto${u.postos.length > 1 ? 's' : ''}</span>${poucos ? ' <span class="chip pouco">poucos</span>' : ''}`,
+    { rl: u.rl, ult: ult.rs / ult.lt, quando: ult.d, n: u.rs.length, lt: u.rs.reduce((s, r) => s + r.lt, 0) }, difs(u.rl - geral));
+  if (ab) h += postosDe(cais.filter(r => r.uf === u.uf)).concat(u.postos).map(p => linha('posto', '',
+    `${esc(p.nome)}${p.cais ? ' <span class="pt cais">bomba própria</span>' : ''}<div class="dim" style="font-size:.66rem">${esc(titulo(p.cidade))}</div>`, p, difs(p.rl - geral))).join('');
+  return h;
+}
+function resumoPreco(rs, cartao, cais, ufs, geral) {
+  const k = (l, v, s) => `<div class="kpi"><div class="l">${l}</div><div class="v">${rl(v)}</div><div class="s">${s}</div></div>`;
+  const qt = x => `${x.length} abastecimento${x.length === 1 ? '' : 's'} · ${f0(x.reduce((s, r) => s + r.lt, 0))} L`;
+  const u = ufs.find(x => x.uf === PRECO.uf);
+  let h;
+  if (u) {
+    const b = u.postos[0], c = u.postos[u.postos.length - 1];
+    h = k(`Postos em ${esc(u.uf)}`, u.rl, `${qt(u.rs)} · ${difs(u.rl - geral)} contra a média de todos os postos (${rl(geral)})`) +
+        k('Mais barato (último preço)', b.ult, `${esc(b.nome)} · ${esc(titulo(b.cidade))} · ${dBR(b.quando)}`) +
+        (u.postos.length > 1 ? k('Mais caro (último preço)', c.ult, `${esc(c.nome)} · ${esc(titulo(c.cidade))} · ${dBR(c.quando)}`) : '');
+  } else {
+    // no mês, os mesmos números do indicador do topo; em 90 dias, a soma dos abastecimentos da janela
+    const m = PRECO.per === 'mes' ? DADOS.precos[MES] || {} : null;
+    h = k('Geral (postos + CAIS)', m ? m.geral && m.geral.rl : media(rs), 'tudo o que a frota abasteceu') + k('Postos', geral, qt(cartao)) +
+        [...agrupa(cais, r => r.cais)].sort().map(([p, x]) => { const y = resumePosto(x); return k(y.nome, y.rl, `${qt(x)} · último ${rl(y.ult)} em ${dBR(y.quando)}`); }).join('');
+  }
+  document.getElementById('pResumo').innerHTML = h;
+}
+function corPreco(v, lo, hi) {       // verde → amarelo → vermelho, nas cores do tema
+  const t = hi > lo ? Math.max(0, Math.min(1, (v - lo) / (hi - lo))) : 0.5, c = n => corTema(n).split(',').map(Number);
+  const [a, b, x] = t < 0.5 ? [c('--preco-baixo-rgb'), c('--preco-meio-rgb'), t * 2] : [c('--preco-meio-rgb'), c('--preco-alto-rgb'), t * 2 - 1];
+  return `rgb(${a.map((q, i) => Math.round(q + (b[i] - q) * x)).join(',')})`;
+}
+function desenhaMapa(rs) {
+  const el = document.getElementById('mapaPreco'), leg = document.getElementById('pLegenda');
+  if (!window.L) { el.innerHTML = '<div class="vazio-msg" style="padding:16px">O mapa não carregou (sem acesso ao Leaflet). A lista ao lado continua valendo.</div>'; return; }
+  if (!PRECO.mapa) {
+    PRECO.mapa = L.map('mapaPreco', { zoomControl: true, attributionControl: false }).setView([-15.5, -46.5], 4);
+    const url = e => `https://{s}.basemaps.cartocdn.com/${e}/{z}/{x}/{y}{r}.png` + (window.CARTO_KEY ? `?key=${window.CARTO_KEY}` : '');
+    L.tileLayer(url('dark_nolabels'), { subdomains: 'abcd', maxZoom: 19 }).addTo(PRECO.mapa);
+    L.tileLayer(url('dark_only_labels'), { subdomains: 'abcd', maxZoom: 19, className: 'leaflet-labels-bright' }).addTo(PRECO.mapa);
+    PRECO.camada = L.layerGroup().addTo(PRECO.mapa);
+  }
+  PRECO.mapa.invalidateSize(); PRECO.camada.clearLayers();
+  const todas = [...agrupa(rs.filter(r => !r.cais), r => r.cidade + '|' + r.uf)].map(([k, x]) => ({ k, uf: x[0].uf, cidade: x[0].cidade, rl: media(x), n: x.length, postos: postosDe(x), ll: PRECO.d.coords[k] }));
+  const ord = todas.map(c => c.rl).sort((a, b) => a - b), q = p => ord[Math.round(p * (ord.length - 1))];
+  const lo = q(0.1), hi = q(0.9);                               // 10% e 90%: um preço fora da curva não apaga o resto
+  const vis = todas.filter(c => !PRECO.uf || c.uf === PRECO.uf), pts = [];
+  const item = p => `${esc(p.nome)}: <b>${rl(p.ult)}</b> <span class="dim">em ${dBR(p.quando)} · ${p.n}×</span>`;
+  vis.filter(c => c.ll).sort((a, b) => b.n - a.n).forEach(c => {
+    pts.push(c.ll);
+    L.circleMarker(c.ll, { radius: Math.min(16, 6 + 2 * Math.sqrt(c.n)), color: corTema('--surface'), weight: 1.5, fillColor: corPreco(c.rl, lo, hi), fillOpacity: 0.9 })
+      .bindTooltip(`${esc(titulo(c.cidade))}/${esc(c.uf)} · ${rl(c.rl)}`)
+      .bindPopup(`<b>${esc(titulo(c.cidade))}/${esc(c.uf)}</b> — média ${rl(c.rl)}<br>${c.postos.map(item).join('<br>')}`).addTo(PRECO.camada);
+  });
+  const g = GPS[MES], bombas = g && g.ok && g.bombas || {};      // posição real da bomba pelo GPS; sem ela, o centro da cidade
+  postosDe(rs.filter(r => r.cais && (!PRECO.uf || r.uf === PRECO.uf))).forEach(p => {
+    const cod = Object.keys(NOME_CAIS).find(k => NOME_CAIS[k] === p.nome), ll = bombas[cod] || PRECO.d.coords[p.cidade + '|' + p.uf];
+    if (!ll) return;
+    pts.push(ll);
+    L.marker(ll, { icon: L.divIcon({ className: '', html: '<div class="cais-pino" style="width:40px;height:20px">CAIS</div>', iconSize: [40, 20], iconAnchor: [20, 26] }), zIndexOffset: 1000 })
+      .bindTooltip(`${esc(p.nome)} · ${rl(p.rl)}`).bindPopup(`<b>${esc(p.nome)}</b> — média ${rl(p.rl)}<br>último ${rl(p.ult)} em ${dBR(p.quando)} · ${p.n}×`).addTo(PRECO.camada);
+  });
+  const chave = MES + PRECO.per + PRECO.uf;                      // reenquadra só quando o filtro muda, não a cada redesenho
+  if (pts.length && PRECO.enquadrou !== chave) { PRECO.mapa.fitBounds(pts, { padding: [30, 30], maxZoom: 9 }); PRECO.enquadrou = chave; }
+  const sem = vis.filter(c => !c.ll).map(c => `${titulo(c.cidade)}/${c.uf}`);
+  leg.innerHTML = ord.length ? `<span>${rl(lo)}</span><span class="grad"></span><span>${rl(hi)}</span><span>· tamanho = nº de abastecimentos</span>${sem.length ? `<span>· sem ponto no mapa: ${esc(sem.join(', '))}</span>` : ''}` : '';
+}
+function carregaPrecos() {
+  if (PRECO.pedindo) return;
+  PRECO.pedindo = true;
+  fetch('/api/consumo/precos', { credentials: 'same-origin' }).then(r => r.json()).catch(e => ({ ok: false, error: String(e) }))
+    .then(d => { PRECO.d = d; PRECO.pedindo = false; desenhaPreco(); });
+}
+function visao(v) {
+  const preco = v === 'preco';
+  document.querySelectorAll('#visoes button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+  document.getElementById('vPreco').style.display = preco ? '' : 'none';
+  document.getElementById('vVeiculos').style.display = preco ? 'none' : '';
+  document.getElementById('busca').style.visibility = preco ? 'hidden' : '';   // a busca é de placa e motorista; guarda o lugar
+  if (preco && PRECO.d && !PRECO.d.ok) PRECO.d = null;                       // falhou antes: tenta de novo
+  desenhaPreco();
+}
+document.querySelectorAll('#visoes button').forEach(b => b.onclick = () => visao(b.dataset.v));
+document.querySelectorAll('#pPeriodo button').forEach(b => b.onclick = () => {
+  PRECO.per = b.dataset.p; document.querySelectorAll('#pPeriodo button').forEach(x => x.classList.toggle('on', x === b)); desenhaPreco();
+});
+document.getElementById('pUf').onchange = e => { PRECO.uf = e.target.value; desenhaPreco(); };
+Tema.aoTrocar(desenhaPreco);        // o Leaflet leva a cor resolvida: redesenha na troca
+
 function graficoMeses(c) {
   const w = 840, h = 150, ms = DADOS.meses.slice(-12), vs = ms.map(m => c.meses[m]);
   const TETO = 4.0, mn = 0.8, cl = v => Math.max(mn, Math.min(TETO, v));
@@ -389,10 +586,10 @@ function carregaGps(m) {
   if (GPS[m]) { desenhaGps(); return; }
   fetch('/api/consumo/gps?mes=' + m, { credentials: 'same-origin' }).then(r => r.json())
     .catch(e => ({ ok: false, error: String(e) }))
-    .then(g => { GPS[m] = g; if (m === MES) desenhaGps(); });
+    .then(g => { GPS[m] = g; if (m === MES) { desenhaGps(); desenhaPreco(); } });
 }
 function tudo() {
-  desenhaMeses(); desenhaKpis(); desenhaTabela(); desenhaConf(); desenhaGps(); carregaGps(MES);
+  desenhaMeses(); desenhaKpis(); desenhaTabela(); desenhaConf(); desenhaGps(); desenhaPreco(); carregaGps(MES);
 }
 document.getElementById('veu').onclick = fecha; document.getElementById('fechar').onclick = fecha;
 document.addEventListener('keydown', e => { if (e.key === 'Escape') fecha(); });
