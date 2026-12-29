@@ -22,6 +22,8 @@ Regras (nesta ordem; um movimento só casa uma vez):
      de iguais dos dois lados; senão SUGESTÃO;
   4. soma no mesmo dia (até 4 de um lado contra 1 do outro, ou 2 × 2) — SUGESTÃO;
   5. mesmo valor em até 3 dias de diferença, com prova ou valor único — SUGESTÃO.
+Fim de semana e feriado (29/12/2026): o banco só lança no próximo dia útil, então o lançamento que o SSW data de sábado,
+domingo, feriado nacional ou 31/12 é comparado com o extrato desse dia útil (`dia_no_banco`). A data do SSW não muda: fica em `data_ssw`.
 "Não é este" grava uma recusa, e a regra nunca mais propõe aquele par.
 
 Sem Flask aqui em cima: `registrar()` no fim liga as rotas. A lógica (`ler_ofx`, `conciliar`) é
@@ -71,6 +73,25 @@ def chave_conta(banco, agencia, conta):
     return f'{_sem_zero(banco)}/{_sem_zero(agencia)}/{_sem_zero(conta)}'
 
 
+def dia_no_banco(d, com_movimento=()):
+    """O dia em que o banco lança o que o SSW datou de `d`: fim de semana e feriado nacional vão para o próximo dia útil.
+    31/12 também: os bancos fecham para balanço no último dia do ano (financeiro, 29/12/2026). Fica só aqui, e não em
+    `antecipacao.dia_util`, que calcula vencimento.
+    com_movimento: dias em que o extrato desta conta TEM linha — se o banco lançou no próprio sábado, fica no sábado."""
+    from antecipacao import dia_util
+    while d not in com_movimento and (not dia_util(d) or (d.month, d.day) == (12, 31)):
+        d += timedelta(days=1)
+    return d
+
+
+def _empurrar(x, com_movimento):
+    """Cópia do lançamento na data do banco; a do SSW fica em `data_ssw` quando as duas são diferentes."""
+    x, d = dict(x), _data(x['data'])
+    if d and (novo := dia_no_banco(d, com_movimento)) != d:
+        x.update({'data': novo, 'data_ssw': d})
+    return x
+
+
 def _r2(v):
     return round(float(v or 0), 2)
 
@@ -98,6 +119,7 @@ def _tokens(t):
     return [x for x in _norm_nome(t).split() if x not in _RUIDO_NOME and len(x) > 1]
 
 
+DIA_SEMANA = ('seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom')
 BRT = timezone(timedelta(hours=-3))      # sem horário de verão desde 2019
 
 
@@ -346,7 +368,7 @@ def _somas(itens, k):
 
 
 def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=None, pendentes=None,
-              outras=None, aprendidos=None, baixadas_valem=False):
+              outras=None, aprendidos=None, baixadas_valem=False, dias_movimento=None):
     """
     banco       [{'id','data','valor','memo','nome','documento','ordem'}] — o extrato importado
     ssw         [{'id','data','valor','orig','nlanca','cliente_fornecedor','historico','cnpj',
@@ -365,6 +387,8 @@ def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=
                 no Bradesco/BB).
     baixadas_valem  o 456 foi lido DEPOIS do 477: a pendente que já tem linha CPG aqui foi baixada nesse meio tempo e sai
                 dos pendentes (senão a mesma despesa aparece duas vezes: presa na linha do banco e solta no SSW).
+    dias_movimento  dias em que esta conta tem linha no extrato, mesmo fora do período da tela: neles nada é empurrado
+                para o dia útil seguinte (ver dia_no_banco).
     aprendidos  {chave do nome no banco: {chave do fornecedor no SSW}} das conciliações gravadas (vale como prova).
 
     Devolve {'banco': [...linhas com 'status'], 'ssw': {id: linha com 'usado_por'}, 'sobras': [...]}.
@@ -372,13 +396,14 @@ def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=
     B = {b['id']: dict(b, cp=contraparte(b.get('nome'), b.get('memo'))) for b in banco}
     for b in B.values():
         b['aprendidos'] = (aprendidos or {}).get(chave_nome(b['cp']['nome']), set())
-    O = {o['id']: dict(o) for o in (outras or [])}
-    S = {s['id']: dict(s) for s in ssw}
+    com_mov = set(dias_movimento or ()) | {b['data'] for b in B.values()}
+    O = {o['id']: _empurrar(o, com_mov) for o in (outras or [])}
+    S = {s['id']: _empurrar(s, com_mov) for s in ssw}
     comp = {}
     for dia, lista in (componentes or {}).items():
         for c in lista:
-            comp[c['id']] = dict(c, data=dia, componente=True)
-    P = {p['id']: dict(p, pendente=True) for p in (pendentes or [])}
+            comp[c['id']] = _empurrar(dict(c, data=dia, componente=True), com_mov)
+    P = {p['id']: _empurrar(dict(p, pendente=True), com_mov) for p in (pendentes or [])}
     # despesa que já foi baixada (saiu do PEND) aparece no 456 como CPG com a mesma chave do 477: um vínculo
     # gravado com a pendente passa sozinho para a linha baixada — vira "Conciliado" no dia seguinte
     cpg_por_chave = {}
@@ -410,6 +435,10 @@ def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=
         if status == 'ok' and any(x in P for x in sids):
             status = 'baixar'
         g = decisao['id'] if decisao else f'a{next(grupo_seq)}'
+        # a pessoa vê que a baixa é de outro dia (os pendentes ainda não têm baixa: a data deles é a de pagamento)
+        no_ssw = sorted({x['data_ssw'] for x in (S.get(i) or comp.get(i) or O.get(i) or {} for i in sids) if x.get('data_ssw')})
+        if no_ssw and prova != 'manual':
+            prova += ' · no SSW em ' + ' e '.join(f'{d:%d/%m} ({DIA_SEMANA[d.weekday()]})' for d in no_ssw)
         for bid in bids:
             aviso = res[bid].get('aviso')
             res[bid] = {'status': status, 'prova': prova, 'grupo': g, 'ssw': list(sids),
@@ -608,7 +637,7 @@ def conciliar(banco, ssw, componentes, decisoes, cobertura_456=None, dias_banco=
         com_prova.sort(key=lambda x: (-x[1][0], abs((_data(x[0]['data']) - b['data']).days)))
         s, (peso, rot) = com_prova[0]
         if peso or (len(perto) == 1 and not tem_pendente_com_prova(b)):
-            dias_ = (_data(s['data']) - b['data']).days
+            dias_ = (_data(s.get('data_ssw') or s['data']) - b['data']).days
             casar([b['id']], [s['id']], 'sug',
                   f'mesmo valor {abs(dias_)} dia(s) {"depois" if dias_ > 0 else "antes"}' + (f' · {rot}' if rot else ''))
 
@@ -898,6 +927,20 @@ def ler_banco(get_db, conta, de, ate):
         conn.close()
 
 
+def dias_com_movimento(get_db, conta, de, ate):
+    """Os dias em que o extrato anexado desta conta tem linha, com folga em volta do período da tela."""
+    conn = get_db()
+    try:
+        _garantir(conn)
+        with conn.cursor() as cur:
+            folga = timedelta(days=JANELA_CANDIDATOS)
+            cur.execute('SELECT DISTINCT data FROM conc_banco WHERE conta = %s AND data BETWEEN %s AND %s',
+                        (conta, de - folga, ate + folga))
+            return {r[0] for r in cur.fetchall()}
+    finally:
+        conn.close()
+
+
 def pares_aprendidos(get_db):
     """{chave do nome no banco: {chave do fornecedor}} — só de decisões ativas (desfazer desaprende)."""
     conn = get_db()
@@ -1132,13 +1175,13 @@ def itens_para_marcar(res_montar, conta, banco_id, acao, ja_tirou=False, ja_apro
                  'banco_memo': l.get('memo'), 'banco_valor': l.get('valor'), 'banco_quem': (l.get('contraparte') or {}).get('nome')}
         if acao == 'baixar':
             dados.update({'conta_banco': b, 'conta_agencia': a, 'conta_numero': c, 'conta_label': res_montar.get('apelido'),
-                          'data_pgto_477': s.get('data'), 'aprovacao': s.get('aprovacao'), 'remessa': s.get('remessa'),
+                          'data_pgto_477': s.get('data_ssw') or s.get('data'), 'aprovacao': s.get('aprovacao'), 'remessa': s.get('remessa'),
                           # o 477 não traz o dígito da agência e da conta: o robô copia de uma despesa já
                           # liquidada nesta conta (só abre e lê; nunca aperta nada nela)
                           'modelo': res_montar.get('modelo_conta')})
         else:
             dados.update({'conta_errada': s.get('conta'), 'conta_errada_label': s.get('conta_label'),
-                          'data_extrato_477': s.get('data'), 'forma': s.get('forma'),
+                          'data_extrato_477': s.get('data_ssw') or s.get('data'), 'forma': s.get('forma'),
                           'conta_certa': conta, 'conta_certa_label': res_montar.get('apelido')})
         itens.append({'ref': ref, 'uni': p[1], 'numlancto': p[2], 'parcela': p[3], 'valor': valor,
                       'data_banco': l['data'], 'banco': list(l.get('banco_grupo') or [l['id']]), 'dados': dados})
@@ -1176,7 +1219,7 @@ def itens_para_estornar_sobra(res_montar, conta, ssw_id):
                    'dados': {'nlanca': s.get('nlanca'), 'fornecedor': s.get('cliente_fornecedor'),
                              'historico': s.get('historico'), 'ssw_id': ssw_id, 'sem_banco': True,
                              'conta_errada': conta, 'conta_errada_label': res_montar.get('apelido'), 'conta_certa': None,
-                             'data_extrato_477': s.get('data')}}]
+                             'data_extrato_477': s.get('data_ssw') or s.get('data')}}]
 
 
 def robo_marcar(cur, conta, acao, itens, quem):
@@ -1636,7 +1679,7 @@ def dados_bi(dax456, dax477, conta, de, ate):
         }
 
     componentes, outras, modelos = {}, [], {}
-    lotes = [s for s in ssw if _eh_lote(s) and de - timedelta(days=JANELA_DIAS) <= s['data'] <= ate + timedelta(days=JANELA_DIAS)]
+    lotes = [s for s in ssw if _eh_lote(s)]       # a janela inteira: de 31/12 ao próximo dia útil passam de 3 dias
     dias_lote = {s['data'] for s in lotes}
     com_linha = set()
     if lotes:
@@ -1754,7 +1797,8 @@ def montar(get_db, dax456, dax477, conta, de, ate, recarregar=False):
     outras = [dict(o, conta_label=rotulo.get(o['conta'], o['conta'])) for o in bi.get('outras') or []]
     res = conciliar(banco, ssw, comp, decisoes, bi['cobertura'], dias_banco,
                     [dict(p) for p in bi.get('pendentes') or []], outras, pares_aprendidos(get_db),
-                    baixadas_valem=bool(bi.get('foto_456') and bi.get('foto_477') and bi['foto_456'] > bi['foto_477']))
+                    baixadas_valem=bool(bi.get('foto_456') and bi.get('foto_477') and bi['foto_456'] > bi['foto_477']),
+                    dias_movimento=dias_com_movimento(get_db, conta, de, ate))
     # saldo do banco: o do último arquivo que fecha no último dia do período com movimento
     ult = max(dias_banco) if dias_banco else None
     saldo_b = None

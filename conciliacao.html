@@ -215,6 +215,7 @@
       <b>De onde vem cada lado.</b> O banco é o OFX que você anexa (Internet Banking → extrato → OFX/Money). A conta é reconhecida pelo próprio arquivo; anexar o mesmo arquivo de novo não duplica nada.
       O SSW é o relatório <b>456</b> (conta corrente do banco no SSW), que o robô traz todo dia até ontem. O <b>DEBITO VIA RET BCO-LIQUIDACAO</b> do 456 é um lote: a tela abre o lote pelas liquidações do <b>477</b> daquela conta e dia, e cada PIX/boleto do banco casa com a sua despesa.<br>
       <b>Conciliado (automático)</b> — mesmo dia e mesmo valor. Quando há mais de um com o mesmo valor no dia, quem decide o par é a prova: CNPJ, os 6 dígitos visíveis do CPF ou o nome. A baixa feita hoje aparece conciliada assim que o 477 é atualizado, sem esperar o 456 da madrugada; com valores iguais no dia, concilia se a quantidade for a mesma dos dois lados, e fica em "A confirmar" se faltar algum e nenhum nome desempatar.<br>
+      <b>Fim de semana e feriado</b> — o banco só lança no próximo dia útil. O que está no SSW com data de sábado, domingo, feriado nacional ou 31/12 (balanço dos bancos) é comparado com o extrato desse dia útil. A data no SSW não muda, e a linha mostra as duas.<br>
       <b>A baixar na 476</b> — o banco pagou e a despesa ainda está <b>pendente</b> no 477 (foto da madrugada). Marque a caixinha <b>Robô</b> da linha para o robô baixar (o que não marcar fica pendente) e aperte <b>Rodar no servidor</b>: ele roda só a conta e o período que estão na tela. Ele confere no SSW na hora: se já tiver sido baixada à mão, não mexe. Depois, com a baixa no 456, a linha vira Conciliado sozinha.<br>
       <b>Em remessa</b> — a despesa foi enviada ao banco num arquivo de remessa e o retorno não veio (o "B" da última coluna do 477). O SSW não deixa baixar enquanto ela estiver lá, então o robô nem tenta. Tire da remessa no 475 e marque a caixinha <b>Robô</b>: a tela pergunta se já tirou e segue, sem precisar atualizar o 477 antes.<br>
       <b>Falta aprovar</b> — a despesa está sem aprovação no 477 e o SSW recusa a baixa, então o robô nem tenta. Aprove no SSW e marque a caixinha <b>Robô</b>: a tela pergunta se já aprovou e segue. Frete de agregado e de terceiro, diária, pedágio, tarifa bancária e juros não travam: o SSW baixa sem aprovação. Para ver todas, use <b>Situação › Falta aprovar no SSW</b>.<br>
@@ -622,11 +623,18 @@ function desenharBanco() {
   voltarFocoNota(focoNota, 'tabBanco');
 }
 
+// lançado no SSW no fim de semana ou feriado: a tela compara com o dia útil seguinte, que é quando o banco lança
+function dataSSW(s) {
+  if (!s.data_ssw) return dm(s.data);
+  const d = new Date(s.data_ssw + 'T12:00:00').getDay();
+  return `${dm(s.data_ssw)}<span class="sub2">${d === 0 ? 'dom' : d === 6 ? 'sáb' : 'sem banco'} · banco ${dm(s.data)}</span>`;
+}
+
 function tabelaSSW(itens, comCheck, marcados) {
   if (!itens.length) return '<div class="vazio-msg">Nenhum lançamento.</div>';
   return `<table><thead><tr>${comCheck ? '<th></th>' : ''}<th>Data</th><th class="n">Valor</th><th>Origem</th><th>Nº</th><th>No 477</th><th>Fornecedor / cliente</th><th>Histórico</th></tr></thead><tbody>` +
     itens.map(s => `<tr>${comCheck ? `<td><input type="checkbox" class="ck-ssw" value="${esc(s.id)}" data-v="${s.valor}" ${marcados && marcados.has(s.id) ? 'checked' : ''}></td>` : ''}
-      <td class="mono">${dm(s.data)}</td><td class="n mono ${s.valor > 0 ? 'cr' : 'db'}">${brl(s.valor)}</td>
+      <td class="mono">${dataSSW(s)}</td><td class="n mono ${s.valor > 0 ? 'cr' : 'db'}">${brl(s.valor)}</td>
       <td class="mono dim">${esc(s.orig || '')}</td><td class="mono">${esc(s.nlanca || '')}</td><td>${no477(s) || '<span class="faint">—</span>'}</td>
       <td class="corta">${esc(s.cliente_fornecedor || s.nome || '')}</td><td style="white-space:normal;min-width:220px">${esc(s.historico || '')}</td></tr>`).join('') + '</tbody></table>';
 }
@@ -827,7 +835,7 @@ function desenharSobras() {
       const lote = s.lote ? `<span class="sub2">lote: ${s.lote.casados} de ${s.lote.componentes} despesas do 477 casadas · 477 soma ${brl(s.lote.soma)}</span>` : '';
       return `<tr class="lin ${aberta ? 'aberta' : ''}" data-id="${esc(s.id)}">
         <td class="ck">${caixinhaSobra(s)}</td>
-        <td class="mono"><span class="seta">▸</span> ${dm(s.data)}</td><td class="n mono ${s.valor > 0 ? 'cr' : 'db'}">${brl(s.valor)}</td>
+        <td class="mono"><span class="seta">▸</span> ${dataSSW(s)}</td><td class="n mono ${s.valor > 0 ? 'cr' : 'db'}">${brl(s.valor)}</td>
         <td class="mono dim">${esc(s.orig || '')}</td><td class="mono">${esc(s.nlanca || '')}</td>
         <td class="corta">${esc(s.cliente_fornecedor || s.nome || '')}</td><td class="corta">${esc(s.historico || '')}${lote}</td>
         <td><span class="chip ${s.status}">${s.status === 'marcado' ? esc(D.motivos_ssw[s.motivo] || 'Marcado') : 'Só no SSW'}</span>${chipsSobra(s)}</td>${celulaNota('ssw', s)}</tr>` +
@@ -880,7 +888,7 @@ function chipsSobra(s) {
 }
 async function marcarSobra(c) {
   const s = D.sobras.find(x => x.id === c.dataset.id);
-  if (c.checked && !confirm(`ESTORNAR no SSW a baixa de ${s.nlanca || ''} ${s.cliente_fornecedor || ''}, R$ ${brl(Math.abs(s.valor))}, em ${dma(s.data)}?\n\nEla está baixada em ${D.apelido}, mas o dinheiro não saiu desta conta.\nEstornada, a despesa volta a ficar pendente no 477 para ser baixada na conta certa.\n\nNada vai para o SSW antes do "Rodar no servidor".`)) { c.checked = false; return; }
+  if (c.checked && !confirm(`ESTORNAR no SSW a baixa de ${s.nlanca || ''} ${s.cliente_fornecedor || ''}, R$ ${brl(Math.abs(s.valor))}, em ${dma(s.data_ssw || s.data)}?\n\nEla está baixada em ${D.apelido}, mas o dinheiro não saiu desta conta.\nEstornada, a despesa volta a ficar pendente no 477 para ser baixada na conta certa.\n\nNada vai para o SSW antes do "Rodar no servidor".`)) { c.checked = false; return; }
   c.disabled = true;
   let r;
   if (c.checked) r = await fetch('/api/conciliacao/robo/marcar', {method: 'POST', headers: {'Content-Type': 'application/json'},
@@ -898,7 +906,7 @@ async function marcarSobra(c) {
 
 function detalheSobra(s) {
   const cab = `<div class="campos"><div><span class="l">Lançamento</span><span class="mono">${esc(s.orig || '')} ${esc(s.nlanca || '—')}</span></div>
-    <div><span class="l">Data</span><span class="mono">${dma(s.data)}</span></div><div><span class="l">Valor</span><span class="mono">${brl(s.valor)}</span></div>
+    <div><span class="l">Data</span><span class="mono">${dma(s.data_ssw || s.data)}</span></div><div><span class="l">Valor</span><span class="mono">${brl(s.valor)}</span></div>
     <div><span class="l">Histórico</span>${esc(s.historico || '—')}</div></div>${blocoNotas('ssw', s)}`;
   if (s.status === 'marcado') return `<div class="det">${cab}<div class="bloco"><h4>Marcado: ${esc(D.motivos_ssw[s.motivo] || s.motivo)}</h4>${quemQuando(s.decisao)}
     <div class="acoes"><button class="acao nao" data-acao="desfazer" data-dec="${s.decisao.id}">Desfazer</button></div></div></div>`;
