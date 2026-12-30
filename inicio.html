@@ -11,7 +11,7 @@
 <script src="/tema.js"></script>
 <style>
   /* Três jeitos de chegar numa tela (30/12/2026): buscar, as que a pessoa mais abre, e a lista inteira por área.
-     Antes era um cartão com texto por tela; com mais de 40 ninguém achava nada. A descrição agora aparece na busca e no title. */
+     Antes era um cartão com texto por tela; com mais de 40 ninguém achava nada. A descrição aparece na busca, no title e, para quem tem até 8 telas, na própria lista. */
   * { margin: 0; padding: 0; box-sizing: border-box; }
   body { font-family: 'DM Sans', sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
 
@@ -62,6 +62,17 @@
   .area a:hover { background: var(--surface2); }
   a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
+  /* Quem tem poucas telas: linha maior, com a descrição à vista; busca e "mais usadas" só repetiriam a lista */
+  .areas.poucas { display: block; max-width: calc(100% - 340px); }
+  .poucas .area + .area { margin-top: 26px; }
+  .poucas .area ul { display: grid; gap: 6px 28px; max-width: 640px; }
+  .poucas.duas .area ul { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: none; }
+  .poucas .area h2 { color: var(--text-dim); margin-bottom: 10px; }
+  .poucas .area a { align-items: flex-start; gap: 14px; margin: 0 -12px; padding: 12px; border-radius: 10px; }
+  .poucas .area .ico { width: 30px; font-size: 1.35rem; line-height: 1.2; }
+  .poucas .area b { display: block; font-size: 1.08rem; font-weight: 600; }
+  .poucas .area .desc { display: block; margin-top: 3px; color: var(--text-dim); font-size: .88rem; line-height: 1.45; }
+
   .achados { max-width: 820px; list-style: none; }
   .achados a { gap: 14px; padding: 11px 14px; align-items: flex-start; }
   .achados a.mira { background: var(--surface2); }
@@ -77,14 +88,15 @@
     .area.larga ul { columns: 1; }
     .pequenas { grid-column: 1 / -1; grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .logo { width: 200px; }
-    .busca { max-width: calc(100% - 230px); }
+    .busca, .areas.poucas { max-width: calc(100% - 230px); }
+    .poucas.duas .area ul { grid-template-columns: minmax(0, 1fr); }
   }
   @media (max-width: 760px) {
     .dashboard { padding: 22px 16px 40px; }
     .logo { position: static; display: block; width: 150px; margin-bottom: 18px; }
     .conta { position: absolute; top: 28px; right: 16px; }
     .conta a, .conta button { height: 38px; }
-    .busca { max-width: none; }
+    .busca, .areas.poucas { max-width: none; }
     .areas, .pequenas { grid-template-columns: minmax(0, 1fr); gap: 22px; }
     .area a { padding: 11px 8px; }
     .usadas .lista { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -125,6 +137,7 @@
 const GRUPOS = window.NAV_GRUPOS || [], ABAS = window.NAV_ABAS || [], DESC = window.NAV_DESCRICOES || {};
 const MUITAS = 9;        // área com mais telas que isto ocupa duas colunas
 const MAX_USADAS = 6;
+const POUCAS = 8;        // até aqui a tela mostra a descrição de cada uma, sem busca nem "mais usadas"
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -133,6 +146,7 @@ const nomeDe = a => a.label.split(' ').slice(1).join(' ');
 const descDe = a => (DESC[a.id] || [''])[0];
 const grupoDe = a => (GRUPOS.find(g => g.abas.includes(a.id)) || {}).nome || '';
 const link = a => `<a href="${esc(a.href)}" title="${esc(descDe(a))}"><span class="ico">${esc(icoDe(a))}</span><span>${esc(nomeDe(a))}</span></a>`;
+const linkComDesc = a => `<a href="${esc(a.href)}"><span class="ico">${esc(icoDe(a))}</span><span><b>${esc(nomeDe(a))}</b><span class="desc">${esc(descDe(a))}</span></span></a>`;
 
 let ME = null;
 
@@ -143,15 +157,18 @@ function desenharAreas() {
       .sort((a, b) => nomeDe(a).localeCompare(nomeDe(b), 'pt-BR')),
   })).filter(g => g.abas.length);
 
+  const total = areas.reduce((n, g) => n + g.abas.length, 0), poucas = total <= POUCAS;
+  $('areas').className = 'areas' + (poucas ? ' poucas' : '') + (poucas && total > 4 ? ' duas' : '');
+
   const html = g => `<section class="area${g.abas.length > MUITAS ? ' larga' : ''}"><h2>${esc(g.nome)}</h2><ul>`
-    + g.abas.map(a => `<li>${link(a)}</li>`).join('') + '</ul></section>';
+    + g.abas.map(a => `<li>${(poucas ? linkComDesc : link)(a)}</li>`).join('') + '</ul></section>';
   const grandes = areas.filter(g => g.abas.length > MUITAS), pequenas = areas.filter(g => g.abas.length <= MUITAS);
   // Só há o que empilhar quando existe área grande ao lado; quem tem poucas telas vê uma área por coluna.
   $('areas').innerHTML = !areas.length
     ? '<p class="vazio">Nenhuma tela liberada para o seu usuário.<br>Fale com o administrador para receber acesso.</p>'
     : grandes.length ? grandes.map(html).join('') + `<div class="pequenas">${pequenas.map(html).join('')}</div>`
     : pequenas.map(html).join('');
-  return areas.reduce((n, g) => n + g.abas.length, 0);
+  return total;
 }
 
 function desenharUsadas(telas) {
@@ -196,8 +213,9 @@ async function montar() {
   if (primeiro) $('ola').textContent = `Olá, ${primeiro}`;
   if (window.Tema && window.navBotaoTema) $('conta').prepend(window.navBotaoTema());
   const total = desenharAreas();
-  $('buscaBloco').hidden = total < 5;          // com meia dúzia de telas a lista já é a busca
-  if (total >= 5) desenharUsadas(usadas && usadas.telas);
+  const comBusca = total > POUCAS;
+  $('buscaBloco').hidden = !comBusca;
+  if (comBusca) desenharUsadas(usadas && usadas.telas);
 
   $('buscaTela').addEventListener('input', buscar);
   $('buscaTela').addEventListener('keydown', ev => {
@@ -208,13 +226,13 @@ async function montar() {
 
   // Nas outras telas quem atende o Ctrl+K é o menu.
   document.addEventListener('keydown', ev => {
-    if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === 'k') { ev.preventDefault(); $('buscaTela').focus(); $('buscaTela').select(); }
+    if (comBusca && (ev.ctrlKey || ev.metaKey) && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === 'k') { ev.preventDefault(); $('buscaTela').focus(); $('buscaTela').select(); }
   });
 
   $('loadingScreen').style.display = 'none';
   $('dashboard').classList.add('active');
   // No celular o foco abriria o teclado por cima da lista.
-  if (total >= 5 && window.matchMedia('(hover: hover)').matches) $('buscaTela').focus();
+  if (comBusca && window.matchMedia('(hover: hover)').matches) $('buscaTela').focus();
 }
 
 // Sem o placeholder data-nav-menu, o nav-perms.js não monta a barra lateral aqui; segue aplicando o tema salvo da pessoa.
