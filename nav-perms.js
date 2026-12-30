@@ -635,6 +635,7 @@
   window.navPodeVer = podeVer;
   window.NAV_DESCRICOES = DESCRICOES;
   window.navBuscar = buscar;
+  window.navBotaoTema = botaoTema;       // o /inicio não tem o menu e põe o botão no topo dele
 
   function iniciar() {
     fetch('/api/me', { credentials: 'same-origin' })
