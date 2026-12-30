@@ -443,7 +443,7 @@ def salvar(cur, aid, dados, onvio, beneficios, arquivo, usuario, enviar: bool):
         if ocupado:
             return None, f"O robô está trabalhando nesta admissão ({', '.join(ocupado)}). Espere terminar."
         if tar.get("rhid") in ("feito", "conferir"):
-            erro = _pedir_gestor(cur, aid, dados, beneficios["rhid"], gestor_antes, usuario)
+            erro = _pedir_gestor(cur, aid, beneficios["rhid"], gestor_antes, usuario)
             if erro:
                 return None, erro
         cur.execute("""UPDATE rh_admissao SET cpf=%s, nome=%s, dados=%s, beneficios=%s,
@@ -485,7 +485,7 @@ def salvar(cur, aid, dados, onvio, beneficios, arquivo, usuario, enviar: bool):
     return aid, None
 
 
-def _pedir_gestor(cur, aid, dados, rhid, antes, usuario):
+def _pedir_gestor(cur, aid, rhid, antes, usuario):
     """O Ponto já foi feito e a RH escolheu (ou trocou) o gestor: o worker só mexe no lideres.json, sem abrir o
     RHID — repetir a tarefa poderia cadastrar a pessoa duas vezes. Devolve o motivo quando não dá."""
     gestor = rhid.get("gestor") or ""
@@ -493,8 +493,6 @@ def _pedir_gestor(cur, aid, dados, rhid, antes, usuario):
         return None
     if not gestor:
         return "O Ponto já está feito: escolha outro gestor em vez de deixar em branco."
-    if not dados.get("matricula"):
-        return "Preencha a matrícula (bloco Contrato): é por ela que o gestor recebe as ocorrências."
     cur.execute("SELECT id, estado FROM rh_tarefa WHERE admissao_id=%s AND sistema='rhid'", (aid,))
     tid, estado = cur.fetchone()
     # trocou de novo antes de o robô gravar: o 'anterior' que vale é o primeiro (o que está no servidor)
@@ -641,11 +639,22 @@ def robo_proxima(cur, corpo: dict) -> dict:
     ok = gravar_lideres(cur, (corpo or {}).get("lideres_rhid"))
     for g in (corpo or {}).get("gestores_feitos") or []:
         _gestor_gravado(cur, g)
+    if (corpo or {}).get("gestor_por_nome") and config(cur, "gestor_por_nome")[0] is None:
+        # 30/12/2026: a ligação passou da matrícula (o Onvio manda em branco) para o nome. Uma vez só, quando o
+        # worker novo aparece: quem já tinha gestor volta à fila para o nome entrar na equipe.
+        cur.execute("""INSERT INTO rh_gestor_pendente (tarefa_id, gestor)
+                       SELECT t.id, a.beneficios->'rhid'->>'gestor' FROM rh_tarefa t
+                       JOIN rh_admissao a ON a.id = t.admissao_id
+                       WHERE t.sistema='rhid' AND t.estado IN ('feito', 'conferir')
+                         AND COALESCE(a.beneficios->'rhid'->>'gestor', '') <> ''
+                       ON CONFLICT (tarefa_id) DO NOTHING""")
+        gravar_config(cur, "gestor_por_nome", True)
     tarefa = proxima(cur)
-    cur.execute("""SELECT p.tarefa_id, p.gestor, p.anterior, a.dados->>'matricula' FROM rh_gestor_pendente p
+    cur.execute("""SELECT p.tarefa_id, p.gestor, p.anterior, a.dados->>'matricula', a.dados->>'nome' FROM rh_gestor_pendente p
                    JOIN rh_tarefa t ON t.id = p.tarefa_id JOIN rh_admissao a ON a.id = t.admissao_id
                    ORDER BY p.em""")
-    gestores = [{"tarefa_id": r[0], "gestor": r[1], "anterior": r[2], "matricula": r[3] or ""} for r in cur.fetchall()]
+    gestores = [{"tarefa_id": r[0], "gestor": r[1], "anterior": r[2], "matricula": r[3] or "", "nome": r[4] or ""}
+                for r in cur.fetchall()]
     return {"tarefa": tarefa, "lideres_ok": ok, "gestores": gestores}
 
 
