@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Checklist dos cavalos — Rizza Log</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%2338bdf8'/%3E%3Ctext x='50' y='72' font-family='Arial,sans-serif' font-size='68' font-weight='900' text-anchor='middle' fill='%230a0e17'%3ER%3C/text%3E%3C/svg%3E">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/tema.css">
+<script>try{if(localStorage.getItem("rizza:tema")==="claro")document.documentElement.dataset.tema="claro"}catch(e){}</script>
+<script src="/tema.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'DM Sans', sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+  [hidden] { display: none !important; }
+  .dashboard { padding: 20px; }
+  .top-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; flex-wrap: wrap; gap: 12px; }
+  .top-bar h1 { font-size: 1.35rem; font-weight: 700; }
+  .meta { font-size: 0.78rem; color: var(--text-dim); margin-top: 3px; }
+  .acoes { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .btn-sm { padding: 8px 14px; background: var(--surface2); border: 1px solid var(--border); color: var(--text); font-family: inherit; font-weight: 500; font-size: 0.82rem; border-radius: 8px; cursor: pointer; }
+  .btn-sm:hover { border-color: var(--accent); color: var(--accent); }
+  .btn-sm:disabled { opacity: .5; cursor: default; }
+  .btn-pri { background: rgba(var(--accent-rgb),0.15); border-color: rgba(var(--accent-rgb),0.4); color: var(--accent); }
+  .btn-linha { padding: 4px 10px; font-size: 0.74rem; }
+
+  .farois { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 12px; }
+  .farol { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; cursor: pointer; display: flex; align-items: center; gap: 14px; text-align: left; color: var(--text); font-family: inherit; }
+  .farol:hover, .farol.on { border-color: var(--c); }
+  .farol.on { background: rgba(var(--c-rgb),0.08); }
+  .luz { width: 16px; height: 16px; border-radius: 50%; background: var(--c); flex: none; box-shadow: 0 0 0 5px rgba(var(--c-rgb),0.18); }
+  .farol .v { font-size: 1.8rem; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+  .farol .k { font-size: 0.8rem; color: var(--text-dim); margin-top: 4px; }
+  .c-ok { --c: var(--green); --c-rgb: var(--green-rgb); }
+  .c-vencendo { --c: var(--orange); --c-rgb: var(--orange-rgb); }
+  .c-vencido { --c: var(--red); --c-rgb: var(--red-rgb); }
+  .c-sem_dado { --c: var(--gray); --c-rgb: var(--text-faint-rgb); }
+
+  .aviso { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; margin-bottom: 12px; font-size: 0.82rem; line-height: 1.5; display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+  .aviso.erro { border-color: rgba(var(--red-rgb),.5); }
+  .table-wrapper { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  .table-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border-bottom: 1px solid var(--border); font-size: 0.8rem; color: var(--text-dim); }
+  .campo { padding: 7px 10px; background: var(--surface2); border: 1px solid var(--border); border-radius: 6px; color: var(--text); font-family: inherit; font-size: 0.82rem; }
+  .table-scroll { overflow: auto; max-height: calc(100vh - 265px); min-height: 260px; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.82rem; white-space: nowrap; }
+  thead th { position: sticky; top: 0; background: var(--surface2); padding: 9px 12px; text-align: left; font-weight: 600; font-size: 0.74rem; color: var(--text-dim); border-bottom: 1px solid var(--border); z-index: 1; }
+  td { padding: 9px 12px; border-bottom: 1px solid var(--border); }
+  tbody tr:hover { background: rgba(var(--accent-rgb),0.05); }
+  .placa { font-family: 'JetBrains Mono', monospace; font-weight: 500; }
+  .dim { color: var(--text-dim); }
+  .peq { font-size: 0.72rem; }
+  .badge { padding: 3px 9px; border-radius: 5px; font-size: 0.74rem; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; background: rgba(var(--c-rgb),0.15); color: var(--c); }
+  .badge::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+  .vazio { padding: 40px; text-align: center; color: var(--text-dim); white-space: normal; line-height: 1.6; }
+
+  .veu { position: fixed; inset: 0; background: rgba(var(--sombra-rgb),.5); z-index: 950; display: flex; align-items: center; justify-content: center; padding: 16px; }
+  .caixa { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 18px; width: min(400px, 100%); }
+  .caixa h2 { font-size: 1rem; margin-bottom: 12px; }
+  .caixa label { display: block; font-size: 0.76rem; color: var(--text-dim); margin: 10px 0 4px; }
+  .caixa .campo { width: 100%; }
+  .caixa p { font-size: 0.84rem; line-height: 1.5; }
+  .caixa .pe { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+  .caixa .err { color: var(--red); font-size: 0.8rem; margin-top: 8px; min-height: 1em; }
+  @media (max-width: 700px) { .dashboard { padding: 12px; } .farol { padding: 10px; gap: 8px; flex-direction: column; align-items: flex-start; } .farol .v { font-size: 1.4rem; } }
+</style>
+</head>
+<body>
+<div class="dashboard">
+  <div class="top-bar">
+    <div>
+      <h1>✅ Checklist dos cavalos</h1>
+      <div class="meta" id="meta">carregando…</div>
+    </div>
+    <div class="acoes">
+      <span data-nav-menu data-nav-style="btn-wrap" data-nav-active="checklist"></span>
+      <button class="btn-sm" id="btnAtualizar">↻ Atualizar</button>
+      <button class="btn-sm" id="btnImportar">⬆ Importar planilha</button>
+      <input type="file" id="arq" accept=".xlsx" hidden>
+      <button class="btn-sm btn-pri" id="btnAdicionar">+ Adicionar cavalo</button>
+    </div>
+  </div>
+  <div class="farois" id="farois"></div>
+  <div class="aviso" id="aviso" hidden><div id="avisoTxt"></div><button class="btn-sm btn-linha" id="avisoX">Fechar</button></div>
+  <div class="table-wrapper">
+    <div class="table-head">
+      <span id="contagem">—</span>
+      <div class="acoes">
+        <button class="btn-sm btn-linha" id="btnSemDado" hidden></button>
+        <select class="campo" id="fVinculo" aria-label="Vínculo"><option value="">Frota e agregados</option><option>Frota</option><option value="Agregado">Agregados</option></select>
+        <input class="campo" id="fQ" placeholder="placa ou motorista" aria-label="Buscar">
+        <button class="btn-sm btn-linha" id="btnRemovidas"></button>
+      </div>
+    </div>
+    <div class="table-scroll" id="caixaTabela"></div>
+  </div>
+</div>
+<div id="modal"></div>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var S = { d: null, farol: '', removidas: false, espera: null };
+  var FAROIS = { ok: 'Em dia', vencendo: 'Vencendo', vencido: 'Vencido', sem_dado: 'Sem dado' };
+  function esc(t) { return String(t == null ? '' : t).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function dt(iso, ano) { return iso ? new Date(iso).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: ano ? 'numeric' : undefined, hour: '2-digit', minute: '2-digit' }).replace(',', '') : '—'; }
+  function dia(iso) { return iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) : ''; }
+  function api(url, corpo) {
+    var o = { credentials: 'same-origin' };
+    if (corpo) { o.method = 'POST'; if (corpo instanceof FormData) o.body = corpo; else { o.headers = { 'Content-Type': 'application/json' }; o.body = JSON.stringify(corpo); } }
+    return fetch(url, o).then(function (r) { return r.json().catch(function () { return { ok: false, error: 'HTTP ' + r.status }; }); })
+      .then(function (j) { if (!j.ok) throw new Error(j.error || 'erro'); return j; });
+  }
+  function avisar(html, erro) { $('avisoTxt').innerHTML = html; $('aviso').classList.toggle('erro', !!erro); $('aviso').hidden = false; }
+
+  function prazo(l) {
+    if (l.farol === 'sem_dado') return '<span class="dim">' + (l.situacao === 'nao_encontrado' ? 'placa não encontrada na Insignia' : l.erro ? 'a consulta falhou' : 'aguardando consulta') + '</span>';
+    if (l.dias == null) return 'vencido ou nunca feito';
+    if (l.farol === 'vencido') return l.dias === 0 ? 'venceu hoje' : l.dias === -1 ? 'venceu ontem' : 'venceu há ' + -l.dias + ' dias';
+    return l.dias === 0 ? 'vence hoje' : l.dias === 1 ? 'vence amanhã' : 'vence em ' + l.dias + ' dias';
+  }
+  function filtradas(semFarol) {
+    var q = $('fQ').value.trim().toUpperCase(), qp = q.replace(/[^A-Z0-9]/g, ''), v = $('fVinculo').value;
+    return (S.removidas ? S.d.removidas : S.d.linhas).filter(function (l) {
+      return (!v || l.vinculo === v) && (semFarol || S.removidas || !S.farol || l.farol === S.farol) &&
+        (!q || (l.motorista || '').toUpperCase().indexOf(q) >= 0 || (qp && (l.placa + ' ' + (l.placa_gr || '')).indexOf(qp) >= 0));
+    });
+  }
+  function desenhar() {
+    var d = S.d, base = S.removidas ? d.linhas : filtradas(true), n = { ok: 0, vencendo: 0, vencido: 0, sem_dado: 0 };
+    base.forEach(function (l) { n[l.farol]++; });
+    var leg = { ok: 'Em dia', vencendo: 'Vencem nos próximos ' + d.dias_laranja + ' dias', vencido: 'Vencidos' };
+    $('farois').innerHTML = ['ok', 'vencendo', 'vencido'].map(function (f) {
+      return '<button class="farol c-' + f + (S.farol === f && !S.removidas ? ' on' : '') + '" data-f="' + f + '" aria-pressed="' + (S.farol === f) + '"><span class="luz"></span><span><div class="v">' + n[f] + '</div><div class="k">' + leg[f] + '</div></span></button>';
+    }).join('');
+    $('btnSemDado').hidden = !n.sem_dado || S.removidas;
+    $('btnSemDado').textContent = (S.farol === 'sem_dado' ? '✕ ' : '') + n.sem_dado + ' sem dado da Insignia';
+    $('btnRemovidas').hidden = !d.removidas.length && !S.removidas;
+    $('btnRemovidas').textContent = S.removidas ? '← Voltar para a lista' : 'Removidos (' + d.removidas.length + ')';
+    $('meta').textContent = (d.rodando ? 'consultando a Insignia agora…' : d.atualizado_em ? 'consultado na Insignia em ' + dt(d.atualizado_em) : 'ainda não consultado') +
+      (d.auto ? ' · atualiza sozinho a cada ' + d.intervalo_min + ' min' : '') + (d.aviso_ligado ? ' · aviso no WhatsApp ' + d.dias_aviso + ' dias antes' : '');
+    $('btnAtualizar').disabled = d.rodando;
+    var ls = filtradas();
+    $('contagem').textContent = ls.length + (S.removidas ? ' removido' : ' cavalo') + (ls.length === 1 ? '' : 's');
+    if (!ls.length) {
+      $('caixaTabela').innerHTML = '<div class="vazio">' + (S.removidas ? 'Nenhum cavalo removido.' : d.linhas.length ? 'Nenhum cavalo com esse filtro.' :
+        'A lista está vazia.<br>Importe a planilha da frota e a dos agregados, ou adicione um cavalo.') + '</div>';
+      return;
+    }
+    $('caixaTabela').innerHTML = '<table><thead><tr><th>Cavalo</th><th>Situação</th><th>Vencimento</th><th>Prazo</th><th>Vínculo</th><th>Motorista</th><th>Checklist</th><th>Último manifesto</th><th></th></tr></thead><tbody>' +
+      ls.map(function (l) {
+        var restr = /RESTRI/.test(l.status || '');
+        return '<tr><td class="placa">' + esc(l.placa) + (l.placa_gr && l.placa_gr !== l.placa ? '<div class="dim peq" title="a Insignia cadastrou este veículo com a outra grafia da placa">na Insignia: ' + esc(l.placa_gr) + '</div>' : '') + '</td>' +
+          '<td><span class="badge c-' + l.farol + '">' + FAROIS[l.farol] + '</span></td>' +
+          '<td>' + (l.validade ? dt(l.validade, true) : '<span class="dim">—</span>') + '</td><td>' + prazo(l) +
+          (l.erro && l.farol !== 'sem_dado' ? ' <span class="dim peq" title="' + esc(l.erro) + '">(última consulta falhou; dado de ' + dt(l.consultado_em) + ')</span>' : '') + '</td>' +
+          '<td>' + esc(l.vinculo) + '</td><td>' + (esc(l.motorista) || '<span class="dim">—</span>') + '</td>' +
+          '<td>' + (l.numero ? 'nº ' + l.numero + (restr ? ' <span style="color:var(--orange)" title="' + esc(l.itens || '') + '">com restrição</span>' : '') : '<span class="dim">—</span>') + '</td>' +
+          '<td>' + (l.ult_manifesto ? esc(l.ult_manifesto) + ' <span class="dim">' + dia(l.ult_manifesto_dia) + '</span>' : '<span class="dim">—</span>') + '</td>' +
+          '<td><button class="btn-sm btn-linha" data-' + (S.removidas ? 'devolver' : 'remover') + '="' + esc(l.placa) + '">' + (S.removidas ? 'Devolver à lista' : 'Remover') + '</button></td></tr>';
+      }).join('') + '</tbody></table>';
+  }
+  // a consulta roda no servidor: enquanto ela não acaba, a tela se atualiza sozinha
+  function carregar(aguardar) {
+    clearTimeout(S.espera);
+    return api('/api/checklist').then(function (j) {
+      S.d = j; desenhar();
+      if (j.erro && !j.rodando && aguardar) avisar('A última consulta falhou: ' + esc(j.erro), true);
+      var pendente = j.linhas.some(function (l) { return !l.situacao && !l.erro; });
+      if (j.rodando || (aguardar > 0 && pendente)) S.espera = setTimeout(function () { carregar(aguardar - 1); }, 2000);
+    }).catch(function (e) {
+      if (!S.d) $('caixaTabela').innerHTML = '<div class="vazio">Não deu para abrir a lista: ' + esc(e.message) + '</div>';
+      else avisar('Não deu para atualizar a tela: ' + esc(e.message), true);
+    });
+  }
+
+  function modal(html, abrir) {
+    $('modal').innerHTML = '<div class="veu"><div class="caixa" role="dialog" aria-modal="true">' + html + '</div></div>';
+    $('modal').querySelector('[data-x]').onclick = fechar;
+    $('modal').firstChild.onmousedown = function (e) { if (e.target === this) fechar(); };
+    abrir();
+  }
+  function fechar() { $('modal').innerHTML = ''; }
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') fechar(); });
+
+  $('btnAdicionar').onclick = function () {
+    modal('<h2>Adicionar cavalo</h2><form id="fAdd"><label for="aPlaca">Placa</label><input class="campo" id="aPlaca" maxlength="8" autocomplete="off" required>' +
+      '<label for="aVinc">Vínculo</label><select class="campo" id="aVinc"><option>Agregado</option><option>Frota</option></select>' +
+      '<label for="aMot">Motorista (opcional)</label><input class="campo" id="aMot" maxlength="120" autocomplete="off"><div class="err" id="aErr"></div>' +
+      '<div class="pe"><button type="button" class="btn-sm" data-x>Cancelar</button><button class="btn-sm btn-pri">Adicionar</button></div></form>', function () {
+      $('aPlaca').focus();
+      $('fAdd').onsubmit = function (e) {
+        e.preventDefault();
+        var p = $('aPlaca').value.toUpperCase(), b = this.querySelector('.btn-pri'); b.disabled = true;
+        api('/api/checklist/adicionar', { placa: p, vinculo: $('aVinc').value, motorista: $('aMot').value }).then(function (j) {
+          fechar(); S.removidas = false;
+          avisar(esc(p) + ({ nova: ' entrou na lista.', devolvida: ' voltou para a lista.', ja_tinha: ' já estava na lista.' }[j.resultado]));
+          carregar(10);
+        }).catch(function (x) { $('aErr').textContent = x.message; b.disabled = false; });
+      };
+    });
+  };
+  $('caixaTabela').onclick = function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.remover) {
+      var p = b.dataset.remover;
+      modal('<h2>Remover ' + esc(p) + '?</h2><p>O cavalo sai da lista e do aviso. Um manifesto novo não traz ele de volta; para voltar, use "Removidos" ou "Adicionar".</p><div class="err" id="rErr"></div><div class="pe"><button class="btn-sm" data-x>Cancelar</button><button class="btn-sm btn-pri" id="rOk">Remover</button></div>', function () {
+        $('rOk').focus();
+        $('rOk').onclick = function () { this.disabled = true; api('/api/checklist/remover', { placa: p }).then(function () { fechar(); avisar(esc(p) + ' saiu da lista.'); carregar(); }).catch(function (x) { $('rErr').textContent = x.message; $('rOk').disabled = false; }); };
+      });
+    } else if (b.dataset.devolver) {
+      var l = S.d.removidas.filter(function (x) { return x.placa === b.dataset.devolver; })[0]; b.disabled = true;
+      api('/api/checklist/adicionar', { placa: l.placa, vinculo: l.vinculo }).then(function () { if (S.d.removidas.length === 1) S.removidas = false; avisar(esc(l.placa) + ' voltou para a lista.'); carregar(5); })
+        .catch(function (x) { avisar(esc(x.message), true); b.disabled = false; });
+    }
+  };
+  $('btnImportar').onclick = function () { $('arq').click(); };
+  $('arq').onchange = function () {
+    var a = this.files[0]; if (!a) return;
+    var fd = new FormData(), b = $('btnImportar'); fd.append('arquivo', a); b.disabled = true; b.textContent = 'Importando…';
+    api('/api/checklist/importar', fd).then(function (j) {
+      var c = j.contagem;
+      avisar('<b>' + esc(a.name) + '</b>: ' + c.nova + ' cavalo' + (c.nova === 1 ? ' novo' : 's novos') + (c.ja_tinha ? ' · ' + c.ja_tinha + ' já estavam na lista' : '') +
+        (c.removida ? ' · ' + c.removida + ' continuam removidos' : '') + (j.ignoradas ? ' · ' + j.ignoradas + ' linhas que não são cavalo nem truck ficaram de fora' : '') +
+        (j.problemas.length ? '<br>Não entraram: ' + j.problemas.map(esc).join(' · ') : ''));
+      carregar(c.nova ? 10 : 0);
+    }).catch(function (e) { avisar('Não importei: ' + esc(e.message), true); })
+      .then(function () { b.disabled = false; b.textContent = '⬆ Importar planilha'; $('arq').value = ''; });
+  };
+  $('btnAtualizar').onclick = function () {
+    this.disabled = true;
+    api('/api/checklist/atualizar', {}).then(function () { S.espera = setTimeout(function () { carregar(3); }, 600); }).catch(function (e) { avisar(esc(e.message), true); $('btnAtualizar').disabled = false; });
+  };
+  $('farois').onclick = function (e) { var b = e.target.closest('[data-f]'); if (!b) return; S.farol = S.farol === b.dataset.f && !S.removidas ? '' : b.dataset.f; S.removidas = false; desenhar(); };
+  $('btnSemDado').onclick = function () { S.farol = S.farol === 'sem_dado' ? '' : 'sem_dado'; desenhar(); };
+  $('btnRemovidas').onclick = function () { S.removidas = !S.removidas; desenhar(); };
+  $('avisoX').onclick = function () { $('aviso').hidden = true; };
+  $('fVinculo').onchange = $('fQ').oninput = function () { if (S.d) desenhar(); };
+  $('caixaTabela').innerHTML = Carregando.html('Carregando os cavalos…');
+  carregar();
+  setInterval(function () { if (!document.hidden && S.d && !S.d.rodando) carregar(); }, 300000);
+})();
+</script>
+<script src="/nav-perms.js"></script>
+</body>
+</html>

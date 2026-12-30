@@ -38,6 +38,9 @@
     // Conformidade de SM com a regra da gerenciadora (08/10/26). Mesma permissão de Embarques.
     // 🛡 é Emoji 1.0 (glifo no Windows 10).
     { id: 'sm',            page: 'embarques',     href: '/embarques/sm',      label: '🛡 SM' },
+    // Vencimento do checklist do rastreador (Insignia) dos cavalos da frota e agregados (30/12/26). Mesma
+    // permissão de Embarques. ✅ é Emoji 1.0 (glifo no Windows 10); 🔧 já é da Manutenção.
+    { id: 'checklist',     page: 'embarques',     href: '/embarques/checklist', label: '✅ Checklist cavalos' },
     // Torre de controle (25/09/26): o "agora" da operação num painel só — estoque, fluxo do
     // dia, frota, exceções. Mesma permissão de Embarques; painel igual para todos.
     { id: 'torre',         page: 'embarques',     href: '/embarques/torre',   label: '🛰️ Torre' },
@@ -122,7 +125,7 @@
   // Grupos da barra E dos cards do /inicio — uma lista só, para os dois não divergirem
   // no dia em que alguém mover uma aba de grupo.
   var GRUPOS = [
-    { nome: 'Operação',   abas: ['torre', 'acompanhamento', 'viagem', 'canhotos', 'embarques', 'ordens', 'semordem', 'sm', 'mapa', 'pgr', 'jornada', 'ciot', 'veiculos', 'consumo', 'cais', 'manutencao', 'verda'] },
+    { nome: 'Operação',   abas: ['torre', 'acompanhamento', 'viagem', 'canhotos', 'embarques', 'ordens', 'semordem', 'sm', 'checklist', 'mapa', 'pgr', 'jornada', 'ciot', 'veiculos', 'consumo', 'cais', 'manutencao', 'verda'] },
     { nome: 'RH',         abas: ['rh_admissoes'] },
     { nome: 'Comercial',  abas: ['tarifas', 'faturamento', 'contratos'] },
     { nome: 'Financeiro', abas: ['auditoria', 'dre', 'projecao', 'despesas', 'conhecimentos', 'contabil', 'conciliacao', 'contas_receber', 'antecipacao', 'comissoes', 'pagamentos_ctrb', 'fechamento_autonomos', 'crm_documentos', 'cte_nestle'] },

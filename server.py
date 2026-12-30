@@ -4964,6 +4964,119 @@ def api_embarques_sm_validar(manifesto):
         conn.close()
 
 
+# ── Checklist do rastreador dos cavalos (30/12/2026) — `checklist_cavalos.py` ─────────────
+# Lista fixa de cavalos e trucks (frota + agregados) com o vencimento do checklist da Insignia em três faróis.
+@app.route('/embarques/checklist')
+@page_required('embarques')
+def checklist_cavalos_page():
+    return send_from_directory('.', 'checklist-cavalos.html')
+
+
+def _checklist_db(fn):
+    import checklist_cavalos as ck
+    conn = get_db()
+    try:
+        ck.garantir(conn)
+        with conn.cursor() as cur:
+            r = fn(cur)
+        conn.commit()
+        return r
+    finally:
+        conn.close()
+
+
+def _checklist_consultar(placa=None):
+    """Consulta a Insignia fora do pedido da tela: a lista toda, ou só a placa que acabou de entrar."""
+    import checklist_cavalos as ck
+
+    def _rodar():
+        try:
+            if placa is None:
+                ck.rodada(get_db)
+            else:
+                conn = get_db()
+                try:
+                    ck.consultar(conn, placa)
+                finally:
+                    conn.close()
+        except Exception as e:
+            print(f'⚠️  Checklist: falha na consulta: {e}')
+    threading.Thread(target=_rodar, daemon=True, name='ChecklistConsulta').start()
+
+
+@app.route('/api/checklist')
+@page_required('embarques')
+def api_checklist():
+    import checklist_cavalos as ck
+    try:
+        return jsonify({'ok': True, **_checklist_db(ck.listar)})
+    except Exception as e:
+        return jsonify({'ok': False, 'error': str(e)}), 500
+
+
+@app.route('/api/checklist/adicionar', methods=['POST'])
+@page_required('embarques')
+def api_checklist_adicionar():
+    import checklist_cavalos as ck
+    d = request.get_json(silent=True) or {}
+    placa = str(d.get('placa') or '')
+    try:
+        r = _checklist_db(lambda cur: ck.incluir(cur, placa, d.get('vinculo'), str(d.get('motorista') or ''), 'manual',
+                                                 session.get('nome'), devolver=True))
+    except ValueError as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+    except Exception as e:
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    if r != 'ja_tinha':
+        _checklist_consultar(placa)
+    return jsonify({'ok': True, 'resultado': r})
+
+
+@app.route('/api/checklist/remover', methods=['POST'])
+@page_required('embarques')
+def api_checklist_remover():
+    import checklist_cavalos as ck
+    placa = str((request.get_json(silent=True) or {}).get('placa') or '')
+    try:
+        if not _checklist_db(lambda cur: ck.remover(cur, placa, session.get('nome'))):
+            return jsonify({'ok': False, 'error': 'placa não está na lista'}), 404
+        return jsonify({'ok': True})
+    except Exception as e:
+        return jsonify({'ok': False, 'error': str(e)}), 500
+
+
+@app.route('/api/checklist/importar', methods=['POST'])
+@page_required('embarques')
+def api_checklist_importar():
+    import checklist_cavalos as ck
+    f = request.files.get('arquivo')
+    if not f or not f.filename:
+        return jsonify({'ok': False, 'error': 'Escolha a planilha (.xlsx).'}), 400
+    conteudo = f.read(10 * 1024 * 1024 + 1)
+    if len(conteudo) > 10 * 1024 * 1024:
+        return jsonify({'ok': False, 'error': 'Arquivo grande demais (máximo 10 MB).'}), 400
+    try:
+        linhas, problemas, ignoradas = ck.ler_planilha(conteudo)
+        cont = _checklist_db(lambda cur: ck.importar(cur, linhas, session.get('nome')))
+    except ValueError as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+    except Exception as e:
+        return jsonify({'ok': False, 'error': str(e)}), 500
+    if cont['nova']:
+        _checklist_consultar()
+    return jsonify({'ok': True, 'contagem': cont, 'problemas': problemas, 'ignoradas': ignoradas})
+
+
+@app.route('/api/checklist/atualizar', methods=['POST'])
+@page_required('embarques')
+def api_checklist_atualizar():
+    import insignia
+    if not insignia.configurado():
+        return jsonify({'ok': False, 'error': 'A Insignia não está configurada neste servidor.'}), 400
+    _checklist_consultar()
+    return jsonify({'ok': True})
+
+
 @app.route('/embarques/torre')
 @page_required('embarques')
 def embarques_torre_page():
@@ -13942,6 +14055,16 @@ if __name__ == '__main__':
     else:
         print("ℹ️  Carreta em dois manifestos desligada (CARRETA_DUPLA)")
 
+
+    # Checklist do rastreador dos cavalos (30/12/2026): a Insignia de hora em hora; o WhatsApp tem chave separada.
+    import checklist_cavalos as _ck
+    import insignia as _ck_ins
+    if _ck.ligado() and _ck_ins.configurado():
+        threading.Thread(target=_ck.loop, daemon=True, name='ChecklistCavalos').start()
+        print(f"✅ Checklist dos cavalos LIGADO (a cada {_ck.INTERVALO_MIN} min; aviso {_ck.DIAS_AVISO} dias antes, "
+              f"envio {'ligado para ' + str(len(_ck._numeros())) + ' número(s)' if _ck.ENVIO_ATIVO else 'desligado'})")
+    else:
+        print("ℹ️  Checklist dos cavalos: consulta só pela tela (CHECKLIST_AUTO desligada ou sem INSIGNIA_*)")
 
     # Pagamentos de CTRB: o cruzamento que diz se o trecho já foi pago. Com a chave, recalcula sozinho
     # depois de cada refresh do BI; sem ela, a tela roda na primeira visita e pelo botão "Atualizar".

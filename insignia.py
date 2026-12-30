@@ -23,6 +23,11 @@ Fatos da API que não estão na documentação (medidos):
 ⚠️ 14 das 23 operações do serviço são de ESCRITA (cancelar/finalizar viagem, solicitar
 monitoramento, alterar veículo…) e mexem no monitoramento da GR. `chamar()` recusa tudo que não
 começa com `Get_` — não remover essa trava.
+A ÚNICA exceção é `checklist()` (30/12/2026): o checklist do rastreador só se lê por dentro de
+`Set_SolicitaChecklist`. Com `sSolicitaCheckList` = "S" ele PEDE um novo; com "N" a documentação diz que só
+consulta — e é assim em quem já tem checklist (OK0102 "Consulta Checklist realizada com sucesso"). Mas em
+veículo SEM histórico o "N" respondeu OK0103 "Checklist Solicitado com Sucesso!" (2 de 59 placas): pode abrir
+pedido na gerenciadora. Por isso o "N" é fixo e só sai depois do pré-cheque de leitura — não afrouxar.
 
 Credenciais pelo ambiente: INSIGNIA_USER, INSIGNIA_SENHA, INSIGNIA_TOKEN, INSIGNIA_CNPJ_UNIDADE.
 """
@@ -61,6 +66,11 @@ def chamar(operacao, corpo=''):
     """Envelope exatamente como o exemplo da documentação. Devolve o elemento `<op>Result`."""
     if not operacao.startswith('Get_'):
         raise ErroInsignia(f'{operacao}: só consultas (Get_) — escrita mexe no monitoramento da GR')
+    return _enviar(operacao, corpo)
+
+
+def _enviar(operacao, corpo):
+    """O POST em si, sem a trava. Só `chamar()` (Get_) e `checklist()` ("N" fixo) podem usar."""
     env = ('<?xml version="1.0" encoding="utf-8"?>'
            '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body>'
            f'<{operacao} xmlns="{NS}">{_login()}{corpo}</{operacao}>'
@@ -180,6 +190,47 @@ def shape(sm):
     d = para_dict(chamar('Get_ConsultaShapeViagem',
                          f'<sCd_CnpjUnidNeg>{unidade()}</sCd_CnpjUnidNeg><iCd_Viagem>{int(sm)}</iCd_Viagem>'))
     return lista(d, 'PontosRota', 'stPontoRota'), lista(d, 'SequenciaShape', 'stShapeRota'), retornos(d)
+
+
+def disponibilidade(placa):
+    """Códigos do pré-cheque de UM veículo, sem carreta nem condutor (sempre volta ER0900 + ER0046, do condutor vazio).
+    ER0061 = checklist não feito ou vencido; ER0100 = a GR não tem o veículo com essa placa."""
+    d = para_dict(chamar('Get_ConsultaDisponibilidade',
+                         f'<DadosCD><sCd_CnpjUnidNeg>{unidade()}</sCd_CnpjUnidNeg><sNo_CpfCondutorPrinc></sNo_CpfCondutorPrinc>'
+                         f'<sCd_Placa>{escape(placa_api(placa))}</sCd_Placa><sCd_PlacaCarretas></sCd_PlacaCarretas></DadosCD>'))
+    return retornos(d)
+
+
+def checklist(placa, tem_historico=False):
+    """O checklist ATUAL do rastreador de um cavalo/truck — só pela placa dele (a carreta não muda nº, status nem validade).
+
+    `tem_historico`: já lemos um checklist desta placa antes. Sem isso, o pré-cheque (`disponibilidade`, só leitura)
+    vem primeiro e o "N" só sai se houver checklist em dia: em veículo que nunca teve, ele pode ABRIR pedido (ver o
+    alto do arquivo). O preço: vencido que nunca lemos volta sem a data do vencimento.
+    Devolve {situacao: lido | sem_valido | nao_encontrado, numero, status, validade (BRT), itens, codigo, mensagem}."""
+    vazio = {'numero': None, 'status': '', 'validade': None, 'itens': []}
+    if not tem_historico:
+        cods = disponibilidade(placa)
+        for cod, sit in (('ER0100', 'nao_encontrado'), ('ER0061', 'sem_valido')):
+            msg = next((m for c, m in cods if c == cod), None)
+            if msg is not None:
+                return {'situacao': sit, 'codigo': cod, 'mensagem': msg, **vazio}
+        # só segue com a resposta que conhecemos: qualquer outra (login, unidade, vazio) não prova que há checklist
+        if not any(c in ('ER0900', 'OK0100') for c, _ in cods):
+            raise ErroInsignia(f'pré-cheque de {placa_api(placa)}: resposta inesperada {cods}')
+    d = para_dict(_enviar('Set_SolicitaChecklist',
+                          f'<DadosCK><sCd_CnpjUnidNeg>{unidade()}</sCd_CnpjUnidNeg>'
+                          '<sSolicitaCheckList>N</sSolicitaCheckList>'
+                          f'<sCd_Placa>{escape(placa_api(placa))}</sCd_Placa><sCd_PlacaCarreta></sCd_PlacaCarreta></DadosCK>'))
+    rets = retornos(d)
+    cod, msg = rets[0] if rets else ('', 'resposta vazia')
+    numero, validade = str(d.get('iCd_Cheklist') or '').strip(), dt(d.get('dtValidade'))
+    if cod != 'OK0102' or not numero.isdigit() or not int(numero) or validade is None:
+        raise ErroInsignia(f'checklist de {placa_api(placa)}: {cod} {msg}')
+    return {'situacao': 'lido', 'codigo': cod, 'mensagem': msg, 'numero': int(numero),
+            'status': (d.get('sStatus') or '').strip().upper(), 'validade': validade,
+            'itens': [f"{i.get('sItem', '')}: {i.get('sResultado', '')}" for i in lista(d, 'ItensCheck', 'stItensCheck')
+                      if isinstance(i, dict)]}
 
 
 def locais():
