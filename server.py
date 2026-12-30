@@ -5009,7 +5009,7 @@ def _checklist_consultar(placa=None):
 def api_checklist():
     import checklist_cavalos as ck
     try:
-        return jsonify({'ok': True, **_checklist_db(ck.listar)})
+        return jsonify({'ok': True, **_checklist_db(ck.listar), 'admin': session.get('role') == 'admin'})
     except Exception as e:
         return jsonify({'ok': False, 'error': str(e)}), 500
 
@@ -5021,8 +5021,7 @@ def api_checklist_adicionar():
     d = request.get_json(silent=True) or {}
     placa = str(d.get('placa') or '')
     try:
-        r = _checklist_db(lambda cur: ck.incluir(cur, placa, d.get('vinculo'), str(d.get('motorista') or ''), 'manual',
-                                                 session.get('nome'), devolver=True))
+        r = _checklist_db(lambda cur: ck.incluir(cur, placa, d.get('vinculo'), 'manual', session.get('nome'), devolver=True))
     except ValueError as e:
         return jsonify({'ok': False, 'error': str(e)}), 400
     except Exception as e:
@@ -5046,7 +5045,7 @@ def api_checklist_remover():
 
 
 @app.route('/api/checklist/importar', methods=['POST'])
-@page_required('embarques')
+@admin_required
 def api_checklist_importar():
     import checklist_cavalos as ck
     f = request.files.get('arquivo')

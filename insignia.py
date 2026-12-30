@@ -207,7 +207,7 @@ def checklist(placa, tem_historico=False):
     `tem_historico`: já lemos um checklist desta placa antes. Sem isso, o pré-cheque (`disponibilidade`, só leitura)
     vem primeiro e o "N" só sai se houver checklist em dia: em veículo que nunca teve, ele pode ABRIR pedido (ver o
     alto do arquivo). O preço: vencido que nunca lemos volta sem a data do vencimento.
-    Devolve {situacao: lido | sem_valido | nao_encontrado, numero, status, validade (BRT), itens, codigo, mensagem}."""
+    Devolve {situacao: lido | sem_valido | nao_encontrado, numero, status, validade (BRT; None = em análise), itens, codigo, mensagem}."""
     vazio = {'numero': None, 'status': '', 'validade': None, 'itens': []}
     if not tem_historico:
         cods = disponibilidade(placa)
@@ -225,7 +225,8 @@ def checklist(placa, tem_historico=False):
     rets = retornos(d)
     cod, msg = rets[0] if rets else ('', 'resposta vazia')
     numero, validade = str(d.get('iCd_Cheklist') or '').strip(), dt(d.get('dtValidade'))
-    if cod != 'OK0102' or not numero.isdigit() or not int(numero) or validade is None:
+    # sem validade = pedido em andamento: "AGUARDANDO ANALISE", nº novo e data 0000-00-00 (EZU-3E64, 30/12/2026)
+    if cod != 'OK0102' or not numero.isdigit() or not int(numero):
         raise ErroInsignia(f'checklist de {placa_api(placa)}: {cod} {msg}')
     return {'situacao': 'lido', 'codigo': cod, 'mensagem': msg, 'numero': int(numero),
             'status': (d.get('sStatus') or '').strip().upper(), 'validade': validade,

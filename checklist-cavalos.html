@@ -22,6 +22,7 @@
   .btn-sm:hover { border-color: var(--accent); color: var(--accent); }
   .btn-sm:disabled { opacity: .5; cursor: default; }
   .btn-pri { background: rgba(var(--accent-rgb),0.15); border-color: rgba(var(--accent-rgb),0.4); color: var(--accent); }
+  .btn-cheio, .btn-cheio:hover { background: var(--accent); border-color: var(--accent); color: var(--sobre-accent); font-weight: 700; }
   .btn-linha { padding: 4px 10px; font-size: 0.74rem; }
 
   .farois { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 12px; }
@@ -74,9 +75,9 @@
     <div class="acoes">
       <span data-nav-menu data-nav-style="btn-wrap" data-nav-active="checklist"></span>
       <button class="btn-sm" id="btnAtualizar">↻ Atualizar</button>
-      <button class="btn-sm" id="btnImportar">⬆ Importar planilha</button>
+      <button class="btn-sm" id="btnImportar" hidden>⬆ Importar planilha</button>
       <input type="file" id="arq" accept=".xlsx" hidden>
-      <button class="btn-sm btn-pri" id="btnAdicionar">+ Adicionar cavalo</button>
+      <button class="btn-sm btn-cheio" id="btnAdicionar">+ Adicionar placa</button>
     </div>
   </div>
   <div class="farois" id="farois"></div>
@@ -87,7 +88,7 @@
       <div class="acoes">
         <button class="btn-sm btn-linha" id="btnSemDado" hidden></button>
         <select class="campo" id="fVinculo" aria-label="Vínculo"><option value="">Frota e agregados</option><option>Frota</option><option value="Agregado">Agregados</option></select>
-        <input class="campo" id="fQ" placeholder="placa ou motorista" aria-label="Buscar">
+        <input class="campo" id="fQ" placeholder="buscar placa" aria-label="Buscar placa">
         <button class="btn-sm btn-linha" id="btnRemovidas"></button>
       </div>
     </div>
@@ -103,7 +104,6 @@
   var FAROIS = { ok: 'Em dia', vencendo: 'Vencendo', vencido: 'Vencido', sem_dado: 'Sem dado' };
   function esc(t) { return String(t == null ? '' : t).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function dt(iso, ano) { return iso ? new Date(iso).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: ano ? 'numeric' : undefined, hour: '2-digit', minute: '2-digit' }).replace(',', '') : '—'; }
-  function dia(iso) { return iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) : ''; }
   function api(url, corpo) {
     var o = { credentials: 'same-origin' };
     if (corpo) { o.method = 'POST'; if (corpo instanceof FormData) o.body = corpo; else { o.headers = { 'Content-Type': 'application/json' }; o.body = JSON.stringify(corpo); } }
@@ -114,15 +114,15 @@
 
   function prazo(l) {
     if (l.farol === 'sem_dado') return '<span class="dim">' + (l.situacao === 'nao_encontrado' ? 'placa não encontrada na Insignia' : l.erro ? 'a consulta falhou' : 'aguardando consulta') + '</span>';
-    if (l.dias == null) return 'vencido ou nunca feito';
+    if (l.dias == null) return l.numero ? 'renovação em análise' : 'vencido ou nunca feito';
     if (l.farol === 'vencido') return l.dias === 0 ? 'venceu hoje' : l.dias === -1 ? 'venceu ontem' : 'venceu há ' + -l.dias + ' dias';
     return l.dias === 0 ? 'vence hoje' : l.dias === 1 ? 'vence amanhã' : 'vence em ' + l.dias + ' dias';
   }
   function filtradas(semFarol) {
-    var q = $('fQ').value.trim().toUpperCase(), qp = q.replace(/[^A-Z0-9]/g, ''), v = $('fVinculo').value;
+    var q = $('fQ').value.toUpperCase().replace(/[^A-Z0-9]/g, ''), v = $('fVinculo').value;
     return (S.removidas ? S.d.removidas : S.d.linhas).filter(function (l) {
       return (!v || l.vinculo === v) && (semFarol || S.removidas || !S.farol || l.farol === S.farol) &&
-        (!q || (l.motorista || '').toUpperCase().indexOf(q) >= 0 || (qp && (l.placa + ' ' + (l.placa_gr || '')).indexOf(qp) >= 0));
+        (!q || (l.placa + ' ' + (l.placa_gr || '')).indexOf(q) >= 0);
     });
   }
   function desenhar() {
@@ -138,25 +138,26 @@
     $('btnRemovidas').textContent = S.removidas ? '← Voltar para a lista' : 'Removidos (' + d.removidas.length + ')';
     $('meta').textContent = (d.rodando ? 'consultando a Insignia agora…' : d.atualizado_em ? 'consultado na Insignia em ' + dt(d.atualizado_em) : 'ainda não consultado') +
       (d.auto ? ' · atualiza sozinho a cada ' + d.intervalo_min + ' min' : '') + (d.aviso_ligado ? ' · aviso no WhatsApp ' + d.dias_aviso + ' dias antes' : '');
+    $('btnImportar').hidden = !d.admin;
     $('btnAtualizar').disabled = d.rodando;
     var ls = filtradas();
     $('contagem').textContent = ls.length + (S.removidas ? ' removido' : ' cavalo') + (ls.length === 1 ? '' : 's');
     if (!ls.length) {
       $('caixaTabela').innerHTML = '<div class="vazio">' + (S.removidas ? 'Nenhum cavalo removido.' : d.linhas.length ? 'Nenhum cavalo com esse filtro.' :
-        'A lista está vazia.<br>Importe a planilha da frota e a dos agregados, ou adicione um cavalo.') + '</div>';
+        'A lista está vazia.<br>' + (d.admin ? 'Importe a planilha da frota e a dos agregados, ou adicione uma placa.' : 'Adicione uma placa.')) + '</div>';
       return;
     }
-    $('caixaTabela').innerHTML = '<table><thead><tr><th>Cavalo</th><th>Situação</th><th>Vencimento</th><th>Prazo</th><th>Vínculo</th><th>Motorista</th><th>Checklist</th><th>Último manifesto</th><th></th></tr></thead><tbody>' +
+    // só a placa e o que a Insignia devolve (número, status, validade e itens com falha)
+    $('caixaTabela').innerHTML = '<table><thead><tr><th>Placa</th><th>Situação</th><th>Vencimento</th><th>Prazo</th><th>Nº do checklist</th><th>Resultado na Insignia</th><th></th></tr></thead><tbody>' +
       ls.map(function (l) {
-        var restr = /RESTRI/.test(l.status || '');
+        var st = (l.status || '').toLowerCase().replace('restricoes', 'restrições').replace('analise', 'análise'), restr = /restri/.test(st);
         return '<tr><td class="placa">' + esc(l.placa) + (l.placa_gr && l.placa_gr !== l.placa ? '<div class="dim peq" title="a Insignia cadastrou este veículo com a outra grafia da placa">na Insignia: ' + esc(l.placa_gr) + '</div>' : '') + '</td>' +
           '<td><span class="badge c-' + l.farol + '">' + FAROIS[l.farol] + '</span></td>' +
           '<td>' + (l.validade ? dt(l.validade, true) : '<span class="dim">—</span>') + '</td><td>' + prazo(l) +
-          (l.erro && l.farol !== 'sem_dado' ? ' <span class="dim peq" title="' + esc(l.erro) + '">(última consulta falhou; dado de ' + dt(l.consultado_em) + ')</span>' : '') + '</td>' +
-          '<td>' + esc(l.vinculo) + '</td><td>' + (esc(l.motorista) || '<span class="dim">—</span>') + '</td>' +
-          '<td>' + (l.numero ? 'nº ' + l.numero + (restr ? ' <span style="color:var(--orange)" title="' + esc(l.itens || '') + '">com restrição</span>' : '') : '<span class="dim">—</span>') + '</td>' +
-          '<td>' + (l.ult_manifesto ? esc(l.ult_manifesto) + ' <span class="dim">' + dia(l.ult_manifesto_dia) + '</span>' : '<span class="dim">—</span>') + '</td>' +
-          '<td><button class="btn-sm btn-linha" data-' + (S.removidas ? 'devolver' : 'remover') + '="' + esc(l.placa) + '">' + (S.removidas ? 'Devolver à lista' : 'Remover') + '</button></td></tr>';
+          (l.erro && l.farol !== 'sem_dado' ? '<div class="dim peq" title="' + esc(l.erro) + '">última consulta falhou; dado de ' + dt(l.consultado_em) + '</div>' : '') + '</td>' +
+          '<td>' + (l.numero || '<span class="dim">—</span>') + '</td>' +
+          '<td' + (restr ? ' style="color:var(--orange)"' : '') + '>' + (st ? esc(st.charAt(0).toUpperCase() + st.slice(1)) : '<span class="dim">—</span>') + (l.itens ? '<div class="peq">' + esc(l.itens) + '</div>' : '') + '</td>' +
+          '<td style="text-align:right"><button class="btn-sm btn-linha" data-' + (S.removidas ? 'devolver' : 'remover') + '="' + esc(l.placa) + '">' + (S.removidas ? 'Devolver à lista' : 'Remover') + '</button></td></tr>';
       }).join('') + '</tbody></table>';
   }
   // a consulta roda no servidor: enquanto ela não acaba, a tela se atualiza sozinha
@@ -183,15 +184,14 @@
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape') fechar(); });
 
   $('btnAdicionar').onclick = function () {
-    modal('<h2>Adicionar cavalo</h2><form id="fAdd"><label for="aPlaca">Placa</label><input class="campo" id="aPlaca" maxlength="8" autocomplete="off" required>' +
-      '<label for="aVinc">Vínculo</label><select class="campo" id="aVinc"><option>Agregado</option><option>Frota</option></select>' +
-      '<label for="aMot">Motorista (opcional)</label><input class="campo" id="aMot" maxlength="120" autocomplete="off"><div class="err" id="aErr"></div>' +
+    modal('<h2>Adicionar placa</h2><form id="fAdd"><label for="aPlaca">Placa</label><input class="campo" id="aPlaca" maxlength="8" autocomplete="off" required>' +
+      '<label for="aVinc">Vínculo</label><select class="campo" id="aVinc"><option>Agregado</option><option>Frota</option></select><div class="err" id="aErr"></div>' +
       '<div class="pe"><button type="button" class="btn-sm" data-x>Cancelar</button><button class="btn-sm btn-pri">Adicionar</button></div></form>', function () {
       $('aPlaca').focus();
       $('fAdd').onsubmit = function (e) {
         e.preventDefault();
         var p = $('aPlaca').value.toUpperCase(), b = this.querySelector('.btn-pri'); b.disabled = true;
-        api('/api/checklist/adicionar', { placa: p, vinculo: $('aVinc').value, motorista: $('aMot').value }).then(function (j) {
+        api('/api/checklist/adicionar', { placa: p, vinculo: $('aVinc').value }).then(function (j) {
           fechar(); S.removidas = false;
           avisar(esc(p) + ({ nova: ' entrou na lista.', devolvida: ' voltou para a lista.', ja_tinha: ' já estava na lista.' }[j.resultado]));
           carregar(10);

@@ -10,7 +10,7 @@ A LISTA (`checklist_cavalos`) não depende de o caminhão estar rodando. Entra p
     manifesto  placa nova de Frota ou Agregado num manifesto emitido desde CHECKLIST_DESDE (`embarques_sm`, da fita)
     manual     o botão Adicionar
 Quem é REMOVIDO na tela não volta sozinho, nem por manifesto nem por planilha — só pelo Adicionar.
-O CPF da planilha dos agregados não é lido.
+Só a placa e o que a Insignia devolve: motorista e CPF das planilhas não são lidos (Gabriel, 30/12/2026).
 
 O FAROL conta dias de CALENDÁRIO (Brasília) até a validade. "Vencido ou nunca feito" também é vermelho: é o que a
 Insignia responde (ER0061) quando não há checklist em dia, e aí não se pergunta a data — em veículo que nunca teve
@@ -57,14 +57,11 @@ CREATE TABLE IF NOT EXISTS checklist_cavalos (
     placa           VARCHAR(10) NOT NULL,        -- a que se mostra
     placa_gr        VARCHAR(10),                 -- a grafia do cadastro da Insignia, quando é a outra
     vinculo         VARCHAR(10) NOT NULL,        -- Frota / Agregado
-    motorista       VARCHAR(120),
     origem          VARCHAR(10) NOT NULL,        -- planilha / manifesto / manual
     incluido_em     TIMESTAMP NOT NULL,          -- UTC, como todos os carimbos daqui
     incluido_por    VARCHAR(120),
     removido_em     TIMESTAMP,
     removido_por    VARCHAR(120),
-    ult_manifesto   VARCHAR(24),
-    ult_manifesto_dia DATE,
     situacao        VARCHAR(16),                 -- lido / sem_valido / nao_encontrado (insignia.checklist)
     numero          BIGINT,
     status          VARCHAR(60),
@@ -116,8 +113,10 @@ def farol(situacao, validade_utc, agora_utc):
     """→ (farol, dias). farol: ok / vencendo / vencido / sem_dado; dias de calendário em Brasília até a validade."""
     if situacao == 'sem_valido':
         return 'vencido', None
-    if situacao != 'lido' or validade_utc is None:
+    if situacao != 'lido':
         return 'sem_dado', None
+    if validade_utc is None:                            # renovação pedida, em análise: ainda sem checklist em dia
+        return 'vencido', None
     dias = ((validade_utc - BRT).date() - (agora_utc - BRT).date()).days
     if validade_utc <= agora_utc:
         return 'vencido', dias
@@ -131,17 +130,17 @@ def _log(cur, autor, placa, acao, detalhe=None):
                 (_agora(), (autor or 'sistema')[:120], placa, acao, detalhe))
 
 
-def incluir(cur, placa, vinculo, motorista, origem, por, devolver=False):
+def incluir(cur, placa, vinculo, origem, por, devolver=False):
     """→ 'nova', 'ja_tinha', 'removida' (estava removida e ficou) ou 'devolvida' (só com `devolver`)."""
     placa = pl.limpar(placa)
     if not _RE_PLACA.fullmatch(placa):
         raise ValueError(f'placa inválida: {placa or "(vazia)"}')
     if vinculo not in VINCULOS:
         raise ValueError('vínculo deve ser Frota ou Agregado')
-    chave, motorista = pl.mercosul(placa), (' '.join((motorista or '').split())[:120] or None)
-    cur.execute("""INSERT INTO checklist_cavalos (placa_chave, placa, vinculo, motorista, origem, incluido_em, incluido_por)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (placa_chave) DO NOTHING""",
-                (chave, placa, vinculo, motorista, origem, _agora(), (por or 'sistema')[:120]))
+    chave = pl.mercosul(placa)
+    cur.execute("""INSERT INTO checklist_cavalos (placa_chave, placa, vinculo, origem, incluido_em, incluido_por)
+                   VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT (placa_chave) DO NOTHING""",
+                (chave, placa, vinculo, origem, _agora(), (por or 'sistema')[:120]))
     if cur.rowcount:
         _log(cur, por, placa, 'incluiu', f'{origem} · {vinculo}')
         return 'nova'
@@ -150,8 +149,8 @@ def incluir(cur, placa, vinculo, motorista, origem, por, devolver=False):
     if removida and not devolver:
         return 'removida'
     if removida:
-        cur.execute("""UPDATE checklist_cavalos SET removido_em = NULL, removido_por = NULL, vinculo = %s,
-                         motorista = COALESCE(%s, motorista) WHERE placa_chave = %s""", (vinculo, motorista, chave))
+        cur.execute("""UPDATE checklist_cavalos SET removido_em = NULL, removido_por = NULL, vinculo = %s
+                        WHERE placa_chave = %s""", (vinculo, chave))
         _log(cur, por, atual, 'devolveu', vinculo)
         return 'devolvida'
     return 'ja_tinha'
@@ -168,7 +167,7 @@ def remover(cur, placa, por):
 
 
 def ler_planilha(conteudo):
-    """O .xlsx da frota ou dos agregados → ([{placa, vinculo, motorista}], [problemas], ignoradas).
+    """O .xlsx da frota ou dos agregados → ([{placa, vinculo, checklist}], [problemas], ignoradas).
 
     A linha do cabeçalho é a primeira com PLACA ou CAVALO. CHECKLIST (opcional) = o nº do último checklist na Insignia:
     prova que a placa tem histórico, e aí o vencido já entra com a data. Com coluna TIPO, só CAVALO e TRUCK entram (carreta, carro
@@ -188,7 +187,7 @@ def ler_planilha(conteudo):
                 if n > 20:
                     break
                 if 'PLACA' in nomes or 'CAVALO' in nomes:
-                    achou, col = True, {k: nomes.index(k) for k in ('PLACA', 'CAVALO', 'TIPO', 'VINCULO', 'MOTORISTA', 'CHECKLIST') if k in nomes}
+                    achou, col = True, {k: nomes.index(k) for k in ('PLACA', 'CAVALO', 'TIPO', 'VINCULO', 'CHECKLIST') if k in nomes}
                 continue
             def c(k):
                 return v[col[k]] if k in col and col[k] < len(v) else ''
@@ -204,7 +203,7 @@ def ler_planilha(conteudo):
             elif not vinc:
                 prob.append(f'linha {n}: {placa} com vínculo "{c("VINCULO")[:20]}" (só Frota e Agregado entram)')
             else:
-                out.setdefault(pl.mercosul(placa), {'placa': placa, 'vinculo': vinc, 'motorista': c('MOTORISTA'),
+                out.setdefault(pl.mercosul(placa), {'placa': placa, 'vinculo': vinc,
                                                     'checklist': int(c('CHECKLIST')) if c('CHECKLIST').isdigit() else None})
     if not achou:
         raise ValueError('Não achei a coluna PLACA ou CAVALO na planilha.')
@@ -214,7 +213,7 @@ def ler_planilha(conteudo):
 def importar(cur, linhas, por):
     cont = {'nova': 0, 'ja_tinha': 0, 'removida': 0}
     for l in linhas:
-        cont[incluir(cur, l['placa'], l['vinculo'], l['motorista'], 'planilha', por)] += 1
+        cont[incluir(cur, l['placa'], l['vinculo'], 'planilha', por)] += 1
         if l.get('checklist'):
             cur.execute("UPDATE checklist_cavalos SET numero = %s WHERE placa_chave = %s AND numero IS NULL",
                         (l['checklist'], pl.mercosul(l['placa'])))
@@ -222,26 +221,15 @@ def importar(cur, linhas, por):
 
 
 def sincronizar_manifestos(cur):
-    """Placa nova de Frota/Agregado vira fixa; quem já está na lista ganha o último manifesto e o motorista dele."""
+    """Placa nova de Frota/Agregado em manifesto emitido desde DESDE vira fixa na lista. → as que entraram."""
     cur.execute("SELECT to_regclass('embarques_sm') IS NOT NULL")
     if not cur.fetchone()[0]:
         return []
-    cur.execute("""SELECT cavalo, tipo, motorista, manifesto_exibir, data_emissao FROM embarques_sm
-                    WHERE sumiu_em IS NULL AND COALESCE(cavalo, '') <> '' AND data_emissao IS NOT NULL
-                    ORDER BY data_emissao, manifesto_exibir""")
-    ult = {}
-    for cav, tipo, mot, man, dia in cur.fetchall():
-        ult[pl.mercosul(cav)] = (cav, tipo, mot, man, dia)
-    desde, novas = date.fromisoformat(DESDE), []
-    for chave, (cav, tipo, mot, man, dia) in ult.items():
-        if tipo in VINCULOS and dia >= desde and _RE_PLACA.fullmatch(pl.limpar(cav)):
-            if incluir(cur, cav, tipo, mot, 'manifesto', f'manifesto {man}') == 'nova':
-                novas.append(pl.limpar(cav))
-        cur.execute("""UPDATE checklist_cavalos SET ult_manifesto = %s, ult_manifesto_dia = %s, motorista = COALESCE(%s, motorista)
-                        WHERE placa_chave = %s AND (ult_manifesto_dia IS NULL OR ult_manifesto_dia <= %s)
-                          AND ult_manifesto IS DISTINCT FROM %s""",
-                    (man, dia, (mot or '').strip()[:120] or None, chave, dia, man))
-    return novas
+    cur.execute("""SELECT cavalo, tipo, manifesto_exibir FROM embarques_sm
+                    WHERE sumiu_em IS NULL AND COALESCE(cavalo, '') <> '' AND tipo = ANY(%s) AND data_emissao >= %s
+                    ORDER BY data_emissao, manifesto_exibir""", (list(VINCULOS), DESDE))
+    return [pl.limpar(cav) for cav, tipo, man in cur.fetchall()
+            if _RE_PLACA.fullmatch(pl.limpar(cav)) and incluir(cur, cav, tipo, 'manifesto', f'manifesto {man}') == 'nova']
 
 
 # ── a consulta ──────────────────────────────────────────────────────────────────
@@ -281,10 +269,11 @@ def consultar(conn, placa=None, so_pendentes=False):
                 erros += 1
                 cur.execute("UPDATE checklist_cavalos SET erro = %s WHERE placa_chave = %s", (erro, chave))
                 continue
-            cur.execute("""UPDATE checklist_cavalos SET placa_gr = %s, situacao = %s, numero = %s, status = %s, validade = %s,
-                             itens = %s, consultado_em = %s, erro = NULL WHERE placa_chave = %s""",
+            cur.execute("""UPDATE checklist_cavalos SET placa_gr = %s, situacao = %s, numero = %s, status = %s,
+                             validade = COALESCE(%s, CASE WHEN validade > %s THEN validade END), itens = %s, consultado_em = %s, erro = NULL WHERE placa_chave = %s""",
                         (gr, r['situacao'], r['numero'], r['status'][:60] or None,
-                         r['validade'] + BRT if r['validade'] else None, ' · '.join(r['itens']) or None, agora, chave))
+                         # renovou antes de vencer: até sair a data nova, vale a do checklist anterior
+                         r['validade'] + BRT if r['validade'] else None, agora, ' · '.join(r['itens']) or None, agora, chave))
     conn.commit()
     return {'placas': len(itens), 'erros': erros, 'em': agora}
 
@@ -314,24 +303,25 @@ def _enviar_texto(numero, texto):
 
 
 def a_avisar(cur, agora, consultado_desde):
-    """Os que vencem em até DIAS_AVISO dias e ainda não foram avisados — só com dado desta rodada (dado velho poderia
+    """Os que vencem em até DIAS_AVISO dias e ainda não foram avisados, fora quem já está em renovação — só com dado desta rodada (dado velho poderia
     avisar um checklist já renovado)."""
-    cur.execute("""SELECT placa, vinculo, motorista, numero, validade, situacao FROM checklist_cavalos
+    cur.execute("""SELECT placa, numero, validade, situacao FROM checklist_cavalos
                     WHERE removido_em IS NULL AND situacao = 'lido' AND erro IS NULL AND consultado_em >= %s
+                      AND validade IS NOT NULL AND COALESCE(status, '') NOT LIKE 'AGUARDANDO%%'
                       AND avisado_chave IS DISTINCT FROM (numero::text || '|' || to_char(validade, 'YYYY-MM-DD HH24:MI'))
                     ORDER BY validade, placa""", (consultado_desde,))
     out = []
-    for placa, vinc, mot, num, val, sit in cur.fetchall():
+    for placa, num, val, sit in cur.fetchall():
         f, dias = farol(sit, val, agora)
         if f in ('ok', 'vencendo') and dias <= DIAS_AVISO:
-            out.append({'placa': placa, 'vinculo': vinc, 'motorista': mot, 'numero': num, 'validade': val, 'dias': dias})
+            out.append({'placa': placa, 'numero': num, 'validade': val, 'dias': dias})
     return out
 
 
 def mensagem(itens):
     quando = lambda d: 'hoje' if d == 0 else 'amanhã' if d == 1 else f'em {d} dias'   # noqa: E731
-    linhas = [f"• *{i['placa']}* ({i['vinculo']}) — vence {quando(i['dias'])}, {i['validade'] - BRT:%d/%m às %H:%M}"
-              + (f"\n   {i['motorista']}" if i['motorista'] else '') for i in itens]
+    linhas = [f"• *{i['placa']}* — vence {quando(i['dias'])}, {i['validade'] - BRT:%d/%m às %H:%M} (checklist {i['numero']})"
+              for i in itens]
     n = len(itens)
     return (f"🟠 *Checklist do rastreador vencendo* — {n} cavalo{'s' if n > 1 else ''}\n\n" + '\n'.join(linhas)
             + '\n\nSolicitar o novo checklist na Insignia antes do vencimento.')
@@ -415,8 +405,7 @@ def loop():
 
 def listar(cur):
     agora = _agora()
-    cur.execute("""SELECT placa, placa_gr, vinculo, motorista, origem, incluido_em, incluido_por, removido_em, removido_por,
-                          ult_manifesto, ult_manifesto_dia, situacao, numero, status, validade, itens, consultado_em, erro, avisado_em
+    cur.execute("""SELECT placa, placa_gr, vinculo, origem, incluido_em, incluido_por, removido_em, removido_por, situacao, numero, status, validade, itens, consultado_em, erro, avisado_em
                      FROM checklist_cavalos""")
     cols = [d[0] for d in cur.description]
     ativas, removidas = [], []
