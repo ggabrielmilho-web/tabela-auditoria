@@ -132,6 +132,51 @@
     { nome: 'Sistema',    abas: ['reuniao', 'admin', 'uso', 'ssw_codigos'] }
   ];
 
+  // Para que serve cada tela e outras palavras por que a procuram (sem acento). Alimenta a busca do menu e o /inicio.
+  // Tela nova: uma linha aqui, senão ela só é achada pelo nome.
+  var DESCRICOES = {
+    torre: ['O agora da operação num painel só: estoque, fluxo do dia, frota e exceções.', 'controle painel patio livre parado'],
+    acompanhamento: ['Cada viagem com os CT-e dentro: agenda, saída, chegada e entrega pelo SSW, e o status de quem acompanha.', 'tracking entrega agenda status descarga pallet palete'],
+    viagem: ['A viagem inteira numa página: vazio, carga, documentos e, para quem tem a Auditoria, o resultado.', 'ficha margem km'],
+    canhotos: ['As fotos de canhoto da NF e do CT-e que os motoristas mandam pelo celular, e o que ainda falta.', 'comprovante foto entrega'],
+    embarques: ['Lançamento de cargas, relatório filtrável e histórico de alterações.', 'carga manifesto lancar programacao'],
+    ordens: ['Ordens de coleta do SSW: o que foi comandado, o que já virou carga e o que venceu sem documento.', 'ordem 157'],
+    semordem: ['Manifestos emitidos sem ordem de coleta no SSW: Frota, Agregado e Terceiro.', 'manifesto coleta'],
+    sm: ['Conformidade das SM com a regra da gerenciadora de risco.', 'solicitacao monitoramento gerenciadora risco insignia'],
+    checklist: ['Vencimento do checklist do rastreador dos cavalos da frota e dos agregados.', 'insignia rastreador vencido'],
+    mapa: ['Posição dos veículos em tempo real e trajeto de cada carga.', 'rastreamento gps posicao localizacao'],
+    pgr: ['Excesso de velocidade: placas acima de 95 km/h, com situação de carga.', 'velocidade risco motorista'],
+    jornada: ['Em que placa cada motorista frota esteve no período, pronta para a empresa de controle de jornada.', 'motorista escala placa'],
+    ciot: ['CTRB sem CIOT, CTRB sem manifesto e manifesto sem CTRB, conferidos a cada atualização.', 'ctrb manifesto antt'],
+    veiculos: ['Receita e custo por cavalo, carreta, motorista ou proprietário.', 'placa caminhao custo km'],
+    consumo: ['km/L de cada veículo da frota contra ele mesmo, diesel acima do normal e o que conferir na bomba.', 'diesel combustivel abastecimento media'],
+    cais: ['Preço do diesel do CAIS pela nota e conferência das cobranças dos agregados.', 'diesel combustivel bomba tanque abastecimento'],
+    manutencao: ['O que o Fleetcon tem por veículo, conciliado nota a nota com o 477.', 'fleetcon oficina peca pneu'],
+    verda: ['Inventário de CO₂e enviado à Verda: emissão por viagem, consumo aplicado e o que travou.', 'co2 carbono emissao ambiental'],
+    rh_admissoes: ['O PDF do Onvio conferido e cadastrado pelos robôs em Flash, ponto, Hapvida e Odonto.', 'rh funcionario beneficio contratacao'],
+    tarifas: ['Tabela de fretes em cascata e simulador, com comparativo de rotas.', 'frete tabela preco rota icms simulador'],
+    faturamento: ['Matriz tomador × mês, com filtro de rota e nº de cargas.', 'cliente tomador receita'],
+    contratos: ['Emissão de contrato TAC Agregado a partir dos documentos.', 'tac agregado'],
+    auditoria: ['Receita por viagem com KPIs, filtros e exportação. Abre no mês corrente.', 'margem ctrb resultado'],
+    dre: ['Demonstração do resultado com gráficos analíticos e chat financeiro.', 'resultado lucro ebitda demonstracao'],
+    projecao: ['DRE dos próximos 12 meses, com faixa de incerteza e o erro medido no passado.', 'futuro previsao'],
+    despesas: ['Auditoria de despesas com filtro por coluna e exportação.', '477 gasto custo lancamento competencia'],
+    conhecimentos: ['Auditoria dos CTe emitidos, com filtro por coluna e exportação.', 'cte 455 ct-e'],
+    contabil: ['Base contábil do SSW: posição por banco, extrato, faturamento e ACNI.', 'contabilidade dominio 456 441 571'],
+    conciliacao: ['O extrato do banco (OFX) contra o que está lançado no SSW.', 'ofx extrato banco sicoob'],
+    contas_receber: ['CT-e a faturar, o que não será faturado e a cobrança das faturas vencidas, numa fila só.', 'cobranca fatura vencida boleto cliente'],
+    antecipacao: ['Os CT-e dos clientes da antecipação de títulos, prontos na planilha que vai para a antecipação.', 'titulo recebivel'],
+    comissoes: ['A planilha de comissão do frete de terceiro conferida pelo CTRB, com o fechamento aprovado.', 'comissao terceiro'],
+    pagamentos_ctrb: ['Antes de pagar o CTRB: o trecho já foi pago? Reemissão, frota, estornos do banco e o dossiê de cada CTRB.', 'saldo adiantamento agregado carreteiro 475 476 calendario'],
+    fechamento_autonomos: ['A planilha mensal dos autônomos PF e PJ para a contabilidade: contratos, PIS, CNAE, pedágio e RPA.', 'rpa inss contabilidade'],
+    crm_documentos: ['Os CT-e de Nestlé, Química Amparo, Unilever e Ambev: etapa no portal, fatura e pagamento.', 'ype portal fatura'],
+    cte_nestle: ['O TXT do portal da Nestlé a partir do XML do CT-e, com o valor de cada nota buscado sozinho.', 'txt xml portal'],
+    reuniao: ['Ata de reunião a partir de áudio, com identificação de falantes.', 'ata audio transcricao'],
+    admin: ['Usuários, papéis e permissão de acesso por aba.', 'usuario senha permissao'],
+    uso: ['Quem usa a ferramenta, com que frequência e em quais telas.', 'uso log usuario'],
+    ssw_codigos: ['Os códigos por SMS que liberam o login do SSW.', 'sms login']
+  };
+
   var CHAVE_FIXADA = 'rizza.nav.fixada';      // a antiga 'rizza.nav.recolhida' não vale mais: todos começam fechados
   var CHAVE_CLIQUE = 'rizza.nav.clicou';      // sessionStorage: veio de um clique no menu, com o mouse ainda em cima dele
   var ESPERA_ABRIR = 180, ESPERA_FECHAR = 280;
@@ -166,6 +211,17 @@
     '  background: transparent; border: 1px solid var(--border, #1e293b); color: var(--text-dim, #94a3b8);',
     "  font: 500 11.5px 'DM Sans', -apple-system, 'Segoe UI', Roboto, sans-serif; display: flex; align-items: center; gap: 7px; padding: 0 10px; }",
     '.side-nav .recolher:hover { border-color: var(--accent, #38bdf8); color: var(--accent, #38bdf8); }',
+    // Busca: mesma altura aberta e fechada (ícone no lugar), e presa no alto enquanto a lista rola.
+    '.side-nav .nav-busca { flex: none; position: sticky; top: 0; z-index: 1; height: 42px; box-sizing: border-box; padding: 0 0 6px; background: var(--nav-bg); }',
+    '.side-nav .nav-busca label { display: flex; align-items: center; height: 36px; box-sizing: border-box; margin: 0; padding: 0; border: 1px solid var(--border, #1e293b); border-radius: 8px; cursor: text; color: var(--text-dim, #94a3b8); }',
+    '.side-nav .nav-busca label:focus-within { border-color: var(--accent, #38bdf8); }',
+    '.side-nav .nav-busca svg { flex: none; width: 16px; height: 16px; margin: 0 9px; }',
+    '.side-nav .nav-busca input[type=text] { flex: 1; width: 100%; min-width: 0; height: 100%; margin: 0; padding: 0 8px 0 0; border: 0; outline: 0; box-shadow: none; background: none;',
+    "  color: var(--text, #e2e8f0); font: 500 13.5px 'DM Sans', -apple-system, 'Segoe UI', Roboto, sans-serif; }",
+    '.side-nav .nav-busca input[type=text]::placeholder { color: var(--text-dim, #94a3b8); opacity: 1; }',
+    '.side-nav .fora { display: none !important; }',
+    '.side-nav a.item.mira { background: var(--surface2, #1a2235); color: var(--text, #e2e8f0); }',
+    '.side-nav .nada { flex: none; padding: 10px 8px; font-size: 12.5px; line-height: 1.45; color: var(--text-dim, #94a3b8); }',
     '.side-nav .grupo { flex: none; height: 28px; box-sizing: border-box; font-size: 9.5px; text-transform: uppercase; letter-spacing: 1px; color: var(--text-faint);',
     '  padding: 13px 8px 0; white-space: nowrap; overflow: hidden; line-height: 1; }',
     '.side-nav a.item { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 8px; flex: none;',
@@ -192,6 +248,8 @@
     'html.nav-recolhida .side-nav .marca .texto, html.nav-recolhida .side-nav .recolher .txt,',
     'html.nav-recolhida .side-nav a.item .rotulo, html.nav-recolhida .side-nav .rodape .quem,',
     'html.nav-recolhida .side-nav .rodape .papel { display: none; }',
+    'html.nav-recolhida .side-nav .nav-busca label { cursor: pointer; border-color: transparent; }',
+    'html.nav-recolhida .side-nav .nav-busca input[type=text] { opacity: 0; cursor: pointer; padding: 0; }',
     'html.nav-recolhida .side-nav .marca .logo-mapa { display: block; margin: 0 -1px; }',
     'html.nav-recolhida .side-nav .recolher { justify-content: center; padding: 0; width: 36px; font-size: 15px; }',
     // o título do grupo vira uma linha, na mesma altura
@@ -199,7 +257,9 @@
     // "Sair" fica embaixo nos dois estados: com o tema ali, abrir o menu punha o Sair debaixo do clique
     'html.nav-recolhida .side-nav .rodape .linha { flex-direction: column-reverse; align-items: center; }',
     'html.nav-recolhida .side-nav .tema-btn .rotulo { display: none; }',
-    '@media (max-width: 900px) { :root { --nav-faixa: 56px; --nav-pad: 10px; } }'
+    '@media (max-width: 900px) { :root { --nav-faixa: 56px; --nav-pad: 10px; } }',
+    // iPhone dá zoom na página ao focar campo com letra menor que 16px
+    '@media (hover: none) { .side-nav .nav-busca input[type=text] { font-size: 16px; } }'
   ].join('\n');
 
   function lerFixada() {
@@ -225,6 +285,96 @@
   function partes(label) {
     var i = label.indexOf(' ');
     return i < 0 ? ['·', label] : [label.slice(0, i), label.slice(i + 1)];
+  }
+
+  // ── Busca de tela ── Usada pelo menu e pelo /inicio. Toda palavra digitada tem de bater; o nome vale mais que as outras
+  // palavras, que valem mais que a descrição. Sem acento e sem maiúscula. Devolve as abas da mais provável para a menos.
+  function semAcento(s) {      // e 'CT-e'/'NF-e' viram uma palavra só, como as pessoas digitam
+    return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\b(ct|nf)-e\b/g, '$1e');
+  }
+  function grupoDe(id) {
+    for (var i = 0; i < GRUPOS.length; i++) if (GRUPOS[i].abas.indexOf(id) !== -1) return GRUPOS[i].nome;
+    return '';
+  }
+  function comecaPalavra(texto, p) { return (' ' + texto.replace(/[^a-z0-9]+/g, ' ')).indexOf(' ' + p) !== -1; }
+  function buscar(texto, me) {
+    var ps = semAcento(texto).split(/[^a-z0-9]+/).filter(Boolean);
+    if (!ps.length) return [];
+    var achou = [];
+    ABAS.forEach(function (a, ordem) {
+      if (!podeVer(a, me)) return;
+      var d = DESCRICOES[a.id] || ['', ''], nome = semAcento(partes(a.label)[1]), soma = 0;
+      for (var i = 0; i < ps.length; i++) {
+        var p = ps[i], v = nome.indexOf(p) === 0 ? 0 : comecaPalavra(nome, p) ? 1 : nome.indexOf(p) !== -1 ? 3
+          : comecaPalavra(semAcento(d[1]), p) ? 4 : comecaPalavra(semAcento(d[0] + ' ' + grupoDe(a.id)), p) ? 6 : -1;
+        if (v < 0) return;
+        soma += v;
+      }
+      achou.push({ aba: a, soma: soma, ordem: ordem });
+    });
+    achou.sort(function (x, y) { return x.soma - y.soma || x.ordem - y.ordem; });
+    return achou.map(function (x) { return x.aba; });
+  }
+
+  function criarBusca(nav, me) {
+    var cx = document.createElement('div');
+    cx.className = 'nav-busca';     // com prefixo: há telas com .busca própria
+    cx.innerHTML = '<label title="Buscar tela (Ctrl+K)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">' +
+      '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>' +
+      '<input type="text" placeholder="Buscar tela" aria-label="Buscar tela" autocomplete="off" spellcheck="false"></label>';
+    var campo = cx.querySelector('input'), mira = null;
+
+    function itens() { return Array.prototype.slice.call(nav.querySelectorAll('a.item')); }
+    function mirar(a) {
+      if (mira) mira.classList.remove('mira');
+      mira = a || null;
+      if (mira) { mira.classList.add('mira'); mira.scrollIntoView({ block: 'nearest' }); }
+    }
+    function filtrar() {
+      var texto = campo.value.trim(), achou = texto ? buscar(texto, me) : null, primeiro = null;
+      var hrefs = achou && achou.map(function (a) { return a.href; });
+      itens().forEach(function (a) {
+        var h = a.getAttribute('href');
+        a.classList.toggle('fora', !!hrefs && hrefs.indexOf(h) === -1);
+        if (hrefs && h === hrefs[0]) primeiro = a;
+      });
+      // título de grupo sem nenhum item à vista também sai
+      Array.prototype.forEach.call(nav.querySelectorAll('.grupo'), function (g) {
+        var e = g.nextElementSibling, tem = false;
+        while (e && e.classList.contains('item')) { if (!e.classList.contains('fora')) tem = true; e = e.nextElementSibling; }
+        g.classList.toggle('fora', !tem);
+      });
+      var nada = nav.querySelector('.nada');
+      if (achou && !achou.length) {
+        if (!nada) {
+          nada = document.createElement('div');
+          nada.className = 'nada';
+          nada.setAttribute('role', 'status');
+          nav.insertBefore(nada, nav.querySelector('.espaco'));
+        }
+        nada.textContent = 'Nenhuma tela com “' + texto + '”.';
+      } else if (nada) nada.parentNode.removeChild(nada);
+      nav.scrollTop = 0;
+      mirar(primeiro);
+    }
+    campo.addEventListener('input', filtrar);
+    campo.addEventListener('keydown', function (ev) {
+      if ((ev.ctrlKey || ev.metaKey) && String(ev.key).toLowerCase() === 'k') return;   // o atalho é tratado no document
+      ev.stopPropagation();      // as telas têm atalhos próprios (Enter, "/", Ctrl+Z) escutando no document
+      if (ev.key === 'Enter') { ev.preventDefault(); if (mira) mira.click(); return; }
+      if (ev.key === 'Escape') { if (campo.value) { campo.value = ''; filtrar(); } else { campo.blur(); abrir(false); } return; }
+      if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return;
+      ev.preventDefault();
+      var v = itens().filter(function (a) { return !a.classList.contains('fora'); }), i = v.indexOf(mira);
+      if (v.length) mirar(v[ev.key === 'ArrowDown' ? Math.min(i + 1, v.length - 1) : Math.max(i - 1, 0)]);
+    });
+    E.limparBusca = function () {
+      if (document.activeElement === campo) campo.blur();
+      if (campo.value || mira) { campo.value = ''; filtrar(); }
+    };
+    E.buscando = function () { return document.activeElement === campo; };
+    E.irParaBusca = function () { abrir(true); campo.focus(); campo.select(); };
+    return cx;
   }
 
   function criarItem(aba, ativo) {
@@ -287,6 +437,7 @@
     clearTimeout(E.espera);
     if (fixada() || E.aberta === v) return;
     E.aberta = v; E.toque = !!toque; E.abriuEm = Date.now();
+    if (!v && E.limparBusca) E.limparBusca();
     aplicar();
   }
 
@@ -311,6 +462,7 @@
       if (ev.pointerType !== 'mouse') return;
       E.ignorar = false;
       clearTimeout(E.espera);
+      if (E.buscando()) return;      // digitando com o mouse fora: fecha no clique fora, no Esc ou ao abrir a tela
       E.espera = setTimeout(function () { abrir(false); }, ESPERA_FECHAR);
     });
     btn.addEventListener('click', function () {
@@ -323,7 +475,16 @@
     // teclado: o Tab entra no menu e ele abre; sai, fecha
     nav.addEventListener('focusin', function (ev) { if (ev.target.matches(':focus-visible') && !toque) abrir(true); });
     nav.addEventListener('focusout', function (ev) { if (!E.toque && ev.relatedTarget && !nav.contains(ev.relatedTarget)) abrir(false); });
-    document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape' && E.aberta) abrir(false); });
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape' && E.aberta) abrir(false);
+      if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && !ev.altKey && String(ev.key).toLowerCase() === 'k') { ev.preventDefault(); E.irParaBusca(); }
+    });
+    // a lupa na faixa fechada: abre já no campo, com mouse ou dedo
+    nav.querySelector('.nav-busca').addEventListener('click', function () {
+      if (!E.aberta) abrir(true, toque || estreita.matches);
+      nav.querySelector('.nav-busca input').focus();
+    });
+    document.addEventListener('pointerdown', function (ev) { if (E.aberta && !E.toque && !nav.contains(ev.target)) abrir(false); }, true);
     // clicou num item: a tela nova nasce com o mouse ainda em cima da faixa, e o menu abriria de novo por cima dela
     nav.addEventListener('click', function (ev) {
       if (ev.target.closest('a[href]')) try { sessionStorage.setItem(CHAVE_CLIQUE, String(Date.now())); } catch (e) {}
@@ -366,6 +527,7 @@
     topo.appendChild(marca);
     topo.appendChild(btn);
     nav.appendChild(topo);
+    nav.appendChild(criarBusca(nav, me));
 
     var inicio = porId('inicio');
     if (inicio) nav.appendChild(criarItem(inicio, ativo === 'inicio'));
@@ -471,6 +633,8 @@
   window.NAV_ABAS = ABAS;
   window.NAV_GRUPOS = GRUPOS;
   window.navPodeVer = podeVer;
+  window.NAV_DESCRICOES = DESCRICOES;
+  window.navBuscar = buscar;
 
   function iniciar() {
     fetch('/api/me', { credentials: 'same-origin' })

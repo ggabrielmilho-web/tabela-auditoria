@@ -399,18 +399,21 @@ def login_post():
         cur.close()
         conn.close()
     except Exception as e:
-        return jsonify({'ok': False, 'error': f'Erro de banco: {str(e)}'}), 500
+        # O detalhe fica no log: esta tela é pública e a mensagem do banco traz host e usuário.
+        print(f'[login] erro de banco: {e}', flush=True)
+        return jsonify({'ok': False, 'error': 'Não foi possível entrar agora. Tente de novo em instantes.'}), 500
 
     if not user:
         return jsonify({'ok': False, 'error': 'E-mail ou senha inválidos'}), 401
 
     uid, nome, pw_hash, role, ativo, tipos_permitidos, paginas_permitidas = user
 
-    if not ativo:
-        return jsonify({'ok': False, 'error': 'Conta desativada. Contate o administrador.'}), 403
-
+    # A senha vem antes do "desativada": senão qualquer um descobria que o e-mail tem conta.
     if not check_password_hash(pw_hash, senha):
         return jsonify({'ok': False, 'error': 'E-mail ou senha inválidos'}), 401
+
+    if not ativo:
+        return jsonify({'ok': False, 'error': 'Conta desativada. Contate o administrador.'}), 403
 
     session['user_id']         = uid
     session['nome']            = nome
@@ -5576,6 +5579,30 @@ def me():
         'paginas_permitidas': session.get('paginas_permitidas', []),
         'tema':            _tema_do_usuario(session.get('user_id')),
     })
+
+
+@app.route('/api/me/mais-usadas')
+@login_required
+def me_mais_usadas():
+    """As telas que a pessoa mais abre (30 dias), para o /inicio. Devolve o CAMINHO e não a aba: Mapa, Coletas,
+    Torre… registram todas a mesma chave ('embarques'). Ordena por dias de uso, não por aberturas — recarregar
+    dez vezes numa tarde não é usar mais. Falhou, volta vazio: a tela só deixa de mostrar o bloco."""
+    try:
+        conn = get_db()
+        try:
+            with conn, conn.cursor() as cur:
+                cur.execute("""SELECT caminho, COUNT(DISTINCT criado_em::date), COUNT(*)
+                                 FROM auditoria_acessos
+                                WHERE user_id = %s AND criado_em >= NOW() - INTERVAL '30 days'
+                                  AND caminho NOT LIKE '/api/%%' AND caminho <> '/inicio'
+                                GROUP BY caminho ORDER BY 2 DESC, 3 DESC, 1 LIMIT 40""", (session['user_id'],))
+                linhas = cur.fetchall()
+        finally:
+            conn.close()
+    except Exception as e:
+        print(f'[mais-usadas] {e}', flush=True)
+        linhas = []
+    return jsonify({'ok': True, 'telas': [{'caminho': c, 'dias': d, 'aberturas': n} for c, d, n in linhas]})
 
 
 @app.route('/api/me/tema', methods=['PUT'])

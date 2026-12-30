@@ -10,43 +10,73 @@
 <script>try{if(localStorage.getItem("rizza:tema")==="claro")document.documentElement.dataset.tema="claro"}catch(e){}</script>
 <script src="/tema.js"></script>
 <style>
+  /* Três jeitos de chegar numa tela (30/12/2026): buscar, as que a pessoa mais abre, e a lista inteira por área.
+     Antes era um cartão com texto por tela; com mais de 40 ninguém achava nada. A descrição agora aparece na busca e no title. */
   * { margin: 0; padding: 0; box-sizing: border-box; }
   body { font-family: 'DM Sans', sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
-  @keyframes fadeUp { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: translateY(0); } }
-  @keyframes spin { to { transform: rotate(360deg); } }
 
   .loading-screen { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; gap: 20px; }
   .spinner { --t: 64px; }   /* o mapa girando: tema.css */
-  .loading-screen h2 { font-size: 1.1rem; font-weight: 600; background: linear-gradient(135deg, var(--accent), var(--accent2)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .loading-screen h2 { font-size: 1.1rem; font-weight: 600; color: var(--text-dim); }
 
-  .dashboard { display: none; padding: 28px 24px 48px; max-width: 1500px; margin: 0 auto; }
-  .dashboard.active { display: block; animation: fadeUp 0.4s ease; }
+  .dashboard { display: none; padding: 26px 32px 28px; max-width: 1320px; margin: 0 auto; }
+  .dashboard.active { display: block; }
+  h1 { font-size: 1.7rem; font-weight: 700; letter-spacing: -.02em; line-height: 1.15; }
+  h2 { font-size: .95rem; font-weight: 700; }
 
-  .top-bar { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 26px; flex-wrap: wrap; gap: 16px; }
-  .top-bar h1 { font-size: 1.5rem; font-weight: 700; background: linear-gradient(135deg, var(--accent), var(--accent2)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
-  .meta { font-size: 0.78rem; color: var(--text-dim); font-family: 'JetBrains Mono', monospace; }
-  .btn-sm { padding: 8px 18px; background: var(--surface2); border: 1px solid var(--border); color: var(--text); font-family: 'DM Sans', sans-serif; font-weight: 500; font-size: 0.82rem; border-radius: 8px; cursor: pointer; transition: all 0.15s; text-decoration: none; display: inline-block; }
-  .btn-sm:hover { border-color: var(--accent); color: var(--accent); }
-  .btn-sm.active { border-color: var(--accent); color: var(--accent); }
+  .busca { position: relative; margin: 18px 0 8px; max-width: 640px; }
+  .busca svg { position: absolute; left: 16px; top: 50%; width: 20px; height: 20px; margin-top: -10px; color: var(--text-dim); pointer-events: none; }
+  .busca input { width: 100%; height: 52px; padding: 0 16px 0 48px; font: inherit; font-size: 1.05rem; color: var(--text);
+                 background: var(--surface); border: 1px solid var(--border-hover); border-radius: 10px; }
+  .busca input::placeholder { color: var(--text-dim); opacity: 1; }
+  .busca input:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: transparent; }
+  .dica { font-size: .82rem; color: var(--text-dim); margin-bottom: 20px; }
+  #buscaBloco[hidden] ~ #tudo { margin-top: 26px; }
 
-  .grupo { margin-bottom: 30px; }
-  .grupo h2 { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--text-dim);
-              font-weight: 700; margin-bottom: 12px; display: flex; align-items: center; gap: 10px; }
-  .grupo h2::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+  .usadas { margin-bottom: 24px; }
+  .usadas .lista { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; margin-top: 12px; }
+  .usadas a { display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 10px 16px; border-radius: 10px; text-decoration: none;
+              color: var(--text); font-weight: 600; font-size: .95rem; line-height: 1.25; background: var(--surface); border: 1px solid var(--border); }
+  .usadas a .ico { font-size: 1.3rem; }
+  .usadas a:hover { border-color: var(--accent); }
 
-  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; }
-  .card { display: block; text-decoration: none; color: inherit; background: var(--surface);
-          border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; transition: all 0.15s; position: relative; }
-  .card:hover { border-color: var(--accent); transform: translateY(-2px); background: var(--surface2); }
-  .card .ico { font-size: 1.5rem; line-height: 1; }
-  .card .nome { font-size: 0.98rem; font-weight: 700; margin: 10px 0 6px; }
-  .card .desc { font-size: 0.79rem; color: var(--text-dim); line-height: 1.5; }
-  .card .tag { position: absolute; top: 14px; right: 14px; font-size: 0.62rem; text-transform: uppercase;
-               letter-spacing: 0.06em; font-weight: 700; padding: 3px 8px; border-radius: 20px;
-               background: rgba(var(--yellow-rgb),0.1); border: 1px solid rgba(var(--yellow-rgb),0.3); color: var(--yellow); }
+  /* cada área é uma coluna; a que tem muita tela se divide em duas por dentro */
+  .areas { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 28px 26px; align-items: start; }
+  .area.larga { grid-column: span 2; }
+  .area.larga ul { columns: 2; column-gap: 18px; }
+  .pequenas { display: grid; gap: 24px; }
+  .area h2 { padding-bottom: 8px; margin-bottom: 6px; border-bottom: 1px solid var(--border); }
+  .area ul { list-style: none; }
+  .area li { break-inside: avoid; }
+  .area a, .achados a { display: flex; align-items: center; gap: 10px; border-radius: 7px; text-decoration: none; color: var(--text); }
+  .area a { margin: 0 -8px; padding: 7px 8px; font-size: .92rem; line-height: 1.25; }
+  .area .ico, .achados .ico { flex: none; width: 22px; text-align: center; }
+  .area a:hover { background: var(--surface2); }
+  a:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-  .vazio { background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
-           padding: 40px 24px; text-align: center; color: var(--text-dim); font-size: 0.88rem; line-height: 1.7; }
+  .achados { max-width: 820px; list-style: none; }
+  .achados a { gap: 14px; padding: 11px 14px; align-items: flex-start; }
+  .achados a.mira { background: var(--surface2); }
+  .achados b { font-weight: 600; }
+  .achados .onde { color: var(--text-dim); font-size: .82rem; margin-left: 8px; }
+  .achados .desc { display: block; color: var(--text-dim); font-size: .86rem; line-height: 1.45; margin-top: 2px; }
+
+  .vazio { padding: 28px 0; color: var(--text-dim); line-height: 1.7; }
+
+  @media (max-width: 1180px) {
+    .areas { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .area.larga { grid-column: auto; }
+    .area.larga ul { columns: 1; }
+    .pequenas { grid-column: 1 / -1; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+  @media (max-width: 760px) {
+    .dashboard { padding: 22px 16px 40px; }
+    .areas, .pequenas { grid-template-columns: minmax(0, 1fr); gap: 22px; }
+    .area a { padding: 11px 8px; }
+    .usadas .lista { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .usadas a { padding: 10px 12px; font-size: .88rem; gap: 9px; }
+  }
+  @media (hover: none) { .dica { visibility: hidden; height: 0; margin-bottom: 18px; } }
 </style>
 </head>
 <body>
@@ -57,119 +87,117 @@
 </div>
 
 <div class="dashboard" id="dashboard">
-  <div class="top-bar">
-    <div>
-      <h1>Rizza Log</h1>
-      <span class="meta" id="userInfo" style="margin-top:4px;display:block;"></span>
+  <span data-nav-menu data-nav-active="inicio"></span>
+  <h1 id="ola">Início</h1>
+  <div id="buscaBloco">
+    <div class="busca">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+      <input type="text" id="buscaTela" placeholder="Buscar tela: diesel, fatura, canhoto…" aria-label="Buscar tela" autocomplete="off" spellcheck="false">
     </div>
-    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-      <span data-nav-menu data-nav-active="inicio"></span>
-      <a href="/logout" class="btn-sm">Sair</a>
-    </div>
+    <p class="dica">Enter abre a primeira. Nas outras telas, Ctrl+K busca pelo menu.</p>
   </div>
 
-  <div id="grupos"></div>
+  <div id="achados" role="status"></div>
+  <div id="tudo">
+    <section class="usadas" id="usadas" hidden><h2>Mais usadas por você</h2><div class="lista" id="usadasLista"></div></section>
+    <div class="areas" id="areas"></div>
+  </div>
 </div>
 
 <script src="/nav-perms.js"></script>
 <script>
-// A tela de entrada NÃO tem lista de abas própria: consome window.NAV_ABAS e
-// window.navPodeVer do nav-perms.js, que é a fonte única de verdade das
-// permissões. Aba nova entra lá e aparece aqui e na barra ao mesmo tempo.
-// Aqui só ficam a apresentação: em que grupo cada aba cai e o texto do card.
+// A tela de entrada NÃO tem lista de abas própria: nomes, grupos, descrições, permissão e a própria busca vêm do
+// nav-perms.js, a fonte única. Aba nova entra lá e aparece aqui e no menu ao mesmo tempo.
+const GRUPOS = window.NAV_GRUPOS || [], ABAS = window.NAV_ABAS || [], DESC = window.NAV_DESCRICOES || {};
+const MUITAS = 9;        // área com mais telas que isto ocupa duas colunas
+const MAX_USADAS = 6;
 
-// Os grupos também vêm do nav-perms.js: a barra lateral usa os mesmos, e duas listas
-// divergiriam no dia em que alguém movesse uma aba de grupo.
-const GRUPOS = window.NAV_GRUPOS || [];
-
-const INFO = {
-  auditoria:     { desc: 'Receita por viagem com KPIs, filtros e exportação. Abre no mês corrente.', tag: 'Relatório completo' },
-  embarques:     { desc: 'Lançamento de cargas, relatório filtrável e histórico de alterações.' },
-  ordens:        { desc: 'Ordens de coleta do SSW: o que foi comandado, o que já virou carga e o que venceu sem documento.' },
-  semordem:      { desc: 'Manifestos emitidos sem ordem de coleta no SSW, desde setembro — Frota, Agregado e Terceiro.' },
-  mapa:          { desc: 'Posição dos veículos em tempo real e trajeto de cada carga.' },
-  pgr:           { desc: 'Excesso de velocidade: placas acima de 95 km/h, com situação de carga.' },
-  jornada:       { desc: 'Em que placa cada motorista frota esteve no período, pronta para a empresa de controle de jornada.' },
-  ciot:          { desc: 'CTRB sem CIOT, CTRB sem manifesto e manifesto sem CTRB, conferidos a cada atualização.' },
-  veiculos:      { desc: 'Receita e custo por cavalo, carreta, motorista ou proprietário.' },
-  consumo:       { desc: 'km/L de cada veículo da frota contra ele mesmo, diesel acima do normal e o que conferir na bomba.' },
-  verda:         { desc: 'Inventário de CO₂e enviado à Verda: emissão por viagem, consumo aplicado e o que travou.' },
-  tarifas:       { desc: 'Tabela de fretes em cascata e simulador, com comparativo de rotas.' },
-  faturamento:   { desc: 'Matriz tomador × mês, com filtro de rota e nº de cargas.' },
-  contratos:     { desc: 'Emissão de contrato TAC Agregado a partir dos documentos.' },
-  dre:           { desc: 'Demonstração do resultado com gráficos analíticos e chat financeiro.' },
-  projecao:      { desc: 'DRE dos próximos 12 meses, com faixa de incerteza e o erro medido no passado.' },
-  despesas:      { desc: 'Auditoria de despesas com filtro por coluna e exportação.' },
-  conhecimentos: { desc: 'Auditoria dos CTe emitidos, com filtro por coluna e exportação.' },
-  contabil:      { desc: 'Base contábil do SSW: posição por banco, extrato, faturamento e ACNI.' },
-  crm_documentos: { desc: 'Os CT-e de Nestlé, Química Amparo, Unilever e Ambev: etapa no portal, fatura e pagamento.' },
-  cte_nestle:    { desc: 'O TXT do portal da Nestlé a partir do XML do CT-e, com o valor de cada nota buscado sozinho.' },
-  contas_receber: { desc: 'CT-e a faturar, o que não será faturado e a cobrança das faturas vencidas, numa fila só.' },
-  antecipacao:   { desc: 'Os CT-e dos clientes da antecipação de títulos, prontos na planilha que vai para a antecipação.' },
-  comissoes:     { desc: 'A planilha de comissão do frete de terceiro conferida pelo CTRB, com o fechamento aprovado.' },
-  pagamentos_ctrb: { desc: 'Antes de pagar o CTRB: o trecho já foi pago? Reemissão, frota, estornos do banco e o dossiê de cada CTRB.' },
-  fechamento_autonomos: { desc: 'A planilha mensal dos autônomos PF e PJ para a contabilidade: contratos, PIS, CNAE, pedágio e RPA.' },
-  acompanhamento: { desc: 'Cada viagem com os CT-e dentro: agenda, saída, chegada e entrega pelo SSW, e o status de quem acompanha.' },
-  canhotos:      { desc: 'As fotos de canhoto da NF e do CT-e que os motoristas mandam pelo celular, e o que ainda falta.' },
-  reuniao:       { desc: 'Ata de reunião a partir de áudio, com identificação de falantes.' },
-  admin:         { desc: 'Usuários, papéis e permissão de acesso por aba.' },
-  uso:           { desc: 'Quem usa a ferramenta, com que frequência e em quais telas.' },
-};
-
+const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const icoDe = a => a.label.split(' ')[0];
+const nomeDe = a => a.label.split(' ').slice(1).join(' ');
+const descDe = a => (DESC[a.id] || [''])[0];
+const grupoDe = a => (GRUPOS.find(g => g.abas.includes(a.id)) || {}).nome || '';
+const link = a => `<a href="${esc(a.href)}" title="${esc(descDe(a))}"><span class="ico">${esc(icoDe(a))}</span><span>${esc(nomeDe(a))}</span></a>`;
 
-async function montar() {
-  let me = null;
-  try {
-    const r = await fetch('/api/me', { credentials: 'same-origin' });
-    const j = await r.json();
-    if (j && j.ok) me = j;
-  } catch {}
-  if (!me) { window.location.href = '/login'; return; }
+let ME = null;
 
-  document.getElementById('userInfo').textContent =
-    `👤 ${me.nome}${me.role === 'admin' ? ' · administrador' : ''}`;
+function desenharAreas() {
+  const areas = GRUPOS.map(g => ({
+    nome: g.nome,
+    abas: g.abas.map(id => ABAS.find(a => a.id === id)).filter(a => a && window.navPodeVer(a, ME))
+      .sort((a, b) => nomeDe(a).localeCompare(nomeDe(b), 'pt-BR')),
+  })).filter(g => g.abas.length);
 
-  const abas = window.NAV_ABAS || [];
-  const podeVer = window.navPodeVer || (() => false);
-  const porId = {};
-  abas.forEach(a => { porId[a.id] = a; });
-
-  // Nome sem o emoji, para ordenar e para o título do card.
-  const nomeDe = a => a.label.split(' ').slice(1).join(' ');
-
-  let html = '', total = 0;
-  GRUPOS.forEach(g => {
-    const visiveis = g.abas.map(id => porId[id]).filter(a => a && podeVer(a, me))
-      // Alfabética dentro do grupo; localeCompare pt-BR p/ acento não jogar
-      // "Contábil" para o fim da lista.
-      .sort((a, b) => nomeDe(a).localeCompare(nomeDe(b), 'pt-BR'));
-    if (!visiveis.length) return;
-    total += visiveis.length;
-    html += `<div class="grupo"><h2>${esc(g.nome)}</h2><div class="cards">`
-      + visiveis.map(a => {
-          const info = INFO[a.id] || {};
-          // O label do nav já vem com o emoji na frente — separa p/ virar ícone do card.
-          const ico = a.label.split(' ')[0];
-          return `<a class="card" href="${esc(a.href)}">
-            ${info.tag ? `<span class="tag">${esc(info.tag)}</span>` : ''}
-            <div class="ico">${esc(ico)}</div>
-            <div class="nome">${esc(nomeDe(a))}</div>
-            <div class="desc">${esc(info.desc || '')}</div>
-          </a>`;
-        }).join('')
-      + '</div></div>';
-  });
-
-  document.getElementById('grupos').innerHTML = total ? html
-    : `<div class="vazio">Nenhuma aba liberada para o seu usuário.<br>
-       Fale com o administrador para receber acesso.</div>`;
-
-  document.getElementById('loadingScreen').style.display = 'none';
-  document.getElementById('dashboard').classList.add('active');
+  const html = g => `<section class="area${g.abas.length > MUITAS ? ' larga' : ''}"><h2>${esc(g.nome)}</h2><ul>`
+    + g.abas.map(a => `<li>${link(a)}</li>`).join('') + '</ul></section>';
+  const grandes = areas.filter(g => g.abas.length > MUITAS), pequenas = areas.filter(g => g.abas.length <= MUITAS);
+  // Só há o que empilhar quando existe área grande ao lado; quem tem poucas telas vê uma área por coluna.
+  $('areas').innerHTML = !areas.length
+    ? '<p class="vazio">Nenhuma tela liberada para o seu usuário.<br>Fale com o administrador para receber acesso.</p>'
+    : grandes.length ? grandes.map(html).join('') + `<div class="pequenas">${pequenas.map(html).join('')}</div>`
+    : pequenas.map(html).join('');
+  return areas.reduce((n, g) => n + g.abas.length, 0);
 }
 
-// O nav-perms.js monta a barra sozinho no DOMContentLoaded; aqui só os cards.
+function desenharUsadas(telas) {
+  const vistas = [];
+  (telas || []).forEach(t => {
+    const c = t.caminho.replace(/(.)\/$/, '$1');
+    // a ficha da viagem abre como /viagem/<n>; as demais telas batem pelo endereço exato
+    const a = ABAS.find(x => x.href === c) || (c.startsWith('/viagem/') ? ABAS.find(x => x.id === 'viagem') : null);
+    if (a && !a.sempre && !vistas.includes(a) && window.navPodeVer(a, ME)) vistas.push(a);
+  });
+  $('usadas').hidden = !vistas.length;
+  $('usadasLista').innerHTML = vistas.slice(0, MAX_USADAS).map(link).join('');
+}
+
+let mira = 0;
+function mirar(i) {
+  const as = [...document.querySelectorAll('#achados a')];
+  if (!as.length) return;
+  mira = Math.max(0, Math.min(i, as.length - 1));
+  as.forEach((a, k) => a.classList.toggle('mira', k === mira));
+  as[mira].scrollIntoView({ block: 'nearest' });
+}
+function buscar() {
+  const texto = $('buscaTela').value.trim();
+  $('tudo').hidden = !!texto;
+  if (!texto) { $('achados').innerHTML = ''; return; }
+  const achou = window.navBuscar(texto, ME).filter(a => !a.sempre);
+  $('achados').innerHTML = achou.length
+    ? '<ul class="achados">' + achou.map(a => `<li><a href="${esc(a.href)}"><span class="ico">${esc(icoDe(a))}</span>
+        <span><b>${esc(nomeDe(a))}</b><span class="onde">${esc(grupoDe(a))}</span><span class="desc">${esc(descDe(a))}</span></span></a></li>`).join('') + '</ul>'
+    : `<p class="vazio">Nenhuma tela com “${esc(texto)}”. Tente outra palavra ou apague a busca para ver a lista.</p>`;
+  mirar(0);
+}
+
+async function montar() {
+  const pega = u => fetch(u, { credentials: 'same-origin' }).then(r => r.json()).catch(() => null);
+  const [me, usadas] = await Promise.all([pega('/api/me'), pega('/api/me/mais-usadas')]);
+  if (!me || !me.ok) { window.location.href = '/login'; return; }
+  ME = me;
+
+  const primeiro = String(me.nome || '').trim().split(/\s+/)[0];
+  if (primeiro) $('ola').textContent = `Olá, ${primeiro}`;
+  const total = desenharAreas();
+  $('buscaBloco').hidden = total < 5;          // com meia dúzia de telas a lista já é a busca
+  if (total >= 5) desenharUsadas(usadas && usadas.telas);
+
+  $('buscaTela').addEventListener('input', buscar);
+  $('buscaTela').addEventListener('keydown', ev => {
+    if (ev.key === 'Enter') { const a = document.querySelector('#achados a.mira'); if (a) a.click(); }
+    else if (ev.key === 'Escape') { $('buscaTela').value = ''; buscar(); }
+    else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') { ev.preventDefault(); mirar(mira + (ev.key === 'ArrowDown' ? 1 : -1)); }
+  });
+
+  $('loadingScreen').style.display = 'none';
+  $('dashboard').classList.add('active');
+  // No celular o foco abriria o teclado por cima da lista.
+  if (total >= 5 && window.matchMedia('(hover: hover)').matches) $('buscaTela').focus();
+}
+
+// O nav-perms.js monta o menu sozinho no DOMContentLoaded.
 document.addEventListener('DOMContentLoaded', montar);
 </script>
 </body>

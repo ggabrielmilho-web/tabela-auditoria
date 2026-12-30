@@ -89,6 +89,15 @@
   --surface-subtotal: #121c2c;
   --border3: #26324a;         /* borda tracejada da área de soltar arquivo */
   --border-hover: #33415a;
+  /* Login: o azul é o do logo da Rizza (#5588f1), não o --accent das telas */
+  --login-fundo: #0a0e17;
+  --login-campo: #141c2c;
+  --login-linha: #3a4964;
+  --login-painel: #0f1b38;
+  --login-marca: #5588f1;
+  --login-botao: #5588f1;
+  --login-sobre: #071022;
+  --login-foco: #a9c3ff;
   --mapa-bg: #0b1220;         /* fundo do mapa antes dos tiles / trilho da barra lateral */
   --mapa-bg2: #0b111c;
   --brilho: #253149;          /* brilho do esqueleto de carregamento */
@@ -223,6 +232,15 @@
 
   --accent: #075f94;
   --accent2: #4f46e5;
+
+  --login-fundo: #ffffff;
+  --login-campo: #ffffff;
+  --login-linha: #8b97aa;
+  --login-painel: #5588f1;
+  --login-marca: #3f70d8;
+  --login-botao: #111a2c;
+  --login-sobre: #ffffff;
+  --login-foco: #111a2c;
 
   --green: #03704f;
   --red: #b91c1c;
